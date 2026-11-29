@@ -440,7 +440,7 @@ The following sources support every claim above:
 6. https://github.com/cabouman/mbirtorch/tree/26bd0ea988bd83e99e8e4cbe2fa8223ac4d104d2 , the mbirtorch source at the compared commit
 7. `surveys/leap_comparison/leap_comparison.md`, whose mbirtorch columns share this document's mbirtorch pin; version 1, deleted 2026-09-18 (`git show cd4aac3:plans/features/leap_comparison/leap_comparison.md`)
 8. Biguri, Dosanjh, Hancock, Soleimani, "TIGRE: a MATLAB-GPU toolbox for CBCT image reconstruction", Biomedical Physics & Engineering Express 2(5) 055010, 2016, https://iopscience.iop.org/article/10.1088/2057-1976/2/5/055010
-9. Biguri and coauthors, "Arbitrarily large iterative tomographic reconstruction on multiple GPUs using the TIGRE toolbox", Journal of Parallel and Distributed Computing, 2020, https://arxiv.org/abs/1905.03748
+9. Biguri and coauthors, "Arbitrarily large tomography with iterative algorithms on multiple GPUs using the TIGRE toolbox", Journal of Parallel and Distributed Computing, 2020, https://doi.org/10.1016/j.jpdc.2020.07.004 ; preprint "Arbitrarily large iterative tomographic reconstruction on multiple GPUs using the TIGRE toolbox", https://arxiv.org/abs/1905.03748
 10. Biguri and coauthors, "TIGRE v3: Efficient and easy to use iterative computed tomographic reconstruction toolbox for real datasets", Engineering Research Express 7, 015011, 2025, https://arxiv.org/abs/2412.10129
 11. https://api.github.com/repos/CERN/TIGRE and the GitHub issue-search API, read 2026-09-03
 12. https://pypi.org/pypi/pytigre/json and https://pypi.org/pypi/tigre/json , read 2026-09-03
