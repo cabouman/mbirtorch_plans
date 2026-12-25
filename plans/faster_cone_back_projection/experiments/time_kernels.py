@@ -2,9 +2,10 @@
 
 Usage: python time_kernels.py <experiment> <mbirtorch clone> <output folder>
 
-An experiment is a list of runs, and EXPERIMENTS holds the lists.  Each run times one back kernel in one workload, in
-its own process and inside mbirtorch's own code.  nightly_case.py describes the workloads.  The script writes
-results.csv and prints it as a table.  time_back_kernels.md and time_changed_kernel.md describe the experiments.
+An experiment is a list of runs, and EXPERIMENTS holds the lists.  Each run times one kernel in one workload, in its
+own process and inside mbirtorch's own code.  nightly_case.py describes the workloads.  The script writes results.csv
+and prints it as a table.  time_back_kernels.md, time_changed_kernel.md, and time_forward_kernels.md describe the
+experiments.
 """
 import csv
 import gc
@@ -16,18 +17,22 @@ import subprocess
 import sys
 import time
 
-# The kernels are the test kernels of back_kernels.py, or mbirtorch's own kernel at one of these commits.  The test
-# kernels run in the version that holds today's kernel, which is mbirtorch 0.2.1.
+# The kernels are the test kernels of test_kernels.py, or mbirtorch's own kernels at one of these commits.  The test
+# kernels run in the version that holds today's kernels, which is mbirtorch 0.2.1.
 COMMITS = {'today': 'ae82c8f', 'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
-TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
+BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
+FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
+                        'cuda_no_sums', 'cuda_sorted')
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
 # of a workload compare their output with the output of the first run.
 EXPERIMENTS = {
     'test_kernels': [(kernel, workload) for workload in ('back_all', 'back_vcd')
-                     for kernel in ('today', *TEST_KERNELS, 'today')],
+                     for kernel in ('today', *BACK_TEST_KERNELS, 'today')],
     'changed_kernel': [*((kernel, workload) for workload in ('back_all', 'back_vcd') for kernel in (*COMMITS, 'today')),
                        ('today', 'forward_all'), ('today', 'forward_vcd'),
                        ('today', 'recon'), ('changes_1_2_3', 'recon')],
+    'forward_kernels': [(kernel, workload) for workload in ('forward_all', 'forward_vcd')
+                        for kernel in ('today', *FORWARD_TEST_KERNELS, 'today')],
 }
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
@@ -35,8 +40,9 @@ CLOCK_SAMPLE_MS = 100           # nvidia-smi reads the clock and the power this 
 COUNTER_SECONDS = 8             # A separate run of this length reads the GPU's activity counters, once per second.
 # These are the numbers of the counters in NVIDIA's management library (nvmlGpmMetricId_t).
 COUNTERS = {'sm_active_pct': 2, 'warps_in_use_pct': 3, 'integer_pct': 4, 'dram_pct': 10, 'fp32_pct': 12}
-# The script measures these parts of a run.  back_kernels.time_projections describes them.
-PARTS = ('back', 'back/geometry', 'back/copy', 'back/kernel', 'forward', 'forward/geometry', 'forward/kernel')
+# The script measures these parts of a run.  test_kernels.time_projections describes them.
+PARTS = ('back', 'back/geometry', 'back/copy', 'back/kernel', 'forward', 'forward/geometry', 'forward/order',
+         'forward/kernel')
 REFERENCE_BYTES = 2**28         # The script stores about this much of the output of the first run.
 MB = 2**20
 
@@ -106,8 +112,8 @@ def measure(kernel, workload_name, folder, label):
     """This function measures one kernel in one workload in the current process, and it writes a JSON file."""
     import torch
     import mbirtorch
-    from back_kernels import GpuTimer, time_projections, use_kernel
     from nightly_case import nightly_model, workload
+    from test_kernels import GpuTimer, time_projections, use_kernel
 
     assert torch.cuda.is_available(), 'NOT ON GPU'
     assert mbirtorch.__file__.startswith(os.environ['PYTHONPATH']), f'wrong mbirtorch: {mbirtorch.__file__}'

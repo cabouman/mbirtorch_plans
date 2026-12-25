@@ -7,9 +7,9 @@
 #SBATCH --cpus-per-task=14
 #SBATCH --time=01:00:00
 #SBATCH --output=/scratch/gautschi/%u/cone_back_kernels/%x-%j.log
-# This job runs experiments and tests on one H100 of gautschi.  Each argument is an experiment of time_kernels.py, or
-# the word "tests" for mbirtorch's test suite.  Section "How to run it" of time_back_kernels.md gives the commands that
-# create the folder ROOT.
+# This job runs experiments and tests on one H100 of gautschi.  Each argument is an experiment of time_kernels.py, or a
+# path in mbirtorch that starts with "tests", which pytest runs.  Section "How to run it" of time_back_kernels.md gives
+# the commands that create the folder ROOT.
 
 ROOT=/scratch/gautschi/$USER/cone_back_kernels
 EXPERIMENTS=$ROOT/mbirtorch_plans/plans/faster_cone_back_projection/experiments
@@ -30,11 +30,11 @@ status=0
 mkdir "$OUT"
 for step in "$@"; do
     echo "=== $step"
-    if [ "$step" = tests ]; then
+    if [[ "$step" == tests* ]]; then
         # PYTHONPATH selects the clone in ROOT instead of the installed mbirtorch.
         (cd "$ROOT/mbirtorch" && PYTHONPATH=$PWD && export PYTHONPATH \
             && python -c "import mbirtorch; print('mbirtorch under test:', mbirtorch.__file__)" \
-            && python -m pytest tests -ra -n 4) || status=1
+            && python -m pytest "$step" -ra -n 4) || status=1
     else
         python -u "$EXPERIMENTS/time_kernels.py" "$step" "$ROOT/mbirtorch" "$OUT/$step" || status=1
         cat "$OUT/$step/results.csv" || true

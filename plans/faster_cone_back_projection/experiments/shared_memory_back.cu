@@ -8,30 +8,7 @@
 // The weights are the weights of today's kernel in mbirtorch for footprints of at most 3 channels and
 // 3 rows, which is a tap radius of 1.  The two passes are ordinary functions.  A CPU build runs the same
 // functions in a test.
-
-#if defined(__HIP__) && !defined(__HIPCC_RTC__)
-#include <hip/hip_runtime.h>
-#endif
-#if defined(__CUDACC__) || defined(__HIP__)
-#define HOST_DEVICE static __device__ __forceinline__
-// This function returns a + b, limited to the range 0 to 1.
-#ifdef __HIP__
-HOST_DEVICE float clamped_sum(float a, float b) { return fminf(fmaxf(a + b, 0.0f), 1.0f); }
-#else
-HOST_DEVICE float clamped_sum(float a, float b) {      // This is one instruction on an NVIDIA GPU.
-    float r; asm("add.ftz.sat.f32 %0, %1, %2;" : "=f"(r) : "f"(a), "f"(b)); return r;
-}
-#endif
-HOST_DEVICE unsigned float_bits(float x) { return (unsigned)__float_as_int(x); }
-#else
-#include <algorithm>
-#include <cmath>
-#include <cstring>
-#define HOST_DEVICE static inline
-struct float4 { float x, y, z, w; };
-HOST_DEVICE float clamped_sum(float a, float b) { return std::min(std::max(a + b, 0.0f), 1.0f); }
-HOST_DEVICE unsigned float_bits(float x) { unsigned i; std::memcpy(&i, &x, 4); return i; }
-#endif
+#include "shared_memory_common.h"
 
 // The compile command sets the block size:
 //   BLOCK_P    the number of pixel columns in one block
@@ -45,9 +22,6 @@ HOST_DEVICE unsigned float_bits(float x) { unsigned i; std::memcpy(&i, &x, 4); r
 #define SLICES_PER_THREAD (BLOCK_L / THREADS_PER_PIXEL)
 #define ROWS_PER_PASS (THREADS_PER_PIXEL * ROWS_PER_LOAD)
 #define LOADS_PER_THREAD (BLOCK_W / ROWS_PER_PASS)
-// Adding this constant to a float rounds it to the nearest integer.  The low bits of the sum are the integer.
-#define ROUND_CONSTANT 12582912.0f
-#define ROUND_CONSTANT_BITS 0x4B400000u
 
 struct Arrays {
     const float *n_p; const int *centers; const float *w_p_c; const float *weight_scale;
@@ -71,8 +45,7 @@ HOST_DEVICE ColumnView load_column(const Arrays &a, int v, int p, float k_first)
     c.elevation_mag = a.elevation_mag[i]; c.z_offset = a.z_offset[v];
     // The first slice needs the row below its center row.  The formula starts one more row below, so float
     // rounding cannot move a read out of the stored rows.
-    const float x = (c.m0 + c.w_p_r * k_first - 2.0f) + ROUND_CONSTANT;
-    c.row0 = (int)(float_bits(x) - ROUND_CONSTANT_BITS) & ~(ROW_ALIGN - 1);
+    c.row0 = nearest(c.m0 + c.w_p_r * k_first - 2.0f) & ~(ROW_ALIGN - 1);
     return c;
 }
 

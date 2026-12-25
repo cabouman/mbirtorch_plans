@@ -1,7 +1,8 @@
 # Predicted times of the back kernels
 
 This page describes `count_instructions.py` and `memory_traffic.py`.  Neither script needs a GPU, and each takes less
-than 20 s.  The kernels and their names are described in `time_back_kernels.md`.
+than a minute.  The kernels and their names are described in `time_back_kernels.md`.  The two scripts also print tables
+for the forward kernels, which `time_forward_kernels.md` shows.
 
 ## Question
 

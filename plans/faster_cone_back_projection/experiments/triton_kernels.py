@@ -1,8 +1,9 @@
-"""This module holds the two Triton test kernels for cone beam back projection.
+"""This module holds the Triton test kernels for cone beam projection: two back kernels and one forward kernel.
 
-Both kernels compute the same sums as today's kernel, ``_cone_back_kernel`` in mbirtorch/triton_cone.py of the
-mbirtorch repository.  They handle footprints of at most 3 channels and 3 rows, which is a tap radius of 1.
-The geometry arrays and most argument names are the same as in today's kernel.
+The back kernels compute the same sums as today's kernel, ``_cone_back_kernel`` in mbirtorch/triton_cone.py of the
+mbirtorch repository.  They handle footprints of at most 3 channels and 3 rows, which is a tap radius of 1.  The
+forward kernel computes the same sums as ``_cone_forward_kernel`` there, and it handles every footprint size.
+The geometry arrays and most argument names are the same as in today's kernels.
 """
 import triton
 import triton.language as tl
@@ -164,3 +165,77 @@ def buffer_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr,
     if ACCUMULATE:
         acc = tl.load(out_ptrs, mask=tile_mask, other=0.0) + acc
     tl.store(out_ptrs, acc, mask=tile_mask)
+
+
+@triton.jit
+def short_index_forward_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr,
+                               m0_ptr, w_p_r_ptr, elevation_mag_ptr, z_offset_ptr,
+                               values_ptr, out_ptr,
+                               num_views, num_pixels, num_channels, num_rows, band_len, slice_start, out_view_stride,
+                               delta_voxel_slice, slice_center, inv_sdd, k_center_lo, k_center_hi,
+                               DET_CHANNEL_RADIUS: tl.constexpr, VOX_SLICE_RADIUS: tl.constexpr,
+                               BLOCK_P: tl.constexpr, BLOCK_R: tl.constexpr,
+                               PROGRAM_ROWS: tl.constexpr, VIEW_GROUP: tl.constexpr):
+    """This kernel is today's forward kernel with fewer instructions for the memory indices.
+
+    It reads the same voxels and uses the same weights as today's kernel.  Five changes remove instructions.
+    1. The kernel computes the integer index of the center slice once, not once for each slice of the footprint.
+    2. One comparison tests whether a slice is in the range of slices.
+    3. The tangent of the cone angle is a linear function of the slice.
+    4. The indices of the views are 32-bit integers.
+    5. The kernel skips the channels that have zero weight.  This saves atomic additions, not instructions.
+
+    One program computes ``PROGRAM_ROWS`` detector rows, ``BLOCK_R`` rows at a time.  A larger number of rows saves
+    instructions, because the program reads the geometry arrays only once.  Programs of ``VIEW_GROUP`` views run at
+    about the same time.  They read nearly the same voxels, so the L2 cache can serve some of the reads.
+    """
+    v = tl.program_id(2) * VIEW_GROUP + tl.program_id(0) % VIEW_GROUP
+    p_offs = tl.program_id(0) // VIEW_GROUP * BLOCK_P + tl.arange(0, BLOCK_P)
+    v_mask = v < num_views
+    p_mask = v_mask & (p_offs < num_pixels)
+    pix_base = v * num_pixels + p_offs
+    n_p = tl.load(n_p_ptr + pix_base, mask=p_mask, other=0.0)
+    centers = tl.load(centers_ptr + pix_base, mask=p_mask, other=0)
+    w_p_c = tl.load(w_p_c_ptr + pix_base, mask=p_mask, other=0.0)
+    weight_scale = tl.load(weight_scale_ptr + pix_base, mask=p_mask, other=0.0)
+    m0 = tl.load(m0_ptr + pix_base, mask=p_mask, other=0.0)
+    w_p_r = tl.load(w_p_r_ptr + pix_base, mask=p_mask, other=1.0)       # The kernel divides by w_p_r.
+    elevation_mag = tl.load(elevation_mag_ptr + pix_base, mask=p_mask, other=0.0)
+    z_offset = tl.load(z_offset_ptr + v, mask=v_mask, other=0.0)
+
+    # These values of a pixel column are the same for every detector row.
+    slices_per_row = (1.0 / w_p_r)[:, None]
+    half_r = ((w_p_r + 1.0) / 2.0)[:, None]
+    cap_r = tl.minimum(w_p_r, 1.0)[:, None]
+    row_width = w_p_r[:, None]
+    slope_step = (elevation_mag * inv_sdd * delta_voxel_slice)[:, None]
+    slope_at_0 = (elevation_mag * inv_sdd * (z_offset - delta_voxel_slice * slice_center))[:, None]
+    column_ptr = (values_ptr + p_offs.to(tl.int64) * band_len)[:, None]
+    view_ptr = out_ptr + v * out_view_stride
+
+    for first_row in range(0, PROGRAM_ROWS, BLOCK_R):
+        r_offs = tl.program_id(1) * PROGRAM_ROWS + first_row + tl.arange(0, BLOCK_R)
+        tile_mask = p_mask[:, None] & (r_offs < num_rows)[None, :]
+        # k is the fractional slice index of each detector row.  At both limits, every slice of the footprint is
+        # outside the range of slices.
+        k = (r_offs.to(tl.float32)[None, :] - m0[:, None]) * slices_per_row
+        k_center = tl.minimum(tl.maximum(tl.floor(k + 0.5), k_center_lo), k_center_hi)
+        d = row_width * (k_center - k)
+        center = k_center.to(tl.int32) - slice_start
+        slope_at_center = slope_at_0 + slope_step * k_center
+        row_values = tl.zeros((BLOCK_P, BLOCK_R), dtype=tl.float32)
+        for tap in tl.static_range(-VOX_SLICE_RADIUS, VOX_SLICE_RADIUS + 1):
+            w_slice = tl.minimum(tl.maximum(half_r - tl.abs(d + row_width * tap), 0.0), cap_r)
+            slope = slope_at_center + slope_step * tap
+            in_band = (center + tap).to(tl.uint32) < band_len.to(tl.uint32)     # A negative index becomes large.
+            voxels = tl.load((column_ptr + center) + tap, mask=tile_mask & in_band, other=0.0)
+            row_values = row_values + w_slice * (voxels * tl.sqrt(1.0 + slope * slope))
+
+        for tap in tl.static_range(-DET_CHANNEL_RADIUS, DET_CHANNEL_RADIUS + 1):
+            n_tap = centers + tap
+            w_chan = tl.maximum((w_p_c + 1.0) / 2.0 - tl.abs(n_p - n_tap.to(tl.float32)), 0.0)
+            w_chan = tl.minimum(w_chan, tl.minimum(w_p_c, 1.0)) * weight_scale
+            n_chan = tl.minimum(tl.maximum(n_tap, 0), num_channels - 1)
+            used = (n_tap >= 0) & (n_tap < num_channels) & (w_chan > 0.0)
+            tl.atomic_add((view_ptr + n_chan * num_rows)[:, None] + r_offs[None, :], w_chan[:, None] * row_values,
+                          mask=tile_mask & used[:, None], sem='relaxed')

@@ -3,7 +3,7 @@
 Status: ACTIVE
 Updated: 2026-12-25
 Code: mbirtorch branch claude/project-thread-nmq2cq (on main ae82c8f, not merged); test kernels in experiments/
-Next step: test the forward kernel in the same way (Section 7, step 4).
+Next step: run the test of the forward kernels on one H100 (Section 7, step 4).
 
 ## 1. Summary
 
@@ -253,6 +253,7 @@ not be able to compile CUDA C++.
 4. Test the forward kernel in the same way, with fewer index computations in Triton and with shared memory in CUDA C++.
    Today's forward kernel has four 64-bit integers.  Three of them belong to one batch of views, so they could become
    32-bit integers.  The fourth belongs to the voxels of the whole volume, so it has to stay.
+   `experiments/time_forward_kernels.md` describes the test kernels.
 5. Decide about CUDA C++ (Section 6).
 6. Consider how VCD could avoid copies of the sinogram.  With 128 subsets, the copies for back projection take 1.05 s of
    each iteration.  Forward projection spends another 1.28 s outside its kernel and the geometry arrays.  In this time,

@@ -1,7 +1,9 @@
-"""This script estimates the traffic of the back kernels in the L1 cache, the shared memory, and the L2 cache.
+"""This script estimates the traffic of the back kernels in the L1 cache, the shared memory, and the L2 cache.  It also
+counts the atomic additions of the forward kernels.
 
-It follows the order in which the threads of each compiled kernel read memory, for a random sample of blocks and
-views of the nightly case.  It needs no GPU.  predicted_times.md describes the method and lists the results.
+For the back kernels, it follows the order in which the threads of each compiled kernel read memory.  It does this for a
+random sample of blocks and views of the nightly case.  It needs no GPU.  predicted_times.md describes the method and
+lists the results.
 
 Usage: python memory_traffic.py
 """
@@ -10,9 +12,9 @@ import math
 import numpy as np
 import torch
 
-from back_kernels import KERNELS, ROWS_PER_LOAD, THREADS_PER_PIXEL, _geometry_arrays
 from count_instructions import CLOCK_HZ, SMS, THREADS_PER_WARP
 from nightly_case import CHANNELS, ROWS, SEED, SLICES, VIEWS, all_pixels, nightly_model, vcd_subsets
+from test_kernels import BACK_KERNELS, FORWARD_KERNELS, ROWS_PER_LOAD, THREADS_PER_PIXEL, _geometry_arrays
 
 LINE_ROWS = 32                          # A cache line of 128 bytes holds this many detector rows.
 SECTOR_ROWS = 8                         # The L2 cache sends sectors of 32 bytes, which hold this many rows.
@@ -134,11 +136,58 @@ def average_block(model, pixels, block, tile):
     return clocks, sectors * SECTOR_ROWS * BYTES + PIXEL_ARRAYS * BYTES * tile['BLOCK_P']
 
 
+def channel_footprints(model, pixels):
+    """This function returns the arrays n_p, centers, and w_p_c of the pixel columns for each sampled view."""
+    params = torch.as_tensor(model.get_params('view_params_array'), dtype=torch.float32)
+    return [[array[0].numpy() for array in _geometry_arrays(pixels, params[v:v + 1], model._view_batch_args())[:3]]
+            for v in SAMPLED_VIEWS]
+
+
+def atomic_additions(footprints, name):
+    """This function returns how often the forward kernel ``name`` adds to each row of the sinogram.
+
+    ``footprints`` is the output of channel_footprints.  The result is the average number of atomic additions for one
+    pixel, one row, and one view.
+    """
+    tile = FORWARD_KERNELS[name]
+    total = 0
+    for n_p, centers, w_p_c in footprints:
+        if tile.get('SORTED'):
+            order = np.argsort(centers, kind='stable')
+            n_p, centers, w_p_c = n_p[order], centers[order], w_p_c[order]
+        channels = centers[:, None] + np.array(TAPS)                            # (pixel columns, channels)
+        used = (channels >= 0) & (channels < CHANNELS)
+        if name != 'today':                                     # The test kernels skip channels with zero weight.
+            used &= (w_p_c[:, None] + 1) / 2 - np.abs(n_p[:, None] - channels) > 0
+        if not tile.get('KEEP_SUMS'):
+            total += used.sum()
+            continue
+        # A thread keeps one sum for each value of channel % 3.  It adds the sum to the sinogram when the next pixel
+        # column needs another channel, and at the end of its block.
+        blocks = np.arange(len(centers))[:, None] // tile['BLOCK_P'] * np.ones(len(TAPS), dtype=int)
+        for slot in range(len(TAPS)):
+            chosen = used & (channels % len(TAPS) == slot)
+            keys = np.stack([blocks[chosen], channels[chosen]])
+            total += 1 + (np.diff(keys, axis=1) != 0).any(axis=0).sum()
+    return total / sum(len(centers) for _, centers, _ in footprints)
+
+
+def print_atomic_additions(model, subset):
+    """This function prints a table of the atomic additions of the forward kernels."""
+    print('| Kernel | Atomic additions for all pixels | For a VCD subset |\n|---|---|---|')
+    footprints = [channel_footprints(model, torch.as_tensor(pixels)) for pixels in (all_pixels(), subset)]
+    for name in FORWARD_KERNELS:
+        print(f'| `{name}` | ' + ' | '.join(f'{atomic_additions(each, name):.2f}' for each in footprints) + ' |',
+              flush=True)
+
+
 def main():
     model = nightly_model()
     subsets = vcd_subsets()
+    print_atomic_additions(model, subsets[0])
+    print()
     print('| Kernel | Pixels | L1 cache and shared memory | Reads from the L2 cache |\n|---|---|---|---|')
-    for name, tile in KERNELS.items():
+    for name, tile in BACK_KERNELS.items():
         if name == 'short_formulas':                            # It reads the same values as today's kernel.
             continue
         block = {'today': today_block, 'buffer': buffer_block}.get(name, shared_block)

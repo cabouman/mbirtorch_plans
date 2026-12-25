@@ -89,8 +89,8 @@ the 128 subsets.  The test does not measure the two parts separately.  It contai
 
 - `nightly_case.py` defines the case.
 - `triton_kernels.py` holds the short-formula kernel and the buffer kernel.
-- `shared_memory_kernel.cu` holds the shared-memory kernel.
-- `back_kernels.py` makes mbirtorch run one of the kernels in its back projection.
+- `shared_memory_back.cu` holds the shared-memory kernel, and `shared_memory_common.h` holds functions that it uses.
+- `test_kernels.py` makes mbirtorch run one of the kernels in its back projection.
 - `check_on_cpu.py` compares the kernels with mbirtorch's torch code on small scans.
 - `time_kernels.py` makes the measurements.  This experiment is `test_kernels` in the script.  It was a separate script
   when the job ran, and it had fewer columns in its results.
