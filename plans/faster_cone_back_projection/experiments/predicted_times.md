@@ -56,6 +56,29 @@ the copy of the sinogram.
 The short-formula kernel is not in the second table, because it reads the same values as today's kernel.  The buffer
 kernel also writes 6.5 TB to its buffer, and the L1 cache sends every write to the L2 cache.
 
+## Counts for the proposed change
+
+Section 5 of `plan.md` proposes three changes to today's kernel.  `proposed_change.patch` holds one commit for each of
+them.  The table gives the instructions per voxel and view.  The columns are the largest footprint in detector channels
+and rows.  mbirtorch uses squared weights for the Hessian diagonal.
+
+| Version of the kernel | 3 x 3 | 3 x 3, squared weights | 5 x 5 | 7 x 7 |
+|---|---|---|---|---|
+| Today's kernel | 129.5 | 133.1 | 216.2 | 349.1 |
+| With change 1, zeros outside the detector rows | 112.1 | 116.4 | 192.0 | 325.5 |
+| With changes 1 and 2, one index for the 3 rows | 84.0 | 88.8 | 145.8 | 276.0 |
+| With changes 1, 2, and 3, 32-bit indices for the views | 76.5 | 80.1 | 139.8 | 254.0 |
+
+These commands count the instructions with all three changes.  `<here>` is the path of this folder.
+
+```bash
+git clone https://github.com/cabouman/mbirtorch.git && cd mbirtorch
+git checkout -b changed ae82c8f && git am <here>/proposed_change.patch
+PYTHONPATH=$PWD python <here>/count_instructions.py
+```
+
+To count with change 1 only, run `git checkout changed~2` first.  For changes 1 and 2, use `changed~1`.
+
 ## Comparison with the measured times
 
 The predictions were made before the run of 2026-12-25 that `time_back_kernels.md` describes.  The table compares them

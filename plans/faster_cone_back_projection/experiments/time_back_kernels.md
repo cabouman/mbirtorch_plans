@@ -17,7 +17,7 @@ detector channels and 3 detector rows.
 | Kernel | Name in the scripts | Language | Work for each view |
 |---|---|---|---|
 | Today's kernel | `today` | Triton | It reads 9 detector values for each voxel. |
-| Short-formula kernel | `short_formulas` | Triton | It reads the same 9 values.  Its formulas for the weights are shorter. |
+| Short-formula kernel | `short_formulas` | Triton | It reads the same 9 values.  Its formulas for memory indices and weights are shorter. |
 | Buffer kernel | `buffer` | Triton | Pass 1 adds the channels once for each detector row and stores the row values in a buffer in GPU memory.  Pass 2 computes each voxel from 3 row values. |
 | Shared-memory kernel | `shared_16x64`, `shared_8x128`, `shared_8x256` | CUDA C++, also valid as HIP for AMD GPUs | It has the same two passes.  It stores the row values in shared memory, which is on the GPU chip. |
 
@@ -79,8 +79,9 @@ units of the GPU were busy 72% of the time with today's kernel, and 28% with the
 uses most of its integer instructions to compute and limit the index of each detector read.
 
 **mbirtorch spends 1.4 s outside the kernel with `vcd`, and 0.1 s with `all`.**  This time is the same for every kernel.
-It includes the geometry arrays and the copy of the sinogram.  mbirtorch copies the whole sinogram for each of the 128
-subsets.  The test does not measure the two parts separately.
+During this time, mbirtorch computes the geometry arrays, and it copies the sinogram into another order.  The copy has
+neighboring rows adjacent in memory, as the kernels need.  With `vcd`, mbirtorch copies the whole sinogram for each of
+the 128 subsets.  The test does not measure the two parts separately.  It contains no forward projection.
 
 `predicted_times.md` compares the times with the predictions that were made before the run.
 
@@ -118,3 +119,6 @@ The log is `cone_back_kernels-<job>.log` in that folder.  It ends with the table
 evaluation by up to 1.2e-5 on these scans.
 
 One of the scans places voxels exactly between two detector rows, where float rounding could select the wrong row.
+
+`check_changed_kernel.py` checks the change that Section 5 of `plan.md` proposes for today's kernel.  It runs
+mbirtorch's own tests of the cone beam back kernel on the CPU.  All 13 cases pass (2026-12-25), and two of them are new.

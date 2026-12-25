@@ -17,14 +17,16 @@ def short_formulas_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr
                                delta_voxel_slice, slice_center, inv_sdd,
                                ACCUMULATE: tl.constexpr, ROW_MARGIN: tl.constexpr,
                                BLOCK_P: tl.constexpr, BLOCK_L: tl.constexpr):
-    """This kernel is today's kernel with shorter formulas for the weights.
+    """This kernel is today's kernel with shorter formulas for the memory indices and the weights.
 
-    It reads the same 9 detector values for each voxel and view as today's kernel.  Three changes remove
-    instructions.
-    1. The three row weights of a voxel sum to ``w_p_r``.  The kernel computes two of them and subtracts.
-    2. The cone angle factor and the row weights multiply the sum over channels, not each detector value.
-    3. The sinogram copy has ``ROW_MARGIN`` rows of zeros before the first row and after the last row.  The
+    It reads the same 9 detector values for each voxel and view as today's kernel.  Five changes remove
+    instructions.  The first three are also the changes of proposed_change.patch, and they remove the most.
+    1. The sinogram copy has ``ROW_MARGIN`` rows of zeros before the first row and after the last row.  The
        kernel limits the row position to this range, so it needs no test for each row.
+    2. The kernel computes the integer index of the center row once, not once for each of the three rows.
+    3. The indices of the views are 32-bit integers.
+    4. The three row weights of a voxel sum to ``w_p_r``.  The kernel computes two of them and subtracts.
+    5. The cone angle factor multiplies the sum over the three rows, not each row weight.
 
     ``sino_ptr`` points to row 0 of the first channel, after the margin.
     """

@@ -2,6 +2,7 @@
 
 It compiles each kernel of back_kernels.py for the nightly case.  It then counts the instructions that one warp
 executes for one view.  A warp is a group of 32 threads that execute the same instructions together.
+A second table lists mbirtorch's own kernel for larger footprints and for squared weights.
 predicted_times.md describes the method and lists the results.
 
 Usage: python count_instructions.py
@@ -33,23 +34,34 @@ THREADS_PER_WARP = 32
 SMS, INSTRUCTIONS_PER_CLOCK, CLOCK_HZ = 132, 4, 1.98e9
 VIEWS_PER_LAUNCH = 52                   # This is mbirtorch's batch of views for the nightly case.
 ARITHMETIC = ('FFMA', 'FMUL', 'FADD')   # These instructions multiply, add, or do both.
+# The second table uses these pairs of a tap radius and a power of the weights.  A tap radius of r covers 2 r + 1
+# channels and 2 r + 1 rows.
+OTHER_LAUNCHES = ((1, 1), (1, 2), (2, 1), (3, 1))
 INSTRUCTION = re.compile(r'\s*/\*[0-9a-f]+\*/\s+(@!?U?P\w+\s+)?([A-Z][A-Z0-9_\.]*)(.*);')
 LABEL = re.compile(r'^\s*(\.L_x_\d+):\s*$')
 
 
-def triton_launches():
-    """This function returns the kernel, the arguments, and the compile-time constants of each Triton kernel."""
+def triton_launches(radius=1, power=1):
+    """This function returns the kernel, the arguments, and the compile-time constants of each Triton kernel.
+
+    ``radius`` and ``power`` are the tap radius and the power of the weights for mbirtorch's own kernel, ``today``.
+    """
     floats, integers = torch.zeros(1024), torch.zeros(1024, dtype=torch.int32)
     geometry = [floats, integers] + 6 * [floats]
     counts = [VIEWS_PER_LAUNCH, len(all_pixels()), CHANNELS]
     scalars = [0.5, (SLICES - 1) / 2.0, 1.0 / SOURCE_DETECTOR_DIST]
+    today_constants, today_stride = dict(DET_CHANNEL_RADIUS=radius, DET_ROW_RADIUS=radius, COEFF_POWER=power), ROWS
+    if hasattr(triton_cone, '_row_margin'):     # The kernel of proposed_change.patch reads zeros outside the detector.
+        today_constants['ROW_MARGIN'] = triton_cone._row_margin(radius)
+        today_stride += 2 * today_constants['ROW_MARGIN']
     margin_stride = ROWS + 2 * ROW_MARGIN
     align = KERNELS['buffer']['ROW_ALIGN']
     buffer_stride = align * math.ceil(ROWS / align)
     return {
         'today': (triton_cone._cone_back_kernel,
-                  [*geometry, floats, floats, *counts, ROWS, SLICES, 0, CHANNELS * ROWS, *scalars, float(ROWS)],
-                  dict(DET_CHANNEL_RADIUS=1, DET_ROW_RADIUS=1, COEFF_POWER=1)),
+                  [*geometry, floats, floats, *counts, today_stride, SLICES, 0, CHANNELS * today_stride, *scalars,
+                   float(ROWS)],
+                  today_constants),
         'short_formulas': (short_formulas_back_kernel,
                            [*geometry, floats, floats, *counts, float(ROWS), margin_stride, SLICES, 0,
                             CHANNELS * margin_stride, *scalars],
@@ -127,6 +139,16 @@ def main():
         blocks = math.ceil(pixels / tile['BLOCK_P']) * math.ceil(SLICES / tile['BLOCK_L'])
         seconds = blocks * warps * VIEWS * len(loop) / (SMS * INSTRUCTIONS_PER_CLOCK * CLOCK_HZ)
         print(f'| `{name}` | {len(loop)} | {per_voxel:.1f} | {share:.0%} | {seconds:.2f} s |', flush=True)
+
+    print("\nmbirtorch's own kernel:\n\n| Footprint | Weights | Instructions per voxel and view |\n|---|---|---|")
+    tile = KERNELS['today']
+    for radius, power in OTHER_LAUNCHES:
+        kernel, args, constants = triton_launches(radius, power)['today']
+        loop = view_loop(compile_triton_kernel(kernel, args, dict(ACCUMULATE=True, **constants, **tile)))
+        per_voxel = len(loop) * TRITON_OPTIONS['num_warps'] * THREADS_PER_WARP / (tile['BLOCK_P'] * tile['BLOCK_L'])
+        taps = 2 * radius + 1
+        print(f'| {taps} channels x {taps} rows | {"squared" if power == 2 else "not squared"} | {per_voxel:.1f} |',
+              flush=True)
 
 
 if __name__ == '__main__':
