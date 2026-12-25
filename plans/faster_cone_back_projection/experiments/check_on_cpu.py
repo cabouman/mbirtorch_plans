@@ -16,7 +16,7 @@ import torch
 
 import back_kernels
 import mbirtorch
-from back_kernels import CUDA_SOURCE, KERNELS, LaunchTimer, use_kernel
+from back_kernels import CUDA_SOURCE, KERNELS, GpuTimer, use_kernel
 from mbirtorch.cone_beam import _cone_back_view_batch
 
 # The torch back projection itself differs from a float64 evaluation by up to 1.2e-5 for scans with 270 rows.
@@ -30,7 +30,8 @@ def build_for_cpu(tile):
     """This function replaces compile_shared_memory_kernel.  It returns a function that runs the CPU build."""
     library = os.path.join(BUILD_DIR, '_'.join(str(value) for _, value in tile) + '.so')
     subprocess.run(['g++', '-O2', '-std=c++17', '-shared', '-fPIC', '-mfma', '-Wall', '-Wno-unknown-pragmas',
-                    *(f'-D{name}={value}' for name, value in tile), '-x', 'c++', CUDA_SOURCE, '-o', library], check=True)
+                    *(f'-D{name}={value}' for name, value in tile), '-x', 'c++', CUDA_SOURCE, '-o', library],
+                   check=True)
     kernel = ctypes.CDLL(library).shared_memory_back_cpu
 
     def run(grid, block, args):
@@ -77,7 +78,7 @@ def check(shape, names):
                 torch.as_tensor(model.get_params('view_params_array'), dtype=torch.float32),
                 **model._view_batch_args()) for p in (pixels, subset)}
             for name in names:
-                use_kernel(model, name, LaunchTimer())
+                use_kernel(model, name, GpuTimer())
                 for p in (pixels, subset):
                     result = model.sparse_back_project(sino, p)
                     worst[name] = max(worst[name], relative_difference(result, reference[len(p)]))
@@ -120,7 +121,7 @@ def check_half_rows(names):
     original = back_kernels._geometry_arrays
     back_kernels._geometry_arrays = lambda *_: [*arrays, torch.zeros(1)]
     for name in names:
-        result = back_kernels._back_function(name, LaunchTimer())(
+        result = back_kernels._back_function(name, GpuTimer())(
             sino, torch.arange(columns), torch.zeros(1, 2), num_rows_r=rows, num_channels=channels, num_slices=slices,
             delta_voxel_slice=1.0, source_detector_dist=100.0, det_channel_radius=1, det_row_radius=1)
         report(f'{name}, voxels between two rows', relative_difference(result, reference))

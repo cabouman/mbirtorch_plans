@@ -4,6 +4,8 @@ Every kernel runs inside mbirtorch's own back projection.  All kernels therefore
 arrays, the same batches of views, and the same output array.  Call ``use_kernel`` to choose the kernel of
 a model.
 """
+import collections
+import contextlib
 import functools
 import os
 import types
@@ -40,55 +42,84 @@ KERNELS = {
 }
 
 
-class LaunchTimer:
-    """This class adds up the GPU time of the kernel launches.
+class GpuTimer:
+    """This class adds up the GPU time of named parts of a program.
 
-    It records a CUDA event before and after each launch, so it does not make the program wait for the GPU.
+    It records a CUDA event before and after each part, so it does not make the program wait for the GPU.  A part can
+    contain other parts.  The name of an inner part starts with the name of the outer part, as in 'back/kernel'.
     """
 
     def __init__(self):
-        self.events = []
+        self.open_parts, self.events = [], []
 
-    def launch(self, run):
-        """This method calls ``run``, which launches one kernel, and records its start and end."""
+    @contextlib.contextmanager
+    def part(self, name):
+        """This context manager measures the GPU work that starts inside its ``with`` block."""
         if not torch.cuda.is_available():
-            run()
+            yield
             return
+        self.open_parts.append(name)
+        full_name = '/'.join(self.open_parts)
         start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
         start.record()
-        run()
+        yield
         end.record()
-        self.events.append((start, end))
+        self.open_parts.pop()
+        self.events.append((full_name, start, end))
+
+    def wrap(self, name, function):
+        """This method returns a function that runs ``function`` as the part ``name``."""
+        def timed(*args, **kwargs):
+            with self.part(name):
+                return function(*args, **kwargs)
+        return timed
 
     def seconds(self):
-        """This method returns the total time of the launches since the last call of this method."""
+        """This method returns a dictionary with the total time of each part since the last call of this method."""
         if self.events:
             torch.cuda.synchronize()
-        total = sum(start.elapsed_time(end) for start, end in self.events) / 1000.0
+        totals = collections.defaultdict(float)
+        for name, start, end in self.events:
+            totals[name] += start.elapsed_time(end) / 1000.0
         self.events = []
-        return total
+        return dict(totals)
 
 
 class _TimedTritonKernel:
-    """This class wraps a Triton kernel so that a LaunchTimer measures every launch."""
+    """This class wraps a Triton kernel so that a GpuTimer measures every launch as the part 'kernel'."""
 
     def __init__(self, kernel, timer):
         self.kernel, self.timer = kernel, timer
 
     def __getitem__(self, grid):
-        return lambda *args, **kwargs: self.timer.launch(lambda: self.kernel[grid](*args, **kwargs))
+        return self.timer.wrap('kernel', self.kernel[grid])
+
+
+def time_projections(model, timer):
+    """This function makes ``timer`` measure every projection of ``model`` and its parts.
+
+    The parts are 'back' and 'forward'.  Each of them contains 'geometry' for the geometry arrays and 'kernel' for the
+    kernel.  The part 'back/copy' is the copy of the sinogram.  mbirtorch 0.2.1 has no function for this copy, so the
+    part is missing there.
+    """
+    model.sparse_back_project = timer.wrap('back', model.sparse_back_project)
+    model.sparse_forward_project = timer.wrap('forward', model.sparse_forward_project)
+    for name, part in (('_cone_horizontal_data', 'geometry'), ('_cone_vertical_affine', 'geometry'),
+                       ('_channels_first_copy', 'copy')):
+        if hasattr(triton_cone, name):
+            setattr(triton_cone, name, timer.wrap(part, getattr(triton_cone, name)))
+    for name in ('_cone_back_kernel', '_cone_forward_kernel'):
+        setattr(triton_cone, name, _TimedTritonKernel(getattr(triton_cone, name), timer))
 
 
 def use_kernel(model, name, timer):
     """This function makes ``model`` use the back kernel ``name`` for every later back projection.
 
-    ``name`` is a key of KERNELS.  ``timer`` is a LaunchTimer that measures the launches.
+    ``name`` is a key of KERNELS.  Any other name stands for the kernel of the mbirtorch in use.  ``timer`` is a
+    GpuTimer that measures the parts of a test kernel's back projection.
     """
-    kernel = triton_cone._cone_back_kernel
-    if isinstance(kernel, _TimedTritonKernel):
-        kernel = kernel.kernel
-    triton_cone._cone_back_kernel = _TimedTritonKernel(kernel, timer)
-    back_function = triton_cone._cone_back_view_batch_triton if name == 'today' else _back_function(name, timer)
+    own = name == 'today' or name not in KERNELS
+    back_function = triton_cone._cone_back_view_batch_triton if own else _back_function(name, timer)
     forward_function = type(model)._view_batch_bodies(model)[0]
     model._view_batch_bodies = lambda: (forward_function, back_function)
     model.create_projectors()
@@ -105,8 +136,10 @@ def _back_function(name, timer):
                         band_slices=None, plan=None, accumulate_into=None, **a):
         assert coeff_power == 1, 'The test kernels do not compute squared weights.'
         assert (a['det_channel_radius'], a['det_row_radius']) == (1, 1), 'The test kernels need tap radius 1.'
+        with timer.part('geometry'):
+            geometry = _geometry_arrays(pixel_indices, view_params_batch, a)
         batch = types.SimpleNamespace(
-            sino=sino_batch, geometry=_geometry_arrays(pixel_indices, view_params_batch, a),
+            sino=sino_batch, geometry=geometry,
             num_views=len(view_params_batch), num_pixels=len(pixel_indices),
             num_rows=int(a['num_rows_r']), num_channels=int(a['num_channels']),
             band_len=int(a['num_slices'] if band_slices is None else band_slices), slice_start=int(slice_start),
@@ -157,37 +190,42 @@ def _blocks(extent, block):
 
 def _launch_short_formulas(b, tile, timer):
     row_stride = b.num_rows + 2 * ROW_MARGIN
-    copy = _channels_first_copy(b.sino, row_stride, ROW_MARGIN)
+    with timer.part('copy'):
+        copy = _channels_first_copy(b.sino, row_stride, ROW_MARGIN)
     grid = (_blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L']))
-    timer.launch(lambda: short_formulas_back_kernel[grid](
-        *b.geometry, copy.view(-1)[ROW_MARGIN:], b.out, b.num_views, b.num_pixels, b.num_channels,
-        float(b.num_rows), row_stride, b.band_len, b.slice_start, b.num_channels * row_stride, *b.scalars,
-        ACCUMULATE=b.accumulate, ROW_MARGIN=ROW_MARGIN, **tile, **TRITON_OPTIONS))
+    with timer.part('kernel'):
+        short_formulas_back_kernel[grid](
+            *b.geometry, copy.view(-1)[ROW_MARGIN:], b.out, b.num_views, b.num_pixels, b.num_channels,
+            float(b.num_rows), row_stride, b.band_len, b.slice_start, b.num_channels * row_stride, *b.scalars,
+            ACCUMULATE=b.accumulate, ROW_MARGIN=ROW_MARGIN, **tile, **TRITON_OPTIONS)
 
 
 def _launch_buffer(b, tile, timer):
     row_stride = tile['ROW_ALIGN'] * _blocks(b.num_rows, tile['ROW_ALIGN'])
-    copy = _channels_first_copy(b.sino, row_stride)
+    with timer.part('copy'):
+        copy = _channels_first_copy(b.sino, row_stride)
     p_blocks, l_blocks = _blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L'])
     block_values = p_blocks * tile['BLOCK_P'] * tile['BLOCK_W']          # the buffer size for one block of slices
     step = min(l_blocks, max(1, BUFFER_LIMIT_BYTES // (4 * block_values)))
     buffer = torch.empty(step * block_values, dtype=torch.float32, device=b.sino.device)
     for first in range(0, l_blocks, step):
-        timer.launch(lambda: buffer_back_kernel[(p_blocks, min(step, l_blocks - first))](
-            *b.geometry, copy, b.out, buffer, b.num_views, b.num_pixels, b.num_channels, b.num_rows, row_stride,
-            b.band_len, b.slice_start, first, b.num_channels * row_stride, *b.scalars,
-            ACCUMULATE=b.accumulate, **tile, **TRITON_OPTIONS))
+        with timer.part('kernel'):
+            buffer_back_kernel[(p_blocks, min(step, l_blocks - first))](
+                *b.geometry, copy, b.out, buffer, b.num_views, b.num_pixels, b.num_channels, b.num_rows, row_stride,
+                b.band_len, b.slice_start, first, b.num_channels * row_stride, *b.scalars,
+                ACCUMULATE=b.accumulate, **tile, **TRITON_OPTIONS)
 
 
 def _launch_shared_memory(b, tile, timer):
     row_stride = ROWS_PER_LOAD * _blocks(b.num_rows, ROWS_PER_LOAD)
-    copy = _channels_first_copy(b.sino, row_stride)
+    with timer.part('copy'):
+        copy = _channels_first_copy(b.sino, row_stride)
     kernel = compile_shared_memory_kernel(tuple(tile.items()))
     grid = (_blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L']), 1)
-    timer.launch(lambda: kernel(
-        grid=grid, block=(tile['BLOCK_P'] * THREADS_PER_PIXEL, 1, 1),
-        args=[*b.geometry, copy, b.out, b.num_views, b.num_pixels, b.num_channels, row_stride, b.band_len,
-              b.slice_start, *b.scalars, int(b.accumulate)]))
+    with timer.part('kernel'):
+        kernel(grid=grid, block=(tile['BLOCK_P'] * THREADS_PER_PIXEL, 1, 1),
+               args=[*b.geometry, copy, b.out, b.num_views, b.num_pixels, b.num_channels, row_stride, b.band_len,
+                     b.slice_start, *b.scalars, int(b.accumulate)])
 
 
 @functools.lru_cache(maxsize=None)

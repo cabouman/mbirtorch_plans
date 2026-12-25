@@ -1,0 +1,233 @@
+"""This script times cone beam projections and reconstructions of the nightly case on one GPU.
+
+Usage: python time_kernels.py <experiment> <mbirtorch clone> <output folder>
+
+An experiment is a list of runs, and EXPERIMENTS holds the lists.  Each run times one back kernel in one workload, in
+its own process and inside mbirtorch's own code.  nightly_case.py describes the workloads.  The script writes
+results.csv and prints it as a table.  time_back_kernels.md and time_changed_kernel.md describe the experiments.
+"""
+import csv
+import gc
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import time
+
+# The kernels are the test kernels of back_kernels.py, or mbirtorch's own kernel at one of these commits.  The test
+# kernels run in the version that holds today's kernel, which is mbirtorch 0.2.1.
+COMMITS = {'today': 'ae82c8f', 'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
+TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
+# Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
+# of a workload compare their output with the output of the first run.
+EXPERIMENTS = {
+    'test_kernels': [(kernel, workload) for workload in ('back_all', 'back_vcd')
+                     for kernel in ('today', *TEST_KERNELS, 'today')],
+    'changed_kernel': [*((kernel, workload) for workload in ('back_all', 'back_vcd') for kernel in (*COMMITS, 'today')),
+                       ('today', 'forward_all'), ('today', 'forward_vcd'),
+                       ('today', 'recon'), ('changes_1_2_3', 'recon')],
+}
+REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
+RECON_REPEATS = 2               # The same number for a reconstruction.
+CLOCK_SAMPLE_MS = 100           # nvidia-smi reads the clock and the power this often during the timed runs.
+COUNTER_SECONDS = 8             # A separate run of this length reads the GPU's activity counters, once per second.
+# These are the numbers of the counters in NVIDIA's management library (nvmlGpmMetricId_t).
+COUNTERS = {'sm_active_pct': 2, 'warps_in_use_pct': 3, 'integer_pct': 4, 'dram_pct': 10, 'fp32_pct': 12}
+# The script measures these parts of a run.  back_kernels.time_projections describes them.
+PARTS = ('back', 'back/geometry', 'back/copy', 'back/kernel', 'forward', 'forward/geometry', 'forward/kernel')
+REFERENCE_BYTES = 2**28         # The script stores about this much of the output of the first run.
+MB = 2**20
+
+
+def as_number(text):
+    """This function converts a reading of nvidia-smi to a float.  The result is NaN if the reading is not a number."""
+    try:
+        return float(text)
+    except ValueError:
+        return float('nan')
+
+
+class ClockMonitor:
+    """This class reads the GPU clock and power with nvidia-smi while a ``with`` block runs."""
+
+    def __init__(self, uuid):
+        self.command = ['nvidia-smi', '-i', uuid, '--format=csv,noheader,nounits', f'--loop-ms={CLOCK_SAMPLE_MS}',
+                        '--query-gpu=clocks.sm,power.draw,temperature.gpu,clocks_throttle_reasons.active']
+
+    def __enter__(self):
+        self.process = subprocess.Popen(self.command, stdout=subprocess.PIPE, text=True)
+        return self
+
+    def __exit__(self, *exception):
+        self.process.terminate()
+        rows = [line.split(', ') for line in self.process.communicate()[0].splitlines()]
+        clocks, powers, temperatures = ([as_number(row[i]) for row in rows if len(row) == 4] for i in range(3))
+        self.summary = {'clock_min_mhz': min(clocks, default=None), 'power_max_w': max(powers, default=None),
+                        'temperature_max_c': max(temperatures, default=None),
+                        'throttle_reasons': ' '.join(sorted({row[3] for row in rows if len(row) == 4}))}
+
+
+def read_counters(project, uuid, path):
+    """This function repeats ``project`` while nvidia-smi reads the activity counters of the GPU.
+
+    It writes the readings to ``path`` and returns the median of each counter.  Each value is a percentage.  The
+    values are NaN or missing if the driver does not allow the readings.
+    """
+    command = ['nvidia-smi', 'dmon', '-i', uuid, '-s', 'p', '-d', '1', '-c', str(COUNTER_SECONDS),
+               '--gpm-metrics=' + ','.join(str(number) for number in COUNTERS.values()), '--format', 'csv,nounit']
+    with open(path, 'w') as f:
+        process = subprocess.Popen(command, stdout=f, stderr=subprocess.STDOUT)
+        while process.poll() is None:
+            project()
+    with open(path) as f:
+        rows = [line.split(',')[-len(COUNTERS):] for line in f if line.strip() and not line.startswith('#')]
+    # The first and the last reading can include time without work.
+    rows = [[as_number(value) for value in row] for row in rows[1:-1] if len(row) == len(COUNTERS)]
+    return {name: statistics.median(column) for name, column in zip(COUNTERS, zip(*rows))}
+
+
+def difference_from_first_run(output, path):
+    """This function compares a part of ``output`` with the file at ``path``, which the first run of a workload writes.
+
+    It returns the largest difference, relative to the largest value.
+    """
+    import torch
+    output = output.tensors[0] if hasattr(output, 'tensors') else output
+    output = output[::math.ceil(output.numel() * output.element_size() / REFERENCE_BYTES)].contiguous()
+    if not os.path.exists(path):
+        torch.save(output.cpu(), path)
+    reference = torch.load(path).to(output.device)
+    return float((output - reference).abs().max() / reference.abs().max())
+
+
+def measure(kernel, workload_name, folder, label):
+    """This function measures one kernel in one workload in the current process, and it writes a JSON file."""
+    import torch
+    import mbirtorch
+    from back_kernels import GpuTimer, time_projections, use_kernel
+    from nightly_case import nightly_model, workload
+
+    assert torch.cuda.is_available(), 'NOT ON GPU'
+    assert mbirtorch.__file__.startswith(os.environ['PYTHONPATH']), f'wrong mbirtorch: {mbirtorch.__file__}'
+    print('library under test:', mbirtorch.__file__, flush=True)
+    uuid = f'GPU-{torch.cuda.get_device_properties(0).uuid}'
+    model, timer = nightly_model(), GpuTimer()
+    model.configure_devices(num_devices=1)
+    use_kernel(model, kernel, timer)
+    time_projections(model, timer)
+    run_once = workload(model, workload_name)
+
+    def run():
+        output = run_once()
+        torch.cuda.synchronize()
+        return output
+
+    run()
+    timer.seconds()
+    runs, peaks, output = [], [], None
+    with ClockMonitor(uuid) as clock:
+        for _ in range(RECON_REPEATS if workload_name == 'recon' else REPEATS):
+            output = None
+            gc.collect()
+            torch.cuda.reset_peak_memory_stats()
+            start = time.perf_counter()
+            output = run()
+            runs.append((time.perf_counter() - start, timer.seconds()))
+            peaks.append(torch.cuda.max_memory_allocated() / MB)
+    difference = difference_from_first_run(output, os.path.join(folder, f'reference_{workload_name}.pt'))
+    output = None
+    counters = {}
+    if workload_name != 'recon':
+        counters = read_counters(run, uuid, os.path.join(folder, f'counters_{label}.txt'))
+
+    seconds, parts = min(runs, key=lambda pair: pair[0])        # The parts are those of the shortest run.
+    record = {'kernel': kernel, 'workload': workload_name, 'seconds': seconds,
+              'seconds_max': max(total for total, _ in runs),
+              **{name: parts.get(name) for name in PARTS}, 'peak_mb': max(peaks), 'difference_from_today': difference,
+              **clock.summary, **counters}
+    with open(os.path.join(folder, f'record_{label}.json'), 'w') as f:
+        json.dump(record, f)
+
+
+def environment(clone):
+    """This function returns the versions that the results depend on, as lines of text."""
+    import torch
+    import triton
+    commits = ', '.join(f'{name} {git(clone, "rev-parse", commit)}' for name, commit in COMMITS.items())
+    driver = subprocess.run(['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader'],
+                            capture_output=True, text=True).stdout.strip()
+    return (f'mbirtorch commits: {commits}\n'
+            f'torch {torch.__version__}, CUDA {torch.version.cuda}, triton {triton.__version__}\n'
+            f'GPU and driver: {driver}\n')
+
+
+def git(clone, *arguments):
+    """This function runs a git command in ``clone`` and returns its output."""
+    return subprocess.run(['git', '-C', clone, *arguments], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def source_folder(kernel, clone, folder):
+    """This function returns a folder with the mbirtorch package that ``kernel`` needs.  It makes the folder once."""
+    commit = COMMITS.get(kernel, COMMITS['today'])
+    source = os.path.join(folder, f'mbirtorch_{commit}')
+    if not os.path.exists(source):
+        os.makedirs(source)
+        archive = os.path.join(folder, 'mbirtorch.tar')
+        git(clone, 'archive', f'--output={archive}', commit, 'mbirtorch')
+        subprocess.run(['tar', '-xf', archive, '-C', source], check=True)
+        os.remove(archive)
+    return source
+
+
+def table(records):
+    """This function returns the results as a Markdown table."""
+    columns = {'kernel': '{}', 'workload': '{}', 'seconds': '{:.3f}', 'seconds_max': '{:.3f}',
+               **{name: '{:.3f}' for name in PARTS}, 'peak_mb': '{:.1f}', 'difference_from_today': '{:.1e}',
+               'clock_min_mhz': '{}', 'power_max_w': '{}', 'throttle_reasons': '{}',
+               **{name: '{}' for name in COUNTERS}}
+    lines = ['| ' + ' | '.join(columns) + ' |', '|' + '---|' * len(columns)]
+    for record in records:
+        cells = [form.format(record[name]) if record.get(name) is not None else '-' for name, form in columns.items()]
+        lines.append('| ' + ' | '.join(cells) + ' |')
+    return '\n'.join(lines)
+
+
+def main(experiment, clone, folder):
+    folder = os.path.abspath(folder)
+    os.makedirs(folder)
+    with open(os.path.join(folder, 'environment.txt'), 'w') as f:
+        f.write(environment(clone))
+    records, failures = [], []
+    for position, (kernel, workload_name) in enumerate(EXPERIMENTS[experiment]):
+        label = f'{position}_{workload_name}_{kernel}'
+        start = time.perf_counter()
+        command = [sys.executable, '-u', os.path.abspath(__file__), kernel, workload_name, folder, label]
+        if subprocess.run(command, env={**os.environ, 'PYTHONPATH': source_folder(kernel, clone, folder)}).returncode:
+            failures.append(label)
+            continue
+        with open(os.path.join(folder, f'record_{label}.json')) as f:
+            records.append(json.load(f))
+        print(f'{label}: {records[-1]["seconds"]:.3f} s; the process took {time.perf_counter() - start:.0f} s',
+              flush=True)
+    for workload_name in {name for _, name in EXPERIMENTS[experiment]}:
+        path = os.path.join(folder, f'reference_{workload_name}.pt')
+        if os.path.exists(path):
+            os.remove(path)
+    names = list(dict.fromkeys(name for record in records for name in record))
+    with open(os.path.join(folder, 'results.csv'), 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=names)
+        writer.writeheader()
+        writer.writerows(records)
+    with open(os.path.join(folder, 'environment.txt')) as f:
+        print(f.read())
+    print(table(records))
+    print('failed:', ', '.join(failures) or 'none')
+    return len(failures)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 4:
+        sys.exit(main(*sys.argv[1:]))
+    measure(kernel=sys.argv[1], workload_name=sys.argv[2], folder=sys.argv[3], label=sys.argv[4])

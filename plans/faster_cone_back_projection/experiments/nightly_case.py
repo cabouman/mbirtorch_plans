@@ -15,6 +15,8 @@ SOURCE_ISO_DIST = SOURCE_DETECTOR_DIST / 2.0
 # VCD's default partitions have 128 subsets from iteration 4 on.
 VCD_SUBSETS = 128
 SEED = 0
+# The nightly's VCD test uses these numbers.
+VCD_ITERATIONS, WEIGHT_SEED, VCD_SEED = 3, 13, 7
 
 
 def nightly_model():
@@ -35,3 +37,47 @@ def vcd_subsets(device=None):
     """This function returns one partition of the pixel columns, as VCD makes it, with one subset in each row."""
     partition = mbirtorch.gen_pixel_partition(RECON_SHAPE, VCD_SUBSETS, rng=np.random.default_rng(SEED))
     return torch.as_tensor(partition, dtype=torch.int64, device=device)
+
+
+def workload(model, name):
+    """This function prepares the input of one workload.  It returns a function that runs the workload once.
+
+    The workloads are:
+        back_all, forward_all    one projection with every pixel column, as in the nightly
+        back_vcd, forward_vcd    128 projections, one for each subset of a VCD partition; together the subsets
+                                 contain every pixel column
+        recon                    the nightly's VCD test: three iterations with weights that are not constant
+    The returned function returns the output of the last projection or of the reconstruction.
+    """
+    if name == 'recon':
+        return _reconstruction(model)
+    direction, pixel_set = name.split('_')
+    pixel_lists = [all_pixels()] if pixel_set == 'all' else list(vcd_subsets('cuda'))
+    generator = torch.Generator('cuda').manual_seed(SEED)
+    if direction == 'back':
+        values, project = torch.rand((VIEWS, ROWS, CHANNELS), generator=generator, device='cuda'), 'sparse_back_project'
+    else:
+        values = torch.rand((len(pixel_lists[0]), SLICES), generator=generator, device='cuda')
+        project = 'sparse_forward_project'
+
+    def run():
+        output = None
+        for pixels in pixel_lists:
+            output = None                       # The last output is released before the next one is made.
+            output = getattr(model, project)(values, pixels)
+        return output
+    return run
+
+
+def _reconstruction(model):
+    """This function returns a function that runs the nightly's VCD test, from arrays in host memory."""
+    sino = np.random.default_rng(SEED).random((VIEWS, ROWS, CHANNELS), dtype=np.float32)
+    weights = np.random.default_rng(WEIGHT_SEED).uniform(0.5, 1.5, size=sino.shape).astype(np.float32)
+    np.random.seed(VCD_SEED)
+    partitions, sequence = model.initialize_recon(sino, weights=weights, max_iterations=VCD_ITERATIONS)[3:5]
+
+    def run():
+        np.random.seed(VCD_SEED)
+        return model._vcd_recon(sino, partitions, sequence, stop_threshold_change_pct=0.0, weights=weights,
+                                init_recon=None)[0]
+    return run

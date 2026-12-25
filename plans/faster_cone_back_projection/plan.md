@@ -2,8 +2,8 @@
 
 Status: ACTIVE
 Updated: 2026-12-25
-Code: mbirtorch main ae82c8f (0.2.1), unchanged; the test kernels and the proposed change are in experiments/
-Next step: Greg reviews the proposed change to today's kernel (Section 5).
+Code: mbirtorch branch claude/project-thread-nmq2cq (three commits on main ae82c8f, not merged); test kernels in experiments/
+Next step: time the changed kernel on one H100 and run mbirtorch's tests there (Section 7, step 3).
 
 ## 1. Summary
 
@@ -153,6 +153,10 @@ Today, the kernel computes the position of each view in the arrays with 64-bit i
 After the change, it uses 32-bit integers.  They are large enough, because mbirtorch limits the arrays of one batch of
 views to 2 GiB.  A limit above 8 GiB would need 64-bit integers again.
 
+One 64-bit integer stays, and the code below does not show it.  The kernel uses it for the position of each voxel in the
+output.  The output can hold the whole volume, and a volume of about 1400 x 1400 x 1400 voxels has more values than a
+32-bit integer can count.  The kernel computes this position once for each batch of views, so it costs almost no time.
+
 ```diff
 -        pix_base = v.to(tl.int64) * num_pixels + p_offs
 +        pix_base = v * num_pixels + p_offs
@@ -182,8 +186,8 @@ short-formula kernel, in proportion to the instructions.  All three kernels read
 
 ### Files
 
-`experiments/proposed_change.patch` holds the complete code, with one commit for each of the three changes.  Two files
-of mbirtorch change:
+The branch `claude/project-thread-nmq2cq` of mbirtorch holds the complete code, with one commit for each of the three
+changes.  `experiments/proposed_change.patch` holds the same commits.  Two files of mbirtorch change:
 
 - `mbirtorch/triton_cone.py` holds the kernel and the function that launches it.  The function that estimates the
   memory, `_cone_back_view_batch_cost`, also counts the rows of zeros.
@@ -231,10 +235,12 @@ not be able to compile CUDA C++.
 ## 7. Steps
 
 1. Time the back kernels on one H100.  Done on 2026-12-25.
-2. Review the proposed change to today's kernel (Section 5).
+2. Review the proposed change to today's kernel (Section 5).  Greg approved it on 2026-12-25.
 3. Put the change on a branch of mbirtorch.  Run the GPU tests on one H100, and time the kernel after each of the three
    changes.  The same job measures the sinogram copy and the geometry arrays separately.
 4. Test the forward kernel in the same way, with fewer index computations in Triton and with shared memory in CUDA C++.
+   Today's forward kernel has four 64-bit integers.  Three of them belong to one batch of views, so they could become
+   32-bit integers.  The fourth belongs to the voxels of the whole volume, so it has to stay.
 5. Decide about CUDA C++ (Section 6).
 6. If the sinogram copy takes much of the 1.4 s, consider how VCD could avoid it.  VCD could store the error sinogram
    with neighboring rows adjacent.  The forward kernel already computes its output in this order, and mbirtorch then

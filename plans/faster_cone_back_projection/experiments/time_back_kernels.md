@@ -92,7 +92,8 @@ the 128 subsets.  The test does not measure the two parts separately.  It contai
 - `shared_memory_kernel.cu` holds the shared-memory kernel.
 - `back_kernels.py` makes mbirtorch run one of the kernels in its back projection.
 - `check_on_cpu.py` compares the kernels with mbirtorch's torch code on small scans.
-- `time_back_kernels.py` makes the measurements.
+- `time_kernels.py` makes the measurements.  This experiment is `test_kernels` in the script.  It was a separate script
+  when the job ran, and it had fewer columns in its results.
 - `run_on_gautschi.sh` is the Slurm job.
 
 The page `predicted_times.md` describes `count_instructions.py` and `memory_traffic.py`, which predict the times.
@@ -106,11 +107,11 @@ job.
 mkdir -p /scratch/gautschi/$USER/cone_back_kernels && cd /scratch/gautschi/$USER/cone_back_kernels
 git clone https://github.com/cabouman/mbirtorch.git && git -C mbirtorch checkout ae82c8f
 git clone --branch claude/project-thread-nmq2cq https://github.com/cabouman/mbirtorch_plans.git
-sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh test_kernels
 ```
 
-The log is `cone_back_kernels-<job>.log` in that folder.  It ends with the table of results.  The folder
-`results_<job>` holds `results.csv`, the versions in `environment.txt`, and the counter readings.
+The log is `cone_kernels-<job>.log` in that folder.  It ends with the table of results.  The folder
+`results_<job>/test_kernels` holds `results.csv`, the versions in `environment.txt`, and the counter readings.
 
 ## Checks without a GPU
 
