@@ -1,0 +1,81 @@
+# Timing of the back kernels on one H100
+
+Status: not run yet.
+
+## Question
+
+What limits the speed of today's cone beam back kernel, and how much faster are the kernels that do less
+work for each voxel?
+
+## Kernels
+
+All kernels compute the same sums with the same footprint weights.  A voxel's footprint covers at most 3
+detector channels and 3 detector rows.
+
+| Kernel | Name in the scripts | Language | Work for each view |
+|---|---|---|---|
+| Today's kernel | `today` | Triton | It reads 9 detector values for each voxel. |
+| Short-formula kernel | `short_formulas` | Triton | It reads the same 9 values.  Its formulas for the weights are shorter. |
+| Buffer kernel | `buffer` | Triton | Pass 1 adds the channels once for each detector row and stores the row values in a buffer in GPU memory.  Pass 2 computes each voxel from 3 row values. |
+| Shared-memory kernel | `shared_16x64`, `shared_8x128`, `shared_8x256` | CUDA C++, also valid as HIP for AMD GPUs | It has the same two passes.  It stores the row values in shared memory, which is on the GPU chip. |
+
+The two numbers in the names of the shared-memory kernel are the pixel columns and the slices of one block.
+
+## Method
+
+- **Case.**  The case is the largest cone beam case of the nightly performance test.  It has 1024 views, a detector
+  with 1008 rows and 992 channels, and a volume of 992 x 992 x 1008 voxels.  The region of reconstruction has
+  771,240 pixel columns.
+- **One change at a time.**  Every kernel runs inside mbirtorch's own back projection.  The geometry arrays, the
+  batches of 52 views, the output array, and the input are the same for every kernel.  Only the kernel and its
+  copy of the sinogram differ.
+- **Pixels.**  Each kernel projects two sets of pixels.  The set `all` is one call with every pixel column, as in
+  the nightly.  The set `vcd` is 128 calls, one for each subset of a VCD partition.  VCD uses 128 subsets from
+  iteration 4 on.  Both sets contain every pixel column, so their times can be compared.
+- **Time.**  Each kernel runs in its own process.  One projection compiles the kernel, and the next five are timed.
+  CUDA events also measure the kernels alone, without the geometry arrays and the sinogram copy.
+- **Drift.**  Today's kernel runs first and last.  The difference between the two runs shows how much the GPU
+  changes during the job.
+- **Clock.**  nvidia-smi reads the clock and the power every 0.1 s.  A lower clock would make a kernel slower for
+  a reason that has nothing to do with the kernel.
+- **Memory.**  The peak is `torch.cuda.max_memory_allocated`, as in the nightly.
+- **Result check.**  The table lists the largest difference from the output of today's kernel, relative to the
+  largest value.
+- **Activity counters.**  A separate run of 8 s reads counters of the GPU: the share of time with integer
+  instructions, the share with float32 arithmetic, the share of warps in use, and the share of the GPU memory's
+  speed.  They help to explain the times.  The driver may not allow these readings.
+
+## Files
+
+- `nightly_case.py` defines the case.
+- `triton_kernels.py` holds the short-formula kernel and the buffer kernel.
+- `shared_memory_kernel.cu` holds the shared-memory kernel.
+- `back_kernels.py` makes mbirtorch run one of the kernels in its back projection.
+- `check_on_cpu.py` compares the kernels with mbirtorch's torch code on small scans.
+- `time_back_kernels.py` makes the measurements.
+- `run_on_gautschi.sh` is the Slurm job.
+
+## How to run it
+
+These commands run on a login node of gautschi.  They create the folder, get both repositories, and submit the
+job.
+
+```bash
+mkdir -p /scratch/gautschi/$USER/cone_back_kernels && cd /scratch/gautschi/$USER/cone_back_kernels
+git clone https://github.com/cabouman/mbirtorch.git && git -C mbirtorch checkout ae82c8f
+git clone --branch claude/project-thread-nmq2cq https://github.com/cabouman/mbirtorch_plans.git
+sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+```
+
+The log is `cone_back_kernels-<job>.log` in that folder.  It ends with the table of results.  The folder
+`results_<job>` holds `results.csv`, the versions in `environment.txt`, and the counter readings.
+
+## Checks without a GPU
+
+`check_on_cpu.py` passes for every test kernel (2026-12-25).  The largest difference from mbirtorch's torch code is
+1.8e-5 of the largest value, for scans with 270 detector rows.  The torch code itself differs from a float64
+evaluation by up to 1.2e-5 on these scans.
+
+One of the scans places voxels exactly between two detector rows, where float rounding could select the wrong row.
+
+The checks do not cover the launch of the shared-memory kernel on a GPU or the size of the nightly case.
