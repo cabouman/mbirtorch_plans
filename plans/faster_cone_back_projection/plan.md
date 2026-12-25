@@ -2,8 +2,8 @@
 
 Status: ACTIVE
 Updated: 2026-12-25
-Code: mbirtorch branch claude/project-thread-nmq2cq (three commits on main ae82c8f, not merged); test kernels in experiments/
-Next step: time the changed kernel on one H100 and run mbirtorch's tests there (Section 7, step 3).
+Code: mbirtorch branch claude/project-thread-nmq2cq (on main ae82c8f, not merged); test kernels in experiments/
+Next step: test the forward kernel in the same way (Section 7, step 4).
 
 ## 1. Summary
 
@@ -14,9 +14,11 @@ Triton takes 2.87 s.  All three need the same GPU memory, and their results agre
 The number of machine instructions limits today's kernel.  It executes 130 instructions for each voxel and view, and
 only a quarter of them are additions and multiplications.  Many of the others compute memory indices.
 
-We propose to start with a small change to today's Triton kernel, which Section 5 describes.  The changed kernel
-computes fewer memory indices, and it executes 41% fewer instructions.  We estimate that back projection then takes
-3.1 s.  The decision about CUDA C++ can wait until the forward kernel has been tested in the same way.
+A small change to today's Triton kernel removes 41% of the instructions.  Section 5 describes the change, and a branch
+of mbirtorch holds it.  With this change, back projection takes 2.86 s instead of 4.50 s, and the results and the peak
+memory stay the same.  The nightly's VCD test takes 37.1 s instead of 44.9 s.
+
+The next step is to test the forward kernel in the same way.  The decision about CUDA C++ can wait for that test.
 
 ## 2. The kernels
 
@@ -67,21 +69,32 @@ the kernel.  It repeats two tasks for each subset:
 - **mbirtorch computes the geometry arrays.**  These arrays describe where each pixel column projects on the detector in
   each view.  Each subset has different pixel columns, so it needs different arrays.
 
-The test does not measure the two tasks separately.  The 128 copies read and write 1.0 TB in total.  This takes at least
-0.3 s, because the memory of an H100 moves at most 3.35 TB/s [1].
+A second run measured the two tasks separately (`experiments/time_changed_kernel.md`).  The 128 copies take 1.05 s, and
+the geometry arrays take 0.35 s.
 
 In a reconstruction, the update of each subset changes the error sinogram.  The copy from the previous subset is then
 out of date, so each subset needs a new copy.
 
 ## 4. Effect on a reconstruction
 
-We estimate the effect from the nightly's VCD test of the same case, which takes 45.0 s on one H100.  This test runs
-three iterations and contains five back projections: one for the initial image, one for the Hessian diagonal, and one
-for each iteration.  We assume that each back projection saves as much time as it does for all pixels at once.  The test
-then takes about 38 s with the change of Section 5, and about 29 s with the shared-memory kernel.  We have not run this
-test with either kernel.
+We measured the effect with the nightly's VCD test of the same case.  This test runs three iterations.  It contains five
+back projections: one for the initial image, one for the Hessian diagonal, and one for each iteration.  The table
+compares today's kernel with the change of Section 5.
 
-## 5. Proposed change to today's kernel
+| Part of the test | Today | With the change |
+|---|---|---|
+| Back projection | 23.6 s | 15.8 s |
+| Forward projection | 18.9 s | 18.9 s |
+| Everything else | 2.4 s | 2.3 s |
+| Total | 44.9 s | 37.1 s |
+
+With the change, forward projection takes half of the time.  With the shared-memory kernel, we estimate a total of 29 s.
+We have not run the test with that kernel.
+
+A longer reconstruction saves a smaller share, because most of its iterations use 128 subsets.  The two projections of
+one such iteration take 11.3 s today, and the change saves 1.4 s of this time.
+
+## 5. Change to today's kernel
 
 The change shortens the computation of memory indices.  Each voxel still reads the same 9 detector values and uses the
 same weights.
@@ -170,19 +183,16 @@ output.  The output can hold the whole volume, and a volume of about 1400 x 1400
 
 ### Effect on the speed
 
-The table shows the machine instructions for each voxel and view.  We counted them in the compiled kernels.
-`experiments/predicted_times.md` also lists the counts for larger footprints and for squared weights.
+The table shows the machine instructions for each voxel and view, which we counted in the compiled kernels.  It also
+shows the time of each version on one H100.  `experiments/time_changed_kernel.md` describes this test.
+`experiments/predicted_times.md` lists the instructions for larger footprints and for squared weights.
 
-| Version of the kernel | Instructions |
-|---|---|
-| Today's kernel | 130 |
-| With change 1 | 112 |
-| With changes 1 and 2 | 84 |
-| With changes 1, 2, and 3 | 77 |
-
-We estimate that back projection takes 3.1 s for all pixels at once and 4.8 s for 128 VCD subsets.  Today it takes
-4.50 s and 5.96 s.  To get this estimate, we interpolated between the measured times of today's kernel and the
-short-formula kernel, in proportion to the instructions.  All three kernels read the same detector values.
+| Version of the kernel | Instructions | Time for all pixels at once | Time for 128 VCD subsets |
+|---|---|---|---|
+| Today's kernel | 130 | 4.50 s | 5.98 s |
+| With change 1 | 112 | 3.97 s | 5.52 s |
+| With changes 1 and 2 | 84 | 3.12 s | 4.80 s |
+| With changes 1, 2, and 3 | 77 | 2.86 s | 4.63 s |
 
 ### Files
 
@@ -195,9 +205,10 @@ changes.  `experiments/proposed_change.patch` holds the same commits.  Two files
 
 ### What stays the same
 
-- The results stay the same to within float32 rounding.
+- The results stay the same.  In the timing test, the back projections with and without the change were identical.
 - The user interface and the arguments of the projection functions stay the same.
-- The peak GPU memory stays nearly the same.  The rows of zeros add about 1.2 MB in the case of Section 3.
+- The peak GPU memory stays nearly the same.  For 128 VCD subsets, the rows of zeros increase it from 4,480 MB to
+  4,483 MB.
 - The kernel still handles every footprint size and the squared weights of the Hessian diagonal.  No second version of
   the kernel is needed.
 - The torch code, the forward kernel, and the kernels of the other geometries stay the same.
@@ -205,9 +216,9 @@ changes.  `experiments/proposed_change.patch` holds the same commits.  Two files
 ### Difference from the short-formula kernel
 
 The short-formula kernel has two more changes, which we leave out.  It computes one of the 3 row weights by subtraction,
-and it applies the cone angle factor once for each voxel instead of once for each row.  Together they would remove
-another 8 instructions, which saves about 0.2 s.  The subtraction saves most of this, and its formulas hold only for
-footprints of at most 3 rows.  mbirtorch would then need two versions of this part of the kernel.
+and it applies the cone angle factor once for each voxel instead of once for each row.  Together they remove another 8
+instructions, but they save no time.  The short-formula kernel takes 2.87 s, and the changed kernel takes 2.86 s.  The
+formulas with the subtraction also hold only for footprints of at most 3 rows.
 
 ### Checks
 
@@ -226,8 +237,8 @@ kernels in a second language.  Second, it would compile them with `torch.cuda._c
 private, so it can change between PyTorch versions.  It also raises an error on a computer without a CUDA installation,
 unless the caller sets a folder for the CUDA headers.
 
-The forward projection of this case takes 4.81 s.  After a faster back projection, it would take most of the time of a
-reconstruction.  A second language is easier to justify if it makes both projections faster.
+The forward projection of this case takes 4.81 s.  With the faster back projection, it takes half of the time of the
+nightly's VCD test (Section 4).  A second language is easier to justify if it makes both projections faster.
 
 The changed Triton kernel remains useful if mbirtorch adopts the shared-memory kernel later, because some computers may
 not be able to compile CUDA C++.
@@ -242,9 +253,10 @@ not be able to compile CUDA C++.
    Today's forward kernel has four 64-bit integers.  Three of them belong to one batch of views, so they could become
    32-bit integers.  The fourth belongs to the voxels of the whole volume, so it has to stay.
 5. Decide about CUDA C++ (Section 6).
-6. If the sinogram copy takes much of the 1.4 s, consider how VCD could avoid it.  VCD could store the error sinogram
-   with neighboring rows adjacent.  The forward kernel already computes its output in this order, and mbirtorch then
-   copies the output into the usual order.  Both copies would go away.
+6. Consider how VCD could avoid copies of the sinogram.  With 128 subsets, the copies for back projection take 1.05 s of
+   each iteration.  Forward projection spends another 1.28 s outside its kernel and the geometry arrays.  In this time,
+   it fills its output with zeros and copies the output into the usual order.  VCD could store the error sinogram with
+   neighboring rows adjacent, which is the order of both kernels.  Both copies would then go away.
 7. Repeat the timing on an AMD GPU, for example an MI210 of Purdue's Negishi cluster.  This step needs access to
    Negishi.
 
@@ -255,9 +267,4 @@ get the same change later.
 
 - The test covers one scan size, one GPU model, and one GPU at a time.
 - The test kernels do not compute squared weights.
-- The times of the changed Triton kernel are estimates.
 - The shared-memory kernel has not run on an AMD GPU.  It only compiles for AMD.
-
-## Source
-
-1. https://www.nvidia.com/en-us/data-center/h100/, the memory bandwidth of the H100 SXM.
