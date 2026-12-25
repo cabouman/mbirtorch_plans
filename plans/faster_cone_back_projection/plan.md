@@ -222,10 +222,11 @@ formulas with the subtraction also hold only for footprints of at most 3 rows.
 
 ### Checks
 
-The changed kernel has not run on a GPU yet.  Triton's interpreter can run a kernel on the CPU.  In this interpreter,
-the changed kernel passes the new test and 11 cases of mbirtorch's GPU tests.  These cases compare the kernel with the
-torch code for flat and curved detectors, helical scans, thick slices, and squared weights.  The changed kernel also
-compiles for two AMD architectures, those of the MI250X and the MI300.
+mbirtorch's test suite ran on one H100 with all three changes.  271 tests passed, and none failed.  The other 5 tests
+need two GPUs, so they did not run.  The suite compares the kernel with the torch code for flat and curved detectors,
+helical scans, thick slices, and squared weights.
+
+The changed kernel also compiles for two AMD architectures, those of the MI250X and the MI300.
 
 ## 6. Decision about CUDA C++
 
@@ -248,7 +249,7 @@ not be able to compile CUDA C++.
 1. Time the back kernels on one H100.  Done on 2026-12-25.
 2. Review the proposed change to today's kernel (Section 5).  Greg approved it on 2026-12-25.
 3. Put the change on a branch of mbirtorch.  Run the GPU tests on one H100, and time the kernel after each of the three
-   changes.  The same job measures the sinogram copy and the geometry arrays separately.
+   changes.  Done on 2026-12-25.  The 5 tests that need two GPUs still have to run.
 4. Test the forward kernel in the same way, with fewer index computations in Triton and with shared memory in CUDA C++.
    Today's forward kernel has four 64-bit integers.  Three of them belong to one batch of views, so they could become
    32-bit integers.  The fourth belongs to the voxels of the whole volume, so it has to stay.

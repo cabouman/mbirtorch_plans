@@ -76,6 +76,8 @@ For one call with every pixel column, today's forward projection takes 4.81 s.  
   that can change from run to run, so the rounding can also change.
 - **The peak memory is nearly the same.**  For `all` it is 8,593 MB before and after the changes.  For `vcd` it is
   4,483 MB instead of 4,480 MB, because of the rows of zeros.  For the VCD test it is 21,864 MB before and after.
+- **The tests pass.**  mbirtorch's test suite ran in the same job with all three changes.  271 tests passed, and none
+  failed.  The other 5 tests need two GPUs, so pytest skipped them.
 - **The clock was nearly constant.**  It stayed at 1980 MHz except in the last run.  There the GPU reached its power
   limit once, and the lowest clock was 1905 MHz.  This was the VCD test with all three changes.
 
