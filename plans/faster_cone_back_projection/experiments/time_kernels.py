@@ -18,21 +18,31 @@ import sys
 import time
 
 # The kernels are the test kernels of test_kernels.py, or mbirtorch's own kernels at one of these commits.  The test
-# kernels run in the version that holds today's kernels, which is mbirtorch 0.2.1.
-COMMITS = {'today': 'ae82c8f', 'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
+# kernels run in the version that holds today's kernels, which is mbirtorch 0.2.1.  The commits that change the forward
+# kernel also contain the three changes of the back kernel.
+BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
+FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
+                   'forward_changes_1_to_4': '25ccb46'}
+COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
+VIEW_GROUP_KERNELS = ('triton_2_views', 'triton_4_views', 'triton_8_views', 'triton_16_views')
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
 # of a workload compare their output with the output of the first run.
 EXPERIMENTS = {
     'test_kernels': [(kernel, workload) for workload in ('back_all', 'back_vcd')
                      for kernel in ('today', *BACK_TEST_KERNELS, 'today')],
-    'changed_kernel': [*((kernel, workload) for workload in ('back_all', 'back_vcd') for kernel in (*COMMITS, 'today')),
+    'changed_kernel': [*((kernel, workload) for workload in ('back_all', 'back_vcd')
+                         for kernel in ('today', *BACK_CHANGES, 'today')),
                        ('today', 'forward_all'), ('today', 'forward_vcd'),
                        ('today', 'recon'), ('changes_1_2_3', 'recon')],
     'forward_kernels': [(kernel, workload) for workload in ('forward_all', 'forward_vcd')
                         for kernel in ('today', *FORWARD_TEST_KERNELS, 'today')],
+    'changed_forward_kernel': [*((kernel, workload) for workload in ('forward_all', 'forward_vcd')
+                                 for kernel in ('today', *FORWARD_CHANGES, 'today')),
+                               *((kernel, 'forward_all') for kernel in VIEW_GROUP_KERNELS),
+                               *((kernel, 'recon') for kernel in ('today', 'changes_1_2_3', 'forward_changes_1_to_4'))],
 }
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.

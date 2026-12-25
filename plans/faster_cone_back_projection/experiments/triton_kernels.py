@@ -21,7 +21,7 @@ def short_formulas_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr
     """This kernel is today's kernel with shorter formulas for the memory indices and the weights.
 
     It reads the same 9 detector values for each voxel and view as today's kernel.  Five changes remove
-    instructions.  The first three are also the changes of proposed_change.patch, and they remove the most.
+    instructions.  The first three are also the changes of mbirtorch's back kernel, and they remove the most.
     1. The sinogram copy has ``ROW_MARGIN`` rows of zeros before the first row and after the last row.  The
        kernel limits the row position to this range, so it needs no test for each row.
     2. The kernel computes the integer index of the center row once, not once for each of the three rows.

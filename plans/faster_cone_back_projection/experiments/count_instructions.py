@@ -3,7 +3,8 @@
 It compiles each back kernel of test_kernels.py for the nightly case.  It then counts the instructions that one warp
 executes for one view.  A warp is a group of 32 threads that execute the same instructions together.
 A second table lists mbirtorch's own back kernel for larger footprints and for squared weights.
-A third table lists the forward kernels in Triton.
+A third table lists the forward kernels in Triton, and a fourth table lists mbirtorch's own forward kernel for larger
+footprints.
 predicted_times.md describes the method and lists the results.
 
 Usage: python count_instructions.py
@@ -37,8 +38,9 @@ SMS, INSTRUCTIONS_PER_CLOCK, CLOCK_HZ = 132, 4, 1.98e9
 VIEWS_PER_LAUNCH = 52                   # This is mbirtorch's batch of views for the nightly case.
 ARITHMETIC = ('FFMA', 'FMUL', 'FADD')   # These instructions multiply, add, or do both.
 # The second table uses these pairs of a tap radius and a power of the weights.  A tap radius of r covers 2 r + 1
-# channels and 2 r + 1 rows.
+# channels and 2 r + 1 rows.  The fourth table uses the radii.
 OTHER_LAUNCHES = ((1, 1), (1, 2), (2, 1), (3, 1))
+FORWARD_RADII = (1, 2, 3)
 INSTRUCTION = re.compile(r'\s*/\*[0-9a-f]+\*/\s+(@!?U?P\w+\s+)?([A-Z][A-Z0-9_\.]*)(.*);')
 LABEL = re.compile(r'^\s*(\.L_x_\d+):\s*$')
 
@@ -58,7 +60,7 @@ def back_launches(radius=1, power=1):
     """
     floats, geometry, counts, scalars = common_arguments()
     today_constants, today_stride = dict(DET_CHANNEL_RADIUS=radius, DET_ROW_RADIUS=radius, COEFF_POWER=power), ROWS
-    if hasattr(triton_cone, '_row_margin'):     # The kernel of proposed_change.patch reads zeros outside the detector.
+    if hasattr(triton_cone, '_row_margin'):     # The changed back kernel reads zeros outside the detector.
         today_constants['ROW_MARGIN'] = triton_cone._row_margin(radius)
         today_stride += 2 * today_constants['ROW_MARGIN']
     margin_stride = ROWS + 2 * ROW_MARGIN
@@ -80,13 +82,19 @@ def back_launches(radius=1, power=1):
     }
 
 
-def forward_launches():
-    """This function returns the kernel, the arguments, and the compile-time constants of each forward Triton kernel."""
+def forward_launches(radius=1):
+    """This function returns the kernel, the arguments, and the compile-time constants of each forward Triton kernel.
+
+    ``radius`` is the tap radius.
+    """
     floats, geometry, counts, scalars = common_arguments()
     arrays, sizes = [*geometry, floats, floats], [ROWS, SLICES, 0, CHANNELS * ROWS]
-    limits, constants = [-2.0, SLICES + 1.0], dict(DET_CHANNEL_RADIUS=1, VOX_SLICE_RADIUS=1)
-    today = triton_cone._cone_forward_kernel, [*arrays, *counts[1:], *sizes, *scalars, *limits], constants
+    limits = [-1.0 - radius, SLICES + float(radius)]
+    constants = dict(DET_CHANNEL_RADIUS=radius, VOX_SLICE_RADIUS=radius)
     test_kernel = short_index_forward_kernel, [*arrays, *counts, *sizes, *scalars, *limits], constants
+    today = triton_cone._cone_forward_kernel, [*arrays, *counts[1:], *sizes, *scalars, *limits], constants
+    if hasattr(triton_cone, 'CONE_FWD_VIEW_GROUP'):         # The changed forward kernel also needs these arguments.
+        today = today[0], test_kernel[1], {**constants, 'VIEW_GROUP': triton_cone.CONE_FWD_VIEW_GROUP}
     return {name: today if name == 'today' else test_kernel for name in FORWARD_KERNELS if not name.startswith('cuda')}
 
 
@@ -117,7 +125,8 @@ def instructions(cubin):
     """This function returns the names of all instructions in a cubin file, and the names of those in the longest loop.
 
     In the back kernels, the longest loop is the loop over views.  In the forward kernels, it is the loop over blocks of
-    detector rows.  It has no inner loop and no branch that skips a large part of it.
+    detector rows.  It has no inner loop and no branch that skips a large part of it.  A program without a loop ends
+    with a branch to itself, which counts as a loop with one instruction.
     """
     disassembler = os.path.join(os.path.dirname(triton.__file__), 'backends/nvidia/bin/nvdisasm')
     with tempfile.NamedTemporaryFile(suffix='.cubin') as f:
@@ -179,23 +188,39 @@ def print_back_kernels():
               flush=True)
 
 
+def count_forward_kernel(name, radius=1):
+    """This function returns the instructions of a forward Triton kernel, for one warp and program and for each value.
+
+    A value is a combination of a pixel, a detector row, and a view.  The function also returns the number of rows that
+    a program computes.
+    """
+    kernel, args, constants = forward_launches(radius)[name]
+    tile = FORWARD_KERNELS[name]
+    program, loop = instructions(compile_triton_kernel(kernel, args, {**constants, **tile}, TRITON_FORWARD_OPTIONS))
+    # Today's kernel has no loop.  A program of mbirtorch's changed kernel computes all rows in a loop.
+    rows = tile.get('PROGRAM_ROWS', ROWS if len(loop) > 1 else tile['BLOCK_R'])
+    count = len(program) + (math.ceil(rows / tile['BLOCK_R']) - 1) * len(loop)
+    threads = TRITON_FORWARD_OPTIONS['num_warps'] * THREADS_PER_WARP
+    return count, count * threads / (tile['BLOCK_P'] * min(rows, ROWS)), rows
+
+
 def print_forward_kernels():
-    """This function prints a table of the forward kernels in Triton.
+    """This function prints a table of the forward kernels in Triton, and a table of mbirtorch's own forward kernel.
 
     The count has no exact value for the kernels in CUDA C++, because their branches depend on the data.
     """
-    warps = TRITON_FORWARD_OPTIONS['num_warps']
     print('| Kernel | Instructions per warp and program | Per pixel, row, and view | Time for all instructions |\n'
           '|---|---|---|---|')
-    for name, (kernel, args, constants) in forward_launches().items():
-        tile = FORWARD_KERNELS[name]
-        program, loop = instructions(compile_triton_kernel(kernel, args, {**constants, **tile}, TRITON_FORWARD_OPTIONS))
-        rows = tile.get('PROGRAM_ROWS', tile['BLOCK_R'])
-        # A program with one block of rows has no loop.
-        count = len(program) + (rows // tile['BLOCK_R'] - 1) * len(loop)
-        programs = math.ceil(len(all_pixels()) / tile['BLOCK_P']) * math.ceil(ROWS / rows)
-        per_value = count * warps * THREADS_PER_WARP / (tile['BLOCK_P'] * min(rows, ROWS))
-        print(f'| `{name}` | {count} | {per_value:.1f} | {seconds(programs, warps, count):.2f} s |', flush=True)
+    for name in forward_launches():
+        count, per_value, rows = count_forward_kernel(name)
+        programs = math.ceil(len(all_pixels()) / FORWARD_KERNELS[name]['BLOCK_P']) * math.ceil(ROWS / rows)
+        print(f'| `{name}` | {count} | {per_value:.1f} '
+              f'| {seconds(programs, TRITON_FORWARD_OPTIONS["num_warps"], count):.2f} s |', flush=True)
+
+    print("\nmbirtorch's own forward kernel:\n\n| Footprint | Instructions per pixel, row, and view |\n|---|---|")
+    for radius in FORWARD_RADII:
+        taps = 2 * radius + 1
+        print(f'| {taps} channels x {taps} slices | {count_forward_kernel("today", radius)[1]:.1f} |', flush=True)
 
 
 if __name__ == '__main__':

@@ -57,28 +57,39 @@ the copy of the sinogram.
 The short-formula kernel is not in the second table, because it reads the same values as today's kernel.  The buffer
 kernel also writes 6.5 TB to its buffer, and the L1 cache sends every write to the L2 cache.
 
-## Counts for the proposed change
+## Counts for the changes to mbirtorch's kernels
 
-Section 5 of `plan.md` proposes three changes to today's kernel.  `proposed_change.patch` holds one commit for each of
-them.  The table gives the instructions per voxel and view.  The columns are the largest footprint in detector channels
-and rows.  mbirtorch uses squared weights for the Hessian diagonal.
+Sections 5 and 6 of `plan.md` describe the changes to mbirtorch's own kernels.  The branch
+`claude/project-thread-nmq2cq` of mbirtorch holds one commit for each change.  The other columns are the largest
+footprints that a kernel handles.
 
-| Version of the kernel | 3 x 3 | 3 x 3, squared weights | 5 x 5 | 7 x 7 |
+The first table gives the instructions of the back kernel per voxel and view.  A footprint is in detector channels and
+rows.  mbirtorch uses squared weights for the Hessian diagonal.
+
+| Version of the back kernel | Commit | 3 x 3 | 3 x 3, squared weights | 5 x 5 | 7 x 7 |
+|---|---|---|---|---|---|
+| Today's kernel | ae82c8f | 129.5 | 133.1 | 216.2 | 349.1 |
+| With change 1, zeros outside the detector rows | cac0b11 | 112.1 | 116.4 | 192.0 | 325.5 |
+| With changes 1 and 2, one index for the 3 rows | 793f2d3 | 84.0 | 88.8 | 145.8 | 276.0 |
+| With changes 1 to 3, 32-bit indices for the views | 1fc1051 | 76.5 | 80.1 | 139.8 | 254.0 |
+
+The second table gives the instructions of the forward kernel per pixel, detector row, and view.  A footprint is in
+detector channels and slices.
+
+| Version of the forward kernel | Commit | 3 x 3 | 5 x 5 | 7 x 7 |
 |---|---|---|---|---|
-| Today's kernel | 129.5 | 133.1 | 216.2 | 349.1 |
-| With change 1, zeros outside the detector rows | 112.1 | 116.4 | 192.0 | 325.5 |
-| With changes 1 and 2, one index for the 3 rows | 84.0 | 88.8 | 145.8 | 276.0 |
-| With changes 1, 2, and 3, 32-bit indices for the views | 76.5 | 80.1 | 139.8 | 254.0 |
+| Today's kernel | ae82c8f | 124.5 | 185.8 | 255.2 |
+| With change 1, shorter formulas | 8ff9e4e | 89.8 | 127.8 | 166.8 |
+| With changes 1 and 2, no additions of zeros | 22106f0 | 90.5 | 129.2 | 168.8 |
+| With changes 1 to 3, all rows in one program | c4907fe | 65.9 | 97.2 | 131.9 |
+| With changes 1 to 4, another order of the programs | 25ccb46 | 65.6 | 97.7 | 131.4 |
 
-These commands count the instructions with all three changes.  `<here>` is the path of this folder.
+These commands count the instructions of one commit.  `<here>` is the path of this folder.
 
 ```bash
-git clone https://github.com/cabouman/mbirtorch.git && cd mbirtorch
-git checkout -b changed ae82c8f && git am <here>/proposed_change.patch
+git clone https://github.com/cabouman/mbirtorch.git && cd mbirtorch && git checkout 25ccb46
 PYTHONPATH=$PWD python <here>/count_instructions.py
 ```
-
-To count with change 1 only, run `git checkout changed~2` first.  For changes 1 and 2, use `changed~1`.
 
 ## Comparison with the measured times
 

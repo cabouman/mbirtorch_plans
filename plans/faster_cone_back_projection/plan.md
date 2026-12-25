@@ -262,7 +262,7 @@ shows the time of each version on one H100.  `experiments/time_changed_kernel.md
 ### Files
 
 The branch `claude/project-thread-nmq2cq` of mbirtorch holds the complete code, with one commit for each of the three
-changes.  `experiments/proposed_change.patch` holds the same commits.  Two files of mbirtorch change:
+changes.  Two files of mbirtorch change:
 
 - `mbirtorch/triton_cone.py` holds the kernel and the function that launches it.  The function that estimates the
   memory, `_cone_back_view_batch_cost`, also counts the rows of zeros.
