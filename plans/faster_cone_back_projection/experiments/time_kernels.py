@@ -22,7 +22,7 @@ import time
 # kernel also contain the three changes of the back kernel.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
-                   'forward_changes_1_to_4': '25ccb46'}
+                   'forward_changes_1_to_4': '3a0cc02'}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
@@ -42,6 +42,7 @@ EXPERIMENTS = {
     'changed_forward_kernel': [*((kernel, workload) for workload in ('forward_all', 'forward_vcd')
                                  for kernel in ('today', *FORWARD_CHANGES, 'today')),
                                *((kernel, 'forward_all') for kernel in VIEW_GROUP_KERNELS),
+                               ('today', 'forward_single'), ('forward_changes_1_to_4', 'forward_single'),
                                *((kernel, 'recon') for kernel in ('today', 'changes_1_2_3', 'forward_changes_1_to_4'))],
 }
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.

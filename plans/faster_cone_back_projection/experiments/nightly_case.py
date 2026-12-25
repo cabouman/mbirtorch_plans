@@ -46,13 +46,16 @@ def workload(model, name):
         back_all, forward_all    one projection with every pixel column, as in the nightly
         back_vcd, forward_vcd    128 projections, one for each subset of a VCD partition; together the subsets
                                  contain every pixel column
+        back_single, forward_single    one projection with every pixel column, in batches of one view
         recon                    the nightly's VCD test: three iterations with weights that are not constant
     The returned function returns the output of the last projection or of the reconstruction.
     """
     if name == 'recon':
         return _reconstruction(model)
     direction, pixel_set = name.split('_')
-    pixel_lists = [all_pixels()] if pixel_set == 'all' else list(vcd_subsets('cuda'))
+    pixel_lists = list(vcd_subsets('cuda')) if pixel_set == 'vcd' else [all_pixels()]
+    if pixel_set == 'single':
+        model.view_batch_size = 1
     generator = torch.Generator('cuda').manual_seed(SEED)
     if direction == 'back':
         values, project = torch.rand((VIEWS, ROWS, CHANNELS), generator=generator, device='cuda'), 'sparse_back_project'
