@@ -37,29 +37,34 @@ collaborators at ORNL mostly have AMD GPUs.
 
 ## 3. Predictions
 
-Each prediction is a lower limit on the time, and each kernel has two of them.  The first is the time to execute all
-of its machine instructions at the H100's maximum rate.  The second is the time to read and write the L1 cache and
-the shared memory, if they move one 128-byte line per clock.  The GPU can do both kinds of work at once, so the
-larger limit applies.
+Each prediction is a lower limit on the time.  Two kinds of limits apply to each kernel:
+- **Instructions.**  This limit is the time to execute all machine instructions at the H100's maximum rate.
+- **Memory traffic.**  This limit is the time to read and write the caches and the shared memory.  It assumes that the
+  L1 cache and the shared memory move one 128-byte line per clock.
 
-| Kernel | Instructions for each voxel and view | Limit from instructions | Limit from L1 cache and shared memory | The same limit for VCD subsets |
+The GPU can do both kinds of work at the same time, so the larger limit applies.  VCD projects scattered subsets of the
+pixel columns, which share fewer detector values.  The last column gives the limit for 128 such subsets together.
+
+| Kernel | Instructions for each voxel and view | Limit from instructions | Limit from memory traffic | Limit from memory traffic, VCD subsets |
 |---|---|---|---|---|
-| Today's kernel (measured: 4.53 s) | 130 | 3.1 s | 4.1 s | 5.0 s |
-| Short-formula kernel | 68 | 1.7 s | 4.1 s | 5.0 s |
-| Buffer kernel | 81 | 2.0 s | 2.8 s | not computed |
-| Shared-memory kernel, blocks of 16 columns and 64 slices | 41 | 1.0 s | 1.0 s | 1.3 s |
-| Shared-memory kernel, blocks of 8 columns and 128 slices | 34 | 0.8 s | 0.9 s | 1.1 s |
-| Shared-memory kernel, blocks of 8 columns and 256 slices | 31 | 0.7 s | 0.8 s | 1.1 s |
+| Today's kernel (measured: 4.53 s) | 130 | 3.1 s | 4.2 s | 5.1 s |
+| Short-formula kernel | 68 | 1.7 s | 4.2 s | 5.1 s |
+| Buffer kernel | 81 | 2.0 s | 2.8 s | 3.3 s |
+| Shared-memory kernel, blocks of 16 columns and 64 slices | 41 | 1.0 s | 1.0 s | 1.6 s |
+| Shared-memory kernel, blocks of 8 columns and 128 slices | 34 | 0.8 s | 0.9 s | 1.4 s |
+| Shared-memory kernel, blocks of 8 columns and 256 slices | 31 | 0.7 s | 0.8 s | 1.4 s |
 
 The instruction counts are reliable, because they come from machine code that was compiled for the H100.  The rate of
-one line per clock is an assumption.  If the H100 can read several lines per clock, the last two columns are too high.
+one line per clock is an assumption.  If the H100 can read several lines per clock, the limits from memory traffic are
+too high.  `experiments/predicted_times.md` describes both calculations.
 
 The peak GPU memory should not change.  It is 8,593 MB, and it occurs while mbirtorch computes the geometry arrays,
 before the kernel starts.  The buffer kernel needs a buffer of 377 MB, which fits below this peak.
 
 ## 4. How the results decide
 
-The short-formula kernel separates the two explanations, because it changes only the instructions:
+The short-formula kernel separates the two explanations, because it changes only the instructions.  Three outcomes
+are possible:
 - If instructions limit today's kernel, the short-formula kernel takes about 2.4 s.
 - If detector reads limit today's kernel, the short-formula kernel takes more than 4 s.  Only a kernel with two passes
   can then be much faster.

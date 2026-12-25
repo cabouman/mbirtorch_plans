@@ -55,6 +55,8 @@ The two numbers in the names of the shared-memory kernel are the pixel columns a
 - `time_back_kernels.py` makes the measurements.
 - `run_on_gautschi.sh` is the Slurm job.
 
+The page `predicted_times.md` describes `count_instructions.py` and `memory_traffic.py`, which predict the times.
+
 ## How to run it
 
 These commands run on a login node of gautschi.  They create the folder, get both repositories, and submit the

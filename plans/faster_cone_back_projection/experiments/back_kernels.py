@@ -196,11 +196,16 @@ def compile_shared_memory_kernel(tile):
 
     ``tile`` holds the (name, value) pairs of one entry of KERNELS.  The result launches the kernel.
     """
+    source, options = shared_memory_source(tile)
+    return torch.cuda._compile_kernel(source, 'shared_memory_back', nvcc_options=options)
+
+
+def shared_memory_source(tile):
+    """This function returns the source of the shared-memory kernel and the compiler options for one block size."""
     # PyTorch adds the header folder of a CUDA installation to the compile command, and it raises an error if it
     # finds no installation.  The kernel includes no header, so any folder satisfies PyTorch.
     if cpp_extension.CUDA_HOME is None:
         cpp_extension.CUDA_HOME = os.path.dirname(CUDA_SOURCE)
     with open(CUDA_SOURCE) as f:
         source = f.read()
-    return torch.cuda._compile_kernel(source, 'shared_memory_back',
-                                      nvcc_options=[*CUDA_OPTIONS, *(f'-D{name}={value}' for name, value in tile)])
+    return source, [*CUDA_OPTIONS, *(f'-D{name}={value}' for name, value in tile)]
