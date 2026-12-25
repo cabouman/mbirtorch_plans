@@ -3,7 +3,7 @@
 Status: ACTIVE
 Updated: 2026-12-25
 Code: mbirtorch branch claude/project-thread-nmq2cq (on main ae82c8f, not merged); test kernels in experiments/
-Next step: finish the tests of the last commit, and measure the nightly's other cone beam sizes (Section 8, step 6).
+Next step: measure the nightly's other cone beam sizes (Section 8, step 6).
 
 ## 1. Summary
 
@@ -410,8 +410,11 @@ The GPU starts the programs in the order of their numbers.  Today, successive pr
 of the same view.  With all pixels at once, the kernel therefore reads the whole volume from GPU memory for each view.
 
 After the change, 4 successive programs compute the same pixel columns in 4 different views.  They run at about the same
-time and read nearly the same voxels.  The L2 cache can then serve many of the reads.  If the number of views in a batch
-is not a multiple of 4, some programs have no view, and they stop at once.
+time and read nearly the same voxels.  The L2 cache can then serve many of the reads.
+
+If the number of views in a batch is not a multiple of 4, some programs have no view, and they stop at once.  The kernel
+is therefore also faster for small batches, which mbirtorch uses when the GPU has little memory.  With batches of one
+view, a projection of all pixels takes 3.16 s instead of 5.17 s.
 
 Groups of 4 views are a good choice.  With groups of 2, 4, 8, and 16 views, a projection of all pixels takes 2.50 s,
 2.32 s, 2.38 s, and 3.16 s.
@@ -471,7 +474,9 @@ view.  Two files of mbirtorch change:
 
 mbirtorch's tests of the cone kernels pass with all changes on the CPU, in Triton's interpreter.  The rounding errors
 are nearly the same as those of mbirtorch's torch code.  `experiments/check_changed_kernel.py` does both checks.
-mbirtorch's test suite also passes on one H100 with the four changes.
+
+mbirtorch's test suite passes on H100 GPUs with all five commits.  274 tests ran on one GPU, and the 5 tests that need
+two GPUs ran in a second job.
 
 The changed kernel also compiles for the MI250X and the MI300.
 
@@ -506,9 +511,8 @@ language.  mbirtorch would also keep the Triton kernels, because some computers 
 4. Time the forward kernels on one H100.  Done on 2026-12-25.
 5. Review the change to today's forward kernel (Section 6).  Greg approved it on 2026-12-25.
 6. Put the change on the same branch of mbirtorch.  Run the GPU tests, and time the kernel after each of the four
-   changes.  Also time the nightly's VCD test with both changed kernels.  This was done on 2026-12-25.  Three jobs are
-   still in the queue.  They run the tests on two GPUs, time batches of one view, and measure the nightly's other cone
-   beam sizes.
+   changes.  Also time the nightly's VCD test with both changed kernels.  This was done on 2026-12-25.  One more job is
+   running.  It measures the nightly's other cone beam sizes.
 7. Discuss the changes and test them further.  Greg wants no pull request before that (2026-12-25).
 8. Decide about CUDA C++ (Section 7).
 9. Consider how VCD could avoid copies of the sinogram.  With 128 subsets, the copies and the filling with zeros take

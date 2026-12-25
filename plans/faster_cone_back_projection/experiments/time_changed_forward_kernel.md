@@ -15,7 +15,7 @@ not the number of instructions.
 
 ## Method
 
-The case, the workloads, and the checks are those of `time_forward_kernels.md`.  This experiment differs in three ways.
+The case, the workloads, and the checks are those of `time_forward_kernels.md`.  This experiment differs in four ways.
 
 - **Kernels.**  Each kernel is mbirtorch's own kernel at one commit of the branch `claude/project-thread-nmq2cq`.  The
   commits of the forward kernel also contain the three changes of the back kernel.
@@ -23,6 +23,12 @@ The case, the workloads, and the checks are those of `time_forward_kernels.md`. 
   the test kernels with groups of 2, 4, 8, and 16 views, to find out whether 4 is a good choice.
 - **Reconstruction.**  The experiment repeats the nightly's VCD test with today's kernels, with the changed back kernel,
   and with both changed kernels.
+- **Batches of one view.**  mbirtorch projects the views in batches.  In the case of this test, a batch has 52 or 128
+  views.  With little GPU memory, a batch can have fewer views.  A second job therefore projects all pixels in batches
+  of one view, which is the workload `forward_single`.
+
+If the number of views in a batch is not a multiple of 4, some programs have no view after change 4.  The last commit of
+the branch stops these programs at once.  The second job compares the kernel with and without this stop.
 
 | Kernel | Name in the scripts | Commit |
 |---|---|---|
@@ -31,12 +37,14 @@ The case, the workloads, and the checks are those of `time_forward_kernels.md`. 
 | Forward changes 1 and 2: no additions of zeros | `forward_changes_1_2` | 22106f0 |
 | Forward changes 1 to 3: all rows in one program | `forward_changes_1_to_3` | c4907fe |
 | Forward changes 1 to 4: another order of the programs | `forward_changes_1_to_4` | 25ccb46 |
+| All changes, and a stop for programs without a view | `forward_with_stop` | 3a0cc02 |
 | The changed back kernel and today's forward kernel | `changes_1_2_3` | 1fc1051 |
 
 ## Results
 
 Job 21399507 used commit b4c9d02 of this repository, torch 2.14.1+cu132, Triton 3.8.0, and driver 595.71.05.
-`results/h100_job_21399507.csv` holds all numbers.  The tables give the shortest time in seconds.
+`results/h100_job_21399507.csv` holds all numbers.  The second job, 21400850, used commit ae42547 and the same versions,
+and `results/h100_job_21400850.csv` holds its numbers.  The tables give the shortest time in seconds.
 
 **Forward projection.**  The instructions and the atomic additions are those for each pixel, row, and view.
 `count_instructions.py` and `memory_traffic.py` computed them.
@@ -59,6 +67,14 @@ Job 21399507 used commit b4c9d02 of this repository, torch 2.14.1+cu132, Triton 
 | `triton_8_views` | 2.38 | 2.27 |
 | `triton_16_views` | 3.16 | 3.05 |
 
+**Batches of one view.**  The second job measured these times.
+
+| Kernel | `forward_single` | `forward_all` | `forward_vcd` |
+|---|---|---|---|
+| `today` | 5.17 | 4.81 | 5.30 |
+| `forward_changes_1_to_4` | 7.43 | 2.31 | 3.85 |
+| `forward_with_stop` | 3.16 | 2.31 | 3.85 |
+
 **The nightly's VCD test.**
 
 | Part | `today` | `changes_1_2_3` | `forward_changes_1_to_4` |
@@ -74,8 +90,9 @@ Job 21399507 used commit b4c9d02 of this repository, torch 2.14.1+cu132, Triton 
   value for `forward_all` and 1.1e-5 for `forward_vcd`.  The reconstructions differ by at most 1.3e-5.
 - **The peak memory is the same for every version.**  It is 8,791 MB for `forward_all`, 4,968 MB for `forward_vcd`, and
   21,864 MB for the VCD test.
-- **mbirtorch's tests pass.**  The test suite ran in the same job with the four changes.  274 tests passed, and none
-  failed.  The other 5 tests need two GPUs.
+- **mbirtorch's tests pass.**  The test suite ran in both jobs, with the four changes and with the last commit.  Each
+  time, 274 tests passed, and none failed.  The other 5 tests need two GPUs.  They passed in job 21399508 with the last
+  commit.
 - **The fast kernels reach the power limit of 700 W with `forward_all`.**  The GPU then lowers its clock for some of the
   time, to 1425 MHz at the lowest.  In the runs of `forward_vcd`, the clock stayed at 1980 MHz.  In the VCD test with
   both changed kernels, the lowest clock was 1695 MHz.
@@ -99,16 +116,24 @@ hold them.
 **Groups of 4 views are a good choice.**  Groups of 8 views take almost the same time, and groups of 2 or 16 views are
 slower.
 
+**The stop for programs without a view is necessary.**  With batches of one view, three of four programs have no view.
+Without the stop, they do all their arithmetic for nothing, and the kernel is slower than today's kernel.  With the
+stop, the projection takes 39% less time than with today's kernel.  The stop does not change the times of the larger
+batches.
+
 **The first test of the forward kernels could not separate the two limits.**  The test kernel `triton_128_rows` has
 fewer instructions than today's kernel, and it also has fewer atomic additions.  `time_forward_kernels.md` first
 attributed its shorter time to the instructions.
 
 ## How to run it
 
-The first two commands of the last section of `time_back_kernels.md` create the folder.  These commands submit the job
+The first two commands of the last section of `time_back_kernels.md` create the folder.  These commands submit the jobs
 from there.  The clone of mbirtorch must contain the branch, and its checked-out commit is the one that the tests use.
 
 ```bash
-git -C mbirtorch fetch origin claude/project-thread-nmq2cq && git -C mbirtorch checkout 25ccb46
-sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh changed_forward_kernel tests
+git -C mbirtorch fetch origin claude/project-thread-nmq2cq && git -C mbirtorch checkout 3a0cc02
+S=mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+sbatch $S changed_forward_kernel tests
+sbatch $S forward_programs_without_view tests
+sbatch --gpus-per-node=2 --cpus-per-task=28 $S tests/test_kernels_sharded.py
 ```
