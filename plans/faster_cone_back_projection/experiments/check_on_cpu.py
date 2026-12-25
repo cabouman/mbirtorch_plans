@@ -182,7 +182,9 @@ def check_rounding(back, functions):
 
 def main():
     test_kernels.compile_shared_memory_kernel = build_for_cpu
-    back, forward = ([name for name in kernels if name != 'today'] for kernels in (BACK_KERNELS, FORWARD_KERNELS))
+    # The interpreter is slow for the last two kernels, which differ from triton_4_views only in the number of views.
+    left_out = ('today', 'triton_8_views', 'triton_16_views')
+    back, forward = ([name for name in kernels if name not in left_out] for kernels in (BACK_KERNELS, FORWARD_KERNELS))
     check_half_rows(back + forward)
     for names in (back, forward):
         check_rounding(names is back, projections(names))

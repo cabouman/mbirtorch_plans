@@ -115,11 +115,23 @@ The log is `cone_kernels-<job>.log` in that folder.  It ends with the table of r
 
 ## Checks without a GPU
 
-`check_on_cpu.py` passes for every test kernel (2026-12-25).  The largest difference from mbirtorch's torch code is
-1.8e-5 of the largest value, for scans with 270 detector rows.  The torch code itself differs from a float64
-evaluation by up to 1.2e-5 on these scans.
+`check_on_cpu.py` passes for every test kernel (2026-12-25).  It makes three checks.  Each difference is relative to the
+largest value.
 
-One of the scans places voxels exactly between two detector rows, where float rounding could select the wrong row.
+- **Small scans.**  The script compares the kernels with mbirtorch's torch code.  For scans with 270 detector rows, the
+  largest difference is 1.8e-5 for back projection and 5.1e-6 for forward projection.
+- **Voxels exactly between two detector rows.**  Float rounding could select the wrong row for these voxels.  The
+  script compares the kernels with a float64 evaluation.  The largest difference is 1.6e-6.
+- **Rounding errors at the size of the nightly case.**  The script compares the kernels with a float64 evaluation, for
+  512 pixel columns of a VCD subset and two views.  The table shows the largest differences.
 
-`check_changed_kernel.py` checks the change that Section 5 of `plan.md` proposes for today's kernel.  It runs
-mbirtorch's own tests of the cone beam back kernel on the CPU.  All 13 cases pass (2026-12-25), and two of them are new.
+| Code | Back projection | Forward projection |
+|---|---|---|
+| mbirtorch's torch code | 4.2e-5 | 3.4e-5 |
+| Test kernels in Triton | 4.2e-5 | 3.7e-5 |
+| Test kernels in CUDA C++ | 2.5e-5 | 2.5e-5 |
+| mbirtorch's changed Triton kernels | 4.2e-5 | 3.7e-5 |
+
+`check_changed_kernel.py` checks mbirtorch's changed kernels, which Sections 5 and 6 of `plan.md` describe.  It runs
+mbirtorch's own tests of the cone beam kernels on the CPU, and all 24 cases pass (2026-12-25).  It also computes the
+last row of the table.

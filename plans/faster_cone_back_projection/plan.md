@@ -3,7 +3,7 @@
 Status: ACTIVE
 Updated: 2026-12-25
 Code: mbirtorch branch claude/project-thread-nmq2cq (on main ae82c8f, not merged); test kernels in experiments/
-Next step: Greg decides about the change to today's forward kernel (Section 6).
+Next step: record the measured times of the changed forward kernel (Section 6).
 
 ## 1. Summary
 
@@ -23,8 +23,8 @@ projections with fewer instructions, and their results agree with today's result
 **The faster back kernel in Triton is ready.**  It is a small change to today's kernel, and a branch of mbirtorch holds
 it.  The nightly's VCD test takes 37.1 s instead of 44.9 s with this change.
 
-**The faster forward kernel in Triton is a test kernel.**  Section 6 proposes to change mbirtorch's forward kernel in
-the same way.  We estimate that the nightly's VCD test would then take 28 to 30 s.
+**The faster forward kernel in Triton is on the same branch.**  Section 6 describes this change.  We estimate that the
+nightly's VCD test then takes 28 to 30 s.
 
 **CUDA C++ for both projections would be faster still.**  We estimate 15 to 18 s for the nightly's VCD test.  However,
 mbirtorch would then contain kernels in a second language.  Section 7 describes this decision.
@@ -293,37 +293,170 @@ scans, thick slices, and squared weights.
 
 The changed kernel also compiles for two AMD architectures, those of the MI250X and the MI300.
 
-## 6. Proposed change to today's forward kernel
+## 6. Change to today's forward kernel
 
-Greg has not approved this change yet.  It has three steps, and each step corresponds to one of the Triton test kernels.
-The kernel `short_index_forward_kernel` in `experiments/triton_kernels.py` contains all three steps.
+Greg approved this change on 2026-12-25.  It removes nearly half of the instructions, and it needs fewer atomic
+additions.
 
-1. **Shorter formulas.**  Today, the kernel computes an integer index and tests its range for each of the 3 slices of a
-   footprint.  After the change, it computes one index for the 3 slices, and one comparison tests the range.  It
-   computes the tangent of the cone angle with a linear formula.  It also skips the channels with zero weight, which
-   saves atomic additions.
-2. **All rows in one program.**  Today, one program computes 128 detector rows of 8 pixel columns in one view.  After
-   the change, it computes all rows.  It therefore reads the geometry arrays once, not 8 times.
-3. **Order of the programs.**  After the change, 4 successive programs compute the same pixel columns in 4 different
-   views.  They run at about the same time and read nearly the same voxels.  The L2 cache can then serve many of the
-   reads.
+For each pixel column, detector row, and view, the kernel computes the position of the row in the pixel column, in
+slices.  The nearest integer slice is called the center slice.  The kernel reads the center slice and the slice on each
+side of it.  It multiplies each of the 3 voxels by its footprint weight and by the cone angle factor.  Then it adds the
+sum to 3 detector channels.  Four changes make this computation faster.  The code below shows them in the same way as in
+Section 5.
 
-The table shows the instructions for each pixel, row, and view, and the measured times of the test kernels.
+### Change 1: shorter formulas
+
+Today, the kernel computes an integer index for each of the 3 slices, and two comparisons test whether the index is in
+the range of slices.  It also limits each index to this range.
+
+After the change, the kernel computes only the index of the center slice.  One comparison tests the range.  It compares
+unsigned integers, so a negative index counts as a large number.  A slice outside the range is not read, so its index
+needs no limits.
+
+```diff
++    center_slice = k_center.to(tl.int32) - slice_start
+     ...
+-        k_ind = k_center + k_off
+-        k_ind_i = k_ind.to(tl.int32)
+         ...
+-        in_band = (k_ind_i >= slice_start) & (k_ind_i < slice_start + band_len)
+-        w_slice = tl.where(in_band, w_slice, 0.0)
++        in_band = (center_slice + tk).to(tl.uint32) < band_len
+         ...
+-        k_local = tl.minimum(tl.maximum(k_ind_i - slice_start, 0), band_len - 1)
+-        vals = tl.load(values_ptr + p_offs.to(tl.int64)[:, None] * band_len
+-                       + k_local, mask=tile_mask & in_band, other=0.0)
++        vals = tl.load((column_ptr + center_slice) + tk, mask=tile_mask & in_band,
++                       other=0.0)
+```
+
+The cone angle factor of a slice depends on the tangent of its cone angle.  The tangent is a linear function of the
+slice index.  After the change, the kernel computes the tangent at the center slice and adds the same step for each
+neighboring slice.
+
+```diff
++    tan_step = (elevation_mag * inv_sdd * delta_voxel_slice)[:, None]
++    tan_slice_0 = (elevation_mag * inv_sdd
++                   * (z_offset - delta_voxel_slice * slice_center))[:, None]
++    tan_center = tan_slice_0 + tan_step * k_center
+     ...
+-        v_det = elevation_mag[:, None] * (delta_voxel_slice * (k_ind - slice_center)
+-                                      + z_offset)
+-        inv_cos_phi = _tl_sqrt(1.0 + (v_det * inv_sdd) * (v_det * inv_sdd))
++        tan_phi = tan_center + tan_step * tk
++        inv_cos_phi = _tl_sqrt(1.0 + tan_phi * tan_phi)
+```
+
+This change also contains two smaller ones.  First, the kernel multiplies by the inverse of the row width instead of
+dividing each position by the row width.  Second, three 64-bit integers for the positions of a view become 32-bit
+integers, for the same reason as in the back kernel.  One 64-bit integer stays.  The kernel uses it for the position of
+a pixel column in the whole volume.
+
+```diff
+-    k_m = (r_offs.to(tl.float32)[None, :] - m0[:, None]) / slope
++    k_m = (r_offs.to(tl.float32)[None, :] - m0[:, None]) * (1.0 / slope)
+     ...
+-    pix_base = v.to(tl.int64) * num_pixels + p_offs
++    pix_base = v * num_pixels + p_offs
+     ...
+-    out_view_ptr = out_ptr + v.to(tl.int64) * out_view_stride
++    out_view_ptr = out_ptr + v * out_view_stride
+     ...
+-        out_ptrs = (out_view_ptr + n_chan.to(tl.int64)[:, None] * num_rows
+-                    + r_offs[None, :])
++        out_ptrs = (out_view_ptr + n_chan * num_rows)[:, None] + r_offs[None, :]
+```
+
+### Change 2: no additions of zeros
+
+Today, the kernel adds to 3 channels for each pixel column, even if a channel has zero weight.  After the change, it
+skips the channels with zero weight.  In the nightly case, this removes 37% of the atomic additions.
+
+```diff
+-                      mask=tile_mask & ((n_tap >= 0)
+-                                        & (n_tap < num_channels))[:, None])
++                      mask=tile_mask & ((n_tap >= 0) & (n_tap < num_channels)
++                                        & (w_chan > 0.0))[:, None])
+```
+
+### Change 3: all rows in one program
+
+The GPU divides its work into programs.  Today, one program computes 128 detector rows of 8 pixel columns in one view.
+Each program reads the geometry arrays of its pixel columns, although their values are the same for every row.
+
+After the change, one program computes all detector rows in a loop, 128 rows at a time.  It reads the geometry arrays
+once.
+
+```diff
+-    r_offs = tl.program_id(1) * BLOCK_R + tl.arange(0, BLOCK_R)     # (BLOCK_R,)
+-    v = tl.program_id(2)
++    v = tl.program_id(1)
+     ...
++    for first_row in range(0, num_rows, BLOCK_R):
++        r_offs = first_row + tl.arange(0, BLOCK_R)                  # (BLOCK_R,)
+```
+
+### Change 4: another order of the programs
+
+The GPU starts the programs in the order of their numbers.  Today, successive programs compute different pixel columns
+of the same view.  With all pixels at once, the kernel therefore reads the whole volume from GPU memory for each view.
+
+After the change, 4 successive programs compute the same pixel columns in 4 different views.  They run at about the same
+time and read nearly the same voxels.  The L2 cache can then serve many of the reads.
+
+```diff
+-    p_offs = tl.program_id(0) * BLOCK_P + tl.arange(0, BLOCK_P)     # (BLOCK_P,)
+-    v = tl.program_id(1)
+-    p_mask = p_offs < num_pixels
++    p_offs = tl.program_id(0) // VIEW_GROUP * BLOCK_P + tl.arange(0, BLOCK_P)  # (BLOCK_P,)
++    v = tl.program_id(1) * VIEW_GROUP + tl.program_id(0) % VIEW_GROUP
++    v_mask = v < num_views
++    p_mask = v_mask & (p_offs < num_pixels)
+```
+
+### Effect on the speed
+
+The table shows the instructions for each pixel, row, and view.  The times are those of test kernels with nearly the
+same code (Section 3).  A job that times mbirtorch's own kernel after each change is running.
 
 | Version of the kernel | Instructions | Time for all pixels at once | Time for 128 VCD subsets |
 |---|---|---|---|
 | Today's kernel | 125 | 4.81 s | 5.29 s |
-| With step 1 | 91 | 3.49 s | 4.29 s |
-| With steps 1 and 2 | 69 | 2.79 s | 3.80 s |
-| With steps 1, 2, and 3 | 68 | 2.36 s | 3.84 s |
+| With change 1 | 90 | | |
+| With changes 1 and 2 | 91 | 3.49 s | 4.29 s |
+| With changes 1, 2, and 3 | 66 | 2.79 s | 3.80 s |
+| With changes 1, 2, 3, and 4 | 66 | 2.36 s | 3.84 s |
 
-The user interface, the footprint weights, and the peak GPU memory stay the same.  The kernel still handles every
-footprint size.
+### Files
+
+The branch `claude/project-thread-nmq2cq` of mbirtorch holds one commit for each of the four changes, after the three
+commits of the back kernel.  Two files of mbirtorch change:
+
+- `mbirtorch/triton_cone.py` holds the kernel and the function that launches it.
+- `tests/test_triton_cone.py` gets one new test and one new case of an existing test.  The new test projects a part of
+  the slices.  The new case has more rows than one block of the kernel.
+
+### What stays the same
+
+- The results stay the same to within float32 rounding.  They cannot be identical, because the order of the atomic
+  additions changes from run to run.
+- The user interface and the arguments of the projection functions stay the same.
+- The peak GPU memory stays the same.
+- The kernel still handles every footprint size.  For the largest footprint, 7 channels and 7 slices, the instructions
+  fall from 255 to 131.
+- The torch code and the kernels of the other geometries stay the same.
+
+### Checks
+
+mbirtorch's tests of the cone kernels pass with all changes on the CPU, in Triton's interpreter.  The rounding errors
+are nearly the same as those of mbirtorch's torch code.  `experiments/check_changed_kernel.py` does both checks.  The
+test suite on H100 GPUs is running.
+
+The changed kernel also compiles for the MI250X and the MI300.
 
 ## 7. Decision about CUDA C++
 
-Greg agreed on 2026-12-25 to start with the faster Triton kernels.  The decision about CUDA C++ follows after the test
-of the forward kernel, and that test is done.
+Greg decided on 2026-12-25 to change the Triton kernels first.  The decision about CUDA C++ is open.
 
 **Benefit.**  For all pixels at once, the test kernels in CUDA C++ are about twice as fast as the faster Triton kernels.
 For the nightly's VCD test, we estimate 15 to 18 s instead of 28 to 30 s.
@@ -339,9 +472,9 @@ For the nightly's VCD test, we estimate 15 to 18 s instead of 28 to 30 s.
 - The forward kernel needs sorted pixels.  The sorting is fast, but for all pixels at once it needs 1.1 GB of GPU
   memory.
 
-**Recommendation.**  We recommend to change both Triton kernels first and to decide about CUDA C++ afterward.  The
-changes to the Triton kernels are small.  mbirtorch would need these kernels in any case, because some computers may not
-be able to compile CUDA C++.
+**Recommendation.**  We recommend to reduce the time outside the kernels first (step 9 of Section 8).  With 128 subsets,
+we expect that this step saves about 2 s per iteration.  Kernels in CUDA C++ would save 2.8 s, but they need the second
+language.  mbirtorch would also keep the Triton kernels, because some computers may not be able to compile CUDA C++.
 
 ## 8. Steps
 
@@ -350,15 +483,18 @@ be able to compile CUDA C++.
 3. Put the change on a branch of mbirtorch.  Run the GPU tests on one H100, and time the kernel after each of the three
    changes.  Done on 2026-12-25.
 4. Time the forward kernels on one H100.  Done on 2026-12-25.
-5. Review the proposed change to today's forward kernel (Section 6).
-6. Put the change on the same branch of mbirtorch.  Run the GPU tests, the three timing steps, and the nightly's VCD
-   test.
-7. Decide about CUDA C++ (Section 7).
-8. Consider how VCD could avoid copies of the sinogram.  With 128 subsets, these copies take 2.3 s of each iteration
-   (Section 3).  VCD could store the error sinogram with neighboring rows adjacent, which is the order of both kernels.
-   The copies would then go away.
-9. Repeat the timing on an AMD GPU, for example an MI210 of Purdue's Negishi cluster.  This step needs access to
-   Negishi.
+5. Review the change to today's forward kernel (Section 6).  Greg approved it on 2026-12-25.
+6. Put the change on the same branch of mbirtorch.  Run the GPU tests, and time the kernel after each of the four
+   changes.  Also time the nightly's VCD test with both changed kernels.  The jobs are running.
+7. Discuss the changes and test them further.  Greg wants no pull request before that (2026-12-25).
+8. Decide about CUDA C++ (Section 7).
+9. Consider how VCD could avoid copies of the sinogram.  With 128 subsets, the copies and the filling with zeros take
+   2.3 s of each iteration (Section 3).  VCD could store the error sinogram with neighboring rows adjacent, which is the
+   order of both kernels.  Both copies would then go away, and only the filling with zeros would remain.
+10. Repeat the timing on an AMD GPU, for example an MI210 of Purdue's Negishi cluster.  This step needs access to
+    Negishi.  Triton compiles an atomic addition to a loop for the MI210 and the MI250X, and to one instruction for the
+    MI300.  Forward projection may therefore be slower on the MI210 and the MI250X, with today's kernel and with the
+    changed kernel.
 
 The back kernel for multi-axis parallel beam computes its indices in the same way as today's cone beam kernel.  It could
 get the same change later.

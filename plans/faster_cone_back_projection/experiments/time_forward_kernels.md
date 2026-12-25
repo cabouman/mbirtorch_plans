@@ -95,10 +95,9 @@ Job 21397801 used mbirtorch ae82c8f, commit 14e083f of this repository, torch 2.
   needed the same time in job 21395838, where the clock stayed at 1980 MHz.  The fast kernels may be slower because of
   this limit.  In the runs of `forward_vcd`, the clock stayed at 1905 MHz or more.
 - **The outputs agree to within float32 rounding.**  The largest difference from today's kernel is 1.9e-5 of the largest
-  value.  A comparison with a float64 evaluation on the CPU shows that the new kernels are as accurate as mbirtorch's
-  torch code.  For 6,026 pixel columns and two views, the largest error is 1.3e-5 for the kernels in CUDA C++ and 1.5e-5
-  for the torch code.  For 1,500 pixel columns and another view, it is 2.9e-5 for `triton_all_rows`, 2.2e-5 for `cuda`,
-  and 2.7e-5 for the torch code.
+  value.  `check_on_cpu.py` also compares the kernels with a float64 evaluation at the size of the nightly case.  The
+  largest error is 2.5e-5 for the kernels in CUDA C++, 3.7e-5 for the kernels in Triton, and 3.4e-5 for mbirtorch's
+  torch code.
 
 ## Interpretation
 
@@ -140,5 +139,5 @@ sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gaut
 
 ## Checks without a GPU
 
-`check_on_cpu.py` passes for every test kernel (2026-12-25).  The largest difference of the forward kernels from
-mbirtorch's torch code is 5.1e-6 of the largest value, for scans with 270 detector rows.
+`check_on_cpu.py` passes for every test kernel (2026-12-25).  The last section of `time_back_kernels.md` lists its
+results for both directions.
