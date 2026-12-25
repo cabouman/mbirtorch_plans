@@ -1,6 +1,6 @@
 # Timing of the forward kernels on one H100
 
-Status: the job has not run yet.
+Status: run on 2026-12-25 on one H100 of gautschi.
 
 ## Question
 
@@ -9,6 +9,9 @@ much faster is a kernel with fewer atomic additions?
 
 An atomic addition adds to a value in GPU memory.  It is correct even if several threads add to the same value at the
 same time.  Forward projection needs atomic additions, because many pixel columns project to the same detector values.
+
+Instructions are the main limit of today's kernel.  The best kernel in Triton takes 2.36 s instead of 4.81 s for all
+pixels.  The best kernel in CUDA C++ takes 1.28 s, and it needs fewer instructions and fewer atomic additions.
 
 ## Kernels
 
@@ -59,6 +62,72 @@ projection.  The test has two workloads.
 
 `time_changed_kernel.md` lists the parts of a projection that the script measures.  The part `forward/order` is the
 sorting of the pixels for `cuda_sorted`.
+
+## Results
+
+Job 21397801 used mbirtorch ae82c8f, commit 14e083f of this repository, torch 2.14.1+cu132, Triton 3.8.0, and driver
+595.71.05.  `results/h100_job_21397801.csv` holds all numbers.  The table gives the shortest of five times in seconds.
+
+| Kernel | `forward_all`, total | `forward_all`, kernel | `forward_vcd`, total | `forward_vcd`, kernel |
+|---|---|---|---|---|
+| `today` | 4.81 | 4.70 | 5.29 | 3.66 |
+| `triton_128_rows` | 3.49 | 3.37 | 4.29 | 2.68 |
+| `triton_all_rows` | 2.79 | 2.67 | 3.80 | 2.19 |
+| `triton_4_views` | 2.36 | 2.24 | 3.84 | 2.23 |
+| `cuda` | 1.42 | 1.31 | 4.32 | 2.70 |
+| `cuda_512_rows` | 1.51 | 1.40 | 3.91 | 2.29 |
+| `cuda_1_view` | 1.66 | 1.54 | 4.38 | 2.75 |
+| `cuda_no_sums` | 2.29 | 2.18 | 4.52 | 2.91 |
+| `cuda_sorted` | 1.28 | 1.13 | 2.82 | 1.13 |
+| `today`, second run | 4.81 | 4.70 | 5.31 | 3.68 |
+
+- **The times are repeatable.**  The five times of one kernel differ by at most 0.8%.  The two runs of today's kernel
+  differ by at most 0.5%.
+- **The sorting is fast.**  The sorting for `cuda_sorted` takes 0.04 s for `forward_all` and 0.06 s for `forward_vcd`.
+  The total time includes it, and the kernel time does not.
+- **The time outside the kernel is the same for every kernel.**  For `forward_vcd` it is 1.6 s.  The geometry arrays
+  take 0.35 s of this time.  Filling the output with zeros and copying it into the usual order takes the other 1.27 s.
+- **The peak memory is nearly the same, except for `cuda_sorted`.**  For `forward_all`, `cuda_sorted` needs 9,922 MB
+  because of the sorting.  The other kernels need 8,791 to 8,795 MB.  For `forward_vcd`, all kernels need 4,965 to
+  5,004 MB.
+- **The GPU reached its power limit of 700 W.**  This happened in every run of `forward_all` except the one of
+  `cuda_no_sums`.  The GPU then lowered its clock for some of the time, to 1365 MHz at the lowest.  Today's kernel
+  needed the same time in job 21395838, where the clock stayed at 1980 MHz.  The fast kernels may be slower because of
+  this limit.  In the runs of `forward_vcd`, the clock stayed at 1905 MHz or more.
+- **The outputs agree to within float32 rounding.**  The largest difference from today's kernel is 1.9e-5 of the largest
+  value.  A comparison with a float64 evaluation on the CPU shows that the new kernels are as accurate as mbirtorch's
+  torch code.  For 6,026 pixel columns and two views, the largest error is 1.3e-5 for the kernels in CUDA C++ and 1.5e-5
+  for the torch code.  For 1,500 pixel columns and another view, it is 2.9e-5 for `triton_all_rows`, 2.2e-5 for `cuda`,
+  and 2.7e-5 for the torch code.
+
+## Interpretation
+
+**Instructions are the main limit of today's kernel.**  For `forward_vcd`, it executes instructions at 81% of the
+maximum rate of the H100.  `triton_128_rows` runs at the same rate.  It has 27% fewer instructions, and its kernel time
+is 27% shorter.
+
+**A second limit applies when all pixels are projected at once.**  Today's kernel is then slower, although it executes
+the same instructions.  Two effects can explain this.  First, programs that run at the same time add to the same
+detector values, and these additions wait for each other.  Second, the kernel reads the whole volume from GPU memory for
+each view.  `triton_4_views` reduces both effects, and its kernel time is the same for both workloads.  The test does
+not separate the two effects.
+
+**Atomic additions limit the kernels in CUDA C++.**  Two comparisons show this, and each changes one thing.
+
+- `cuda` keeps the sums of 3 channels, and `cuda_no_sums` does not.  For `forward_all`, `cuda` has 64% fewer atomic
+  additions, and its kernel time is 40% shorter.
+- `cuda_sorted` sorts the pixels, and `cuda` does not.  For `forward_vcd`, `cuda_sorted` has 87% fewer atomic additions,
+  and its kernel time is 58% shorter.
+
+**VCD subsets need sorted pixels.**  The pixel columns of a subset are far apart.  Without sorting, successive pixel
+columns rarely project to the same channels, so the sums do not reduce the number of atomic additions.  The kernel in
+CUDA C++ is then slower than the best kernel in Triton.
+
+**Two earlier tests came to another conclusion.**  In August 2026, a Triton kernel that grouped pixels was slower than
+today's kernel, and so was today's kernel with sorted pixels.  Sections 1.32 and 1.33 of
+`archive/torch_port/active/multigpu_findings.md` describe these tests.  They concluded that the reads of the voxels
+limit the kernel.  The new Triton kernels read the same voxels as today's kernel, and they are up to twice as fast.  The
+reads are therefore not the main limit.  The earlier tests did not reduce the number of instructions.
 
 ## How to run it
 
