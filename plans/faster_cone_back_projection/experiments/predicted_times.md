@@ -83,11 +83,12 @@ detector channels and slices.
 | With changes 1 and 2, no additions of zeros | 22106f0 | 90.5 | 129.2 | 168.8 |
 | With changes 1 to 3, all rows in one program | c4907fe | 65.9 | 97.2 | 131.9 |
 | With changes 1 to 4, another order of the programs | 25ccb46 | 65.6 | 97.7 | 131.4 |
+| With all changes, and a stop for programs without a view | 3a0cc02 | 65.9 | 98.0 | 131.8 |
 
 These commands count the instructions of one commit.  `<here>` is the path of this folder.
 
 ```bash
-git clone https://github.com/cabouman/mbirtorch.git && cd mbirtorch && git checkout 25ccb46
+git clone https://github.com/cabouman/mbirtorch.git && cd mbirtorch && git checkout 3a0cc02
 PYTHONPATH=$PWD python <here>/count_instructions.py
 ```
 
