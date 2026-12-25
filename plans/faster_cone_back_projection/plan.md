@@ -402,16 +402,16 @@ The GPU starts the programs in the order of their numbers.  Today, successive pr
 of the same view.  With all pixels at once, the kernel therefore reads the whole volume from GPU memory for each view.
 
 After the change, 4 successive programs compute the same pixel columns in 4 different views.  They run at about the same
-time and read nearly the same voxels.  The L2 cache can then serve many of the reads.
+time and read nearly the same voxels.  The L2 cache can then serve many of the reads.  If the number of views in a batch
+is not a multiple of 4, some programs have no view, and they stop at once.
 
 ```diff
 -    p_offs = tl.program_id(0) * BLOCK_P + tl.arange(0, BLOCK_P)     # (BLOCK_P,)
 -    v = tl.program_id(1)
--    p_mask = p_offs < num_pixels
-+    p_offs = tl.program_id(0) // VIEW_GROUP * BLOCK_P + tl.arange(0, BLOCK_P)  # (BLOCK_P,)
 +    v = tl.program_id(1) * VIEW_GROUP + tl.program_id(0) % VIEW_GROUP
-+    v_mask = v < num_views
-+    p_mask = v_mask & (p_offs < num_pixels)
++    if v >= num_views:                     # The last group can have fewer views.
++        return
++    p_offs = tl.program_id(0) // VIEW_GROUP * BLOCK_P + tl.arange(0, BLOCK_P)  # (BLOCK_P,)
 ```
 
 ### Effect on the speed
@@ -429,8 +429,9 @@ same code (Section 3).  A job that times mbirtorch's own kernel after each chang
 
 ### Files
 
-The branch `claude/project-thread-nmq2cq` of mbirtorch holds one commit for each of the four changes, after the three
-commits of the back kernel.  Two files of mbirtorch change:
+The branch `claude/project-thread-nmq2cq` of mbirtorch holds five commits for the forward kernel, after the three
+commits of the back kernel.  There is one commit for each change, and the fifth commit stops the programs that have no
+view.  Two files of mbirtorch change:
 
 - `mbirtorch/triton_cone.py` holds the kernel and the function that launches it.
 - `tests/test_triton_cone.py` gets one new test and one new case of an existing test.  The new test projects a part of

@@ -19,11 +19,12 @@ import time
 
 # The kernels are the test kernels of test_kernels.py, or mbirtorch's own kernels at one of these commits.  The test
 # kernels run in the version that holds today's kernels, which is mbirtorch 0.2.1.  The commits that change the forward
-# kernel also contain the three changes of the back kernel.
+# kernel also contain the three changes of the back kernel.  In the last commit, the programs that have no view stop at
+# once.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
-                   'forward_changes_1_to_4': '3a0cc02'}
-COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES}
+                   'forward_changes_1_to_4': '25ccb46'}
+COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02'}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
@@ -42,8 +43,10 @@ EXPERIMENTS = {
     'changed_forward_kernel': [*((kernel, workload) for workload in ('forward_all', 'forward_vcd')
                                  for kernel in ('today', *FORWARD_CHANGES, 'today')),
                                *((kernel, 'forward_all') for kernel in VIEW_GROUP_KERNELS),
-                               ('today', 'forward_single'), ('forward_changes_1_to_4', 'forward_single'),
                                *((kernel, 'recon') for kernel in ('today', 'changes_1_2_3', 'forward_changes_1_to_4'))],
+    'forward_programs_without_view': [(kernel, workload)
+                                      for workload in ('forward_single', 'forward_all', 'forward_vcd')
+                                      for kernel in ('today', 'forward_changes_1_to_4', 'forward_with_stop')],
 }
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
