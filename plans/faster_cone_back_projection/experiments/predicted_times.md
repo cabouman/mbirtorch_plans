@@ -56,13 +56,34 @@ the copy of the sinogram.
 The short-formula kernel is not in the second table, because it reads the same values as today's kernel.  The buffer
 kernel also writes 6.5 TB to its buffer, and the L1 cache sends every write to the L2 cache.
 
+## Comparison with the measured times
+
+The predictions were made before the run of 2026-12-25 that `time_back_kernels.md` describes.  The table compares them
+with the measured kernel times for the pixel set `all`.
+
+| Kernel | Time for all instructions | L1 cache and shared memory | Measured kernel time | Share of the maximum instruction rate |
+|---|---|---|---|---|
+| `today` | 3.13 s | 4.19 s | 4.40 s | 71% |
+| `short_formulas` | 1.65 s | 4.19 s | 2.76 s | 60% |
+| `buffer` | 1.96 s | 2.78 s | 3.34 s | 59% |
+| `shared_16x64` | 0.98 s | 0.97 s | 1.32 s | 74% |
+| `shared_8x128` | 0.82 s | 0.88 s | 1.16 s | 71% |
+| `shared_8x256` | 0.74 s | 0.81 s | 1.17 s | 63% |
+
+**The instruction count predicts the time well.**  Every kernel ran at 59% to 74% of the maximum instruction rate.
+
+**The assumption about the L1 cache was wrong.**  At one cache line per clock, the short-formula kernel would take at
+least 4.19 s, but it took 2.76 s.  With the pixel set `vcd`, it would take at least 5.07 s, but it took 3.15 s.  The L1
+cache of the H100 therefore reads at least 1.6 lines per clock.
+
 ## Limits
 
-- The rate of one cache line per clock is the least certain number.  If the H100 can read several lines per clock, the
-  third column is too high.
-- The time limits do not include waiting time, for example the time until a value arrives from the L2 cache.
+- The limits do not include waiting time, for example the time until a value arrives from the L2 cache.
+- The instruction limit does not separate the kinds of instructions.  Each SM of an H100 has 64 integer units and 128
+  float32 units [3], so it starts at most 2 integer instructions per clock.
 
 ## Sources
 
 1. https://arxiv.org/html/2501.12084v2, Table 5.
 2. https://chipsandcheese.com/p/nvidias-h100-funny-l2-and-tons-of-bandwidth
+3. https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/

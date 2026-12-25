@@ -77,7 +77,7 @@ plans/<task>/
 | Item | Status | Updated | Next step |
 |---|---|---|---|
 | [device_memory_tiers](plans/device_memory_tiers/plan.md) | ACTIVE | 2026-09-18 (stale) | Finish Increment 3 (the allocator setting in the docs, the preflight hint line, the opt-in call, the run-log line), then Increment 4, the automatic split mode. |
-| [faster_cone_back_projection](plans/faster_cone_back_projection/plan.md) | ACTIVE | 2026-12-25 | Run experiments/run_on_gautschi.sh on one H100 and compare the times with the predictions in Section 3. |
+| [faster_cone_back_projection](plans/faster_cone_back_projection/plan.md) | ACTIVE | 2026-12-25 | Greg and Charlie choose which kernel goes into mbirtorch (Section 5). |
 | [mace4d](plans/mace4d/plan.md) | ACTIVE | 2026-09-19 (stale) | commit the staged change for decisions 13 and 17, decide the default `prox_partition_advance` from `experiments/m4d4_partition_advance.md`, finish the documentation, and record the timing. |
 | [mace_poc](plans/mace_poc/plan.md) | ACTIVE | 2026-09-18 (stale) | Move the remaining proof-of-concept functionality from experiments/drunet in the mbirtorch repository into the package, then the follow-ups of the findings page: the sigma_prox and rho sweeps and the divided-device exchange at 3D. |
 | [multi_slice_fusion](plans/multi_slice_fusion/plan.md) | ACTIVE | 2026-09-18 (stale) | Move the fusion onto mbirtorch.mace as a library function, and decide the stronger prior (0.03 or 0.04) for the unsettled ORNL run. |
