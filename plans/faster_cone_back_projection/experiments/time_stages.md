@@ -211,13 +211,18 @@ runs in 76 results of the nightly.  In 87% of the cases, a longer run takes less
 run.  In the other cases, the additional time is about 4.6 ms or a multiple of it.  We do not know the cause of these
 delays.  On two GPUs, even today's back projection took 109 ms in this job, and 97 to 98 ms in the three earlier jobs.
 
+These delays do not explain everything.  For the back projection at 512 x 448 x 384 on one GPU, the three runs of
+stage 5 took the same time to within 0.1 ms, so all three runs had the additional 9 ms.  In the older results of this
+projection, 3 of 26 results also have additional time in all three runs.  There, it is only 4 to 6 ms.
+
 **The rows of zeros can also cause the difference.**  The first version stores 3 rows of zeros on each side of the
 detector rows.  Stage 5 stores 16 rows before them and 15 or 16 rows after them at these sizes.  At the largest size,
 this number changes the time of the back kernel by only 0.7%.
 
 **The next job on one GPU will measure both versions together.**  The experiments `middle_size_back` and
-`middle_size_forward` also measure stage 5 with 3 and with 8 rows of zeros.  They store the time of each of 20 runs, so
-that delays become visible.
+`middle_size_forward` also measure stage 5 with 3 and with 8 rows of zeros.  Each version runs in three processes, with
+ten runs in each process.  The results give the total time and the kernel time of every run.  They also give the number
+of memory blocks that PyTorch requested from the driver during the run.
 
 ## Rows of zeros
 

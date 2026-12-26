@@ -44,8 +44,9 @@ STAGE_4_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
                   for kernel in ('today', 'stage_5', 'stage_4', 'today')),
                 *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_4'))]
 # The commit forward_with_stop is the first version of the changed kernels.  In the nightly's own test, stage 5 was
-# slower at two middle sizes.  Each version runs twice there, because the time can change from process to process.
-MIDDLE_SIZE_VERSIONS = ('forward_with_stop', 'stage_5', 'stage_5_3_rows', 'stage_5_8_rows')
+# slower at two middle sizes.  Each version runs in three processes there, because the time can change from process to
+# process.
+MIDDLE_SIZE_RUNS = 3 * ('forward_with_stop', 'stage_5', 'stage_5_3_rows', 'stage_5_8_rows')
 # A workload with this ending in its name runs on two GPUs.  Every other workload runs on one GPU.
 TWO_GPUS = '_on_two_gpus'
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
@@ -78,8 +79,8 @@ EXPERIMENTS = {
                                            for kernel in VERSIONS_IN_VCD],
     'stage_4_parallel': STAGE_4_RUNS,
     'stage_4_multiaxis_parallel': STAGE_4_RUNS,
-    'middle_size_back': [(kernel, 'back_all') for kernel in 2 * MIDDLE_SIZE_VERSIONS],
-    'middle_size_forward': [(kernel, 'forward_all') for kernel in 2 * MIDDLE_SIZE_VERSIONS],
+    'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
+    'middle_size_forward': [(kernel, 'forward_all') for kernel in MIDDLE_SIZE_RUNS],
 }
 # The other experiments use cone beam and the nightly's largest size.  A size gives the numbers of views, detector rows,
 # and detector channels.
@@ -87,7 +88,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
 SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385)}
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
-MIDDLE_SIZE_REPEATS = 20        # The same number for a projection at one of the sizes in SIZES.
+MIDDLE_SIZE_REPEATS = 10        # The same number for a projection at one of the sizes in SIZES.
 CLOCK_SAMPLE_MS = 100           # nvidia-smi reads the clock and the power this often during the timed runs.
 COUNTER_SECONDS = 8             # A separate run of this length reads the GPU's activity counters, once per second.
 # These are the numbers of the counters in NVIDIA's management library (nvmlGpmMetricId_t).
@@ -192,7 +193,7 @@ def measure(experiment, kernel, workload_name, folder, label):
 
     run()
     timer.seconds()
-    runs, peaks, output = [], [], None
+    runs, peaks, new_blocks, output = [], [], [], None
     repeats = MIDDLE_SIZE_REPEATS if experiment in SIZES else REPEATS
     with ClockMonitor(uuid) as clock:
         for _ in range(RECON_REPEATS if workload_name.startswith('recon') else repeats):
@@ -200,21 +201,30 @@ def measure(experiment, kernel, workload_name, folder, label):
             gc.collect()
             for gpu in gpus:
                 torch.cuda.reset_peak_memory_stats(gpu)
+            blocks = torch.cuda.memory_stats()['num_device_alloc']
             start = time.perf_counter()
             output = run()
             runs.append((time.perf_counter() - start, timer.seconds()))
+            new_blocks.append(torch.cuda.memory_stats()['num_device_alloc'] - blocks)
             peaks.extend(torch.cuda.max_memory_allocated(gpu) / MB for gpu in gpus)
     difference = difference_from_first_run(output, os.path.join(folder, f'reference_{workload_name}.pt'))
     output = None
-    counters = {}
-    if not workload_name.startswith('recon'):
-        counters = read_counters(run, uuid, os.path.join(folder, f'counters_{label}.txt'))
+    details = {}
+    if experiment in SIZES:
+        # These columns show where the additional time of a slow run occurs.  The last column counts the memory blocks
+        # that PyTorch requested from the driver of the first GPU.
+        kernels = [sum(parts.get(name, 0) for name in ('back/kernel', 'forward/kernel')) for _, parts in runs]
+        details = {'all_runs_ms': ' '.join(f'{1000 * total:.1f}' for total, _ in runs),
+                   'all_kernels_ms': ' '.join(f'{1000 * total:.1f}' for total in kernels),
+                   'all_new_blocks': ' '.join(str(number) for number in new_blocks)}
+    elif not workload_name.startswith('recon'):
+        details = read_counters(run, uuid, os.path.join(folder, f'counters_{label}.txt'))
 
     seconds, parts = min(runs, key=lambda pair: pair[0])        # The parts are those of the shortest run.
     record = {'kernel': kernel, 'workload': workload_name, 'seconds': seconds,
               'seconds_max': max(total for total, _ in runs),
               **{name: parts.get(name) for name in PARTS}, 'peak_mb': max(peaks), 'difference_from_today': difference,
-              **clock.summary, **counters, 'all_runs_ms': ' '.join(f'{1000 * total:.1f}' for total, _ in runs)}
+              **clock.summary, **details}
     with open(os.path.join(folder, f'record_{label}.json'), 'w') as f:
         json.dump(record, f)
 
