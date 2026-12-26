@@ -13,10 +13,13 @@
 # - a path in mbirtorch that starts with "tests", which pytest runs in the clone in ROOT
 # - "<path>:<version>", which runs the same tests in another version of mbirtorch
 # COMMITS in time_kernels.py lists the versions.
+# The variable PLANS can name another clone of mbirtorch_plans.  The clone in ROOT can then stay as it is while other
+# jobs use it.
 # Section "How to run it" of time_back_kernels.md gives the commands that create the folder ROOT.
 
 ROOT=/scratch/gautschi/$USER/cone_back_kernels
-EXPERIMENTS=$ROOT/mbirtorch_plans/plans/faster_cone_back_projection/experiments
+PLANS=${PLANS:-$ROOT/mbirtorch_plans}
+EXPERIMENTS=$PLANS/plans/faster_cone_back_projection/experiments
 OUT=$ROOT/results_$SLURM_JOB_ID
 
 source ~/load_conda_cuda.sh
@@ -27,7 +30,7 @@ export PYTHONDONTWRITEBYTECODE=1 TRITON_CACHE_DIR=$ROOT/triton_cache
 set -eo pipefail
 
 echo "mbirtorch commit: $(git -C "$ROOT/mbirtorch" rev-parse HEAD)"
-echo "plans commit: $(git -C "$ROOT/mbirtorch_plans" rev-parse HEAD)"
+echo "plans commit: $(git -C "$PLANS" rev-parse HEAD)"
 nvidia-smi
 
 status=0
