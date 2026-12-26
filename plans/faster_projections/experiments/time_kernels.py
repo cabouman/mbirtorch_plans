@@ -5,8 +5,8 @@ Usage: python time_kernels.py <experiment> <mbirtorch clone> <output folder>
 An experiment is a list of runs, and EXPERIMENTS holds the lists.  Each run times one kernel in one workload, in its
 own process and inside mbirtorch's own code.  nightly_case.py describes the workloads.  The script writes results.csv
 and prints it as a table.  time_back_kernels.md, time_changed_kernel.md, time_forward_kernels.md,
-time_changed_forward_kernel.md, time_stages.md, time_parallel_beam.md, and time_final_version.md describe the
-experiments.
+time_changed_forward_kernel.md, time_stages.md, time_parallel_beam.md, time_final_version.md, and time_on_amd.md
+describe the experiments.
 """
 import csv
 import gc
@@ -122,6 +122,8 @@ EXPERIMENTS = {
                                    for kernel in ('stage_4', 'parallel_back_change_1', *PARALLEL_BACK_CHANGES_1_3,
                                                   'stage_4')],
     'final_cone': FINAL_RUNS,
+    'final_cone_projections': [(kernel, workload) for workload in ('back_all', 'back_vcd', 'forward_all', 'forward_vcd')
+                               for kernel in ('today', 'final', 'today')],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -146,7 +148,7 @@ SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
-CLOCK_SAMPLE_MS = 100           # nvidia-smi reads the clock and the power this often during the timed runs.
+CLOCK_SAMPLE_MS = 100           # The script reads the clock and the power this often during the timed runs.
 COUNTER_SECONDS = 8             # A separate run of this length reads the GPU's activity counters, once per second.
 # These are the numbers of the counters in NVIDIA's management library (nvmlGpmMetricId_t).
 COUNTERS = {'sm_active_pct': 2, 'warps_in_use_pct': 3, 'integer_pct': 4, 'dram_pct': 10, 'fp32_pct': 12}
@@ -155,10 +157,17 @@ PARTS = ('back', 'back/geometry', 'back/copy', 'back/kernel', 'forward', 'forwar
          'forward/kernel')
 REFERENCE_BYTES = 2**28         # The script stores about this much of the output of the first run.
 MB = 2**20
+# This shell command reads the same values of an AMD GPU as nvidia-smi does for an NVIDIA GPU, except for the throttle
+# reasons.  The driver writes them to files as Hz, microwatts, and thousandths of a degree Celsius.  The arguments are
+# the folder of the GPU and the seconds between two readings.
+READ_AMD_GPU = """cd "$0"/hwmon/hwmon* && while sleep "$1"; do
+    read clock < freq1_input; read power < power1_average; read temperature < temp2_input
+    echo "$((clock / 10**6)), $((power / 10**6)), $((temperature / 10**3)), -"
+done"""
 
 
 def as_number(text):
-    """This function converts a reading of nvidia-smi to a float.  The result is NaN if the reading is not a number."""
+    """This function converts a reading of the GPU to a float.  The result is NaN if the reading is not a number."""
     try:
         return float(text)
     except ValueError:
@@ -166,15 +175,23 @@ def as_number(text):
 
 
 class ClockMonitor:
-    """This class reads the GPU clock and power with nvidia-smi while a ``with`` block runs."""
+    """This class reads the clock, the power, and the temperature of the GPU while a ``with`` block runs.
 
-    def __init__(self, uuid):
-        self.command = ['nvidia-smi', '-i', uuid, '--format=csv,noheader,nounits', f'--loop-ms={CLOCK_SAMPLE_MS}',
-                        '--query-gpu=clocks.sm,power.draw,temperature.gpu,clocks_throttle_reasons.active']
+    ``gpu`` holds the properties of the GPU, as torch.cuda.get_device_properties returns them.
+    """
+
+    def __init__(self, gpu):
+        if on_amd_gpu():
+            folder = f'/sys/bus/pci/devices/{gpu.pci_domain_id:04x}:{gpu.pci_bus_id:02x}:{gpu.pci_device_id:02x}.0'
+            self.command = ['bash', '-c', READ_AMD_GPU, folder, str(CLOCK_SAMPLE_MS / 1000)]
+        else:
+            self.command = ['nvidia-smi', '-i', f'GPU-{gpu.uuid}', '--format=csv,noheader,nounits',
+                            f'--loop-ms={CLOCK_SAMPLE_MS}',
+                            '--query-gpu=clocks.sm,power.draw,temperature.gpu,clocks_throttle_reasons.active']
 
     def __enter__(self):
         self.process = subprocess.Popen(self.command, stdout=subprocess.PIPE, text=True)
-        self.first_line = self.process.stdout.readline()        # The start of nvidia-smi is not part of the timed runs.
+        self.first_line = self.process.stdout.readline()        # The timed runs begin after the first reading.
         return self
 
     def __exit__(self, *exception):
@@ -186,13 +203,13 @@ class ClockMonitor:
                         'throttle_reasons': ' '.join(sorted({row[3] for row in rows if len(row) == 4}))}
 
 
-def read_counters(project, uuid, path):
+def read_counters(project, gpu, path):
     """This function repeats ``project`` while nvidia-smi reads the activity counters of the GPU.
 
     It writes the readings to ``path`` and returns the median of each counter.  Each value is a percentage.  The
-    values are NaN or missing if the driver does not allow the readings.
+    values are NaN or missing if the driver does not allow the readings.  ``gpu`` holds the properties of the GPU.
     """
-    command = ['nvidia-smi', 'dmon', '-i', uuid, '-s', 'p', '-d', '1', '-c', str(COUNTER_SECONDS),
+    command = ['nvidia-smi', 'dmon', '-i', f'GPU-{gpu.uuid}', '-s', 'p', '-d', '1', '-c', str(COUNTER_SECONDS),
                '--gpm-metrics=' + ','.join(str(number) for number in COUNTERS.values()), '--format', 'csv,nounit']
     with open(path, 'w') as f:
         process = subprocess.Popen(command, stdout=f, stderr=subprocess.STDOUT)
@@ -231,7 +248,7 @@ def measure(experiment, kernel, workload_name, folder, label):
     print('library under test:', mbirtorch.__file__, flush=True)
     if kernel in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[kernel])
-    uuid = f'GPU-{torch.cuda.get_device_properties(0).uuid}'
+    first_gpu = torch.cuda.get_device_properties(0)
     if experiment in SIZES:
         use_size(*SIZES[experiment])
     model, timer = nightly_model(GEOMETRIES.get(experiment, 'cone')), GpuTimer()
@@ -254,7 +271,7 @@ def measure(experiment, kernel, workload_name, folder, label):
     repeats = RECON_REPEATS if workload_name.startswith('recon') else REPEATS
     if experiment in SIZES:
         repeats = SMALLER_SIZE_REPEATS
-    with ClockMonitor(uuid) as clock:
+    with ClockMonitor(first_gpu) as clock:
         for _ in range(repeats):
             output = None
             gc.collect()
@@ -277,8 +294,8 @@ def measure(experiment, kernel, workload_name, folder, label):
         details = {'all_runs_ms': ' '.join(f'{1000 * total:.1f}' for total, _ in runs),
                    'all_kernels_ms': ' '.join(f'{1000 * total:.1f}' for total in kernels),
                    'all_new_blocks': ' '.join(str(number) for number in new_blocks)}
-    elif not workload_name.startswith('recon'):
-        details = read_counters(run, uuid, os.path.join(folder, f'counters_{label}.txt'))
+    elif not (workload_name.startswith('recon') or on_amd_gpu()):
+        details = read_counters(run, first_gpu, os.path.join(folder, f'counters_{label}.txt'))
 
     seconds, parts = min(runs, key=lambda pair: pair[0])        # The parts are those of the shortest run.
     record = {'kernel': kernel, 'workload': workload_name, 'seconds': seconds,
@@ -289,16 +306,31 @@ def measure(experiment, kernel, workload_name, folder, label):
         json.dump(record, f)
 
 
+def on_amd_gpu():
+    """This function tells whether PyTorch was built for AMD GPUs."""
+    import torch
+    return torch.version.hip is not None
+
+
+def gpu_and_driver():
+    """This function returns the name of the GPU and the version of its driver."""
+    import torch
+    if on_amd_gpu():
+        with open('/sys/module/amdgpu/version') as f:
+            return f'{torch.cuda.get_device_name(0)}, {f.read().strip()}'
+    return subprocess.run(['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader'],
+                          capture_output=True, text=True).stdout.strip()
+
+
 def environment(clone):
     """This function returns the versions that the results depend on, as lines of text."""
     import torch
     import triton
     commits = ', '.join(f'{name} {git(clone, "rev-parse", commit)}' for name, commit in COMMITS.items())
-    driver = subprocess.run(['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader'],
-                            capture_output=True, text=True).stdout.strip()
+    platform = f'HIP {torch.version.hip}' if on_amd_gpu() else f'CUDA {torch.version.cuda}'
     return (f'mbirtorch commits: {commits}\n'
-            f'torch {torch.__version__}, CUDA {torch.version.cuda}, triton {triton.__version__}\n'
-            f'GPU and driver: {driver}\n')
+            f'torch {torch.__version__}, {platform}, triton {triton.__version__}\n'
+            f'GPU and driver: {gpu_and_driver()}\n')
 
 
 def git(clone, *arguments):
