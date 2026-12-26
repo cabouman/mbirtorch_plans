@@ -4,7 +4,7 @@ Status: run on 2026-12-25 on one H100 of gautschi.
 
 ## Question
 
-How fast is mbirtorch's back kernel after each of the three changes of Section 5 of `plan.md`?  How much time does
+How fast is mbirtorch's back kernel after each of the back changes 1 to 3 of `changes.md`?  How much time does
 mbirtorch spend outside the kernel, and for what?
 
 With all three changes, back projection takes 2.86 s instead of 4.50 s.  The nightly's VCD test takes 37.1 s instead of
@@ -38,8 +38,8 @@ The same job runs mbirtorch's test suite with all three changes.
 Job 21395838 used commit b1f5832 of this repository, torch 2.14.1+cu132, Triton 3.8.0, and driver 595.71.05.
 `results/h100_job_21395838.csv` holds all numbers.  The tables give the shortest time in seconds.
 
-**Back projection.**  The set `all` is one call with every pixel column, and the set `vcd` is 128 calls.  The estimates
-are those of Section 5 of `plan.md` before this run.
+**Back projection.**  The set `all` is one call with every pixel column, and the set `vcd` is 128 calls.  We made the
+estimates before this run.  They interpolate between the measured times of two kernels by their numbers of instructions.
 
 | Kernel | `all`, total | `all`, kernel | `vcd`, total | `vcd`, kernel |
 |---|---|---|---|---|

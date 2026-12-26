@@ -4,8 +4,8 @@ Status: run on 2026-12-25 on one H100 of gautschi.
 
 ## Question
 
-How fast is mbirtorch's forward kernel after each change of Section 6 of `plan.md`?  How long does the nightly's VCD
-test take with both changed kernels?
+How fast is mbirtorch's forward kernel after each of the forward changes 1 to 4 of `changes.md`?  How long does the
+nightly's VCD test take with both changed kernels?
 
 With all four changes, forward projection takes 2.31 s instead of 4.80 s for all pixels, and 3.85 s instead of 5.28 s
 for 128 VCD subsets.  The nightly's VCD test takes 28.3 s instead of 44.9 s with both changed kernels.

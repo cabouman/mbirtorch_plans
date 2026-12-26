@@ -1,14 +1,18 @@
 # Timing of VCD without copies of the sinogram
 
-Status: stages 1 to 3 and stage 5 ran on 2026-12-25 on H100s of gautschi.  Stage 4 has not run yet.
+Status: run on 2026-12-25 and 2026-12-26 on H100s of gautschi.
 
 ## Question
 
-How much time and GPU memory does a reconstruction save after each of the stages of Section 10 of `plan.md`?
+How much time and GPU memory does a cone beam reconstruction save after stages 1 to 3 and after stage 5 of Section 10 of
+`plan_and_evidence.md`?
 
 After stage 5, the nightly's VCD test takes 27.3 s instead of 44.9 s on one H100, and 14.8 s instead of 24.0 s on two.
 An iteration with 128 subsets takes 8.1 s instead of 13.0 s on one H100.  Stage 1 reduces the peak GPU memory of a
 reconstruction without weights from 22.9 GB to 19.3 GB.
+
+Stages 4 and 6 change parallel beam, and `time_parallel_beam.md` describes their tests.  `time_final_version.md` gives
+the times of the final version of the branch.
 
 ## Method
 
@@ -24,16 +28,13 @@ size from the views of a forward projection.  It lowers the peak memory at the s
 | Stage 3: VCD keeps its sinograms in the new order | `stage_3` | 33ce9c1 |
 | Stage 3 with equal batches of views | `equal_batches` | 0ae2da5 |
 | Stage 5: the changed cone beam kernels, added to the equal batches | `stage_5` | fa8992f |
-| Stage 4: stages 2 and 3 for both parallel beam geometries, added to stage 5 | `stage_4` | 5d3ec9c |
 
 Stage 5 has eight commits, and the table gives the last one.  Its sinograms have 16 rows of zeros before the first
 detector row.  The job for stage 5 also times versions with 3, 8, and 32 rows of zeros.  The section "Rows of zeros"
 explains why.
 
-Stage 4 has three commits after stage 5.  They keep today's kernels for parallel beam.
-
-The case and the checks are those of `time_back_kernels.md`.  Stage 4 uses a case of the same size for each of the two
-parallel beam geometries.  The experiments have three workloads.  `nightly_case.py` defines them.
+The case and the checks are those of `time_back_kernels.md`.  The experiments have three workloads.  `nightly_case.py`
+defines them.
 
 - **`iteration`** is one VCD iteration with 128 subsets.  A longer reconstruction runs most of its iterations with this
   partition.
@@ -189,10 +190,10 @@ numbers are in `results/h100_job_21406713.csv`.  The column "Equal batches" is t
 
 ## Projections at the middle sizes
 
-**Three projections on one GPU take longer than with the first version of the changed kernels.**  This first version has
-nearly the same kernels as stage 5, and `nightly_cone_cells.md` describes its test.  The table compares the projections
-of all pixels at the nightly's two middle sizes.  The times are in milliseconds.  The column "Today" is from
-job 21406713.
+**In the nightly's own test, three projections on one GPU took longer than with the first version of the changed
+kernels.**  This first version has nearly the same kernels as stage 5, and `nightly_cone_cells.md` describes its test.
+The table compares the projections of all pixels at the nightly's two middle sizes.  The times are in milliseconds.  The
+column "Today" is from job 21406713.
 
 | Projection | Size | GPUs | Today | First version | Stage 5 |
 |---|---|---|---|---|---|
@@ -203,26 +204,28 @@ job 21406713.
 | Forward | 512 x 448 x 384 | 2 | 89.2 | 53.5 | 49.0 |
 | Forward | 513 x 449 x 385 | 1 | 183.7 | 96.2 | 109.3 |
 
-The two versions ran in different jobs on different computers.  Two explanations are therefore possible.
+The two versions ran in different jobs on different computers.  Job 21409275 therefore measured them together, with the
+experiments `middle_size_back` and `middle_size_forward`.  It also measured stage 5 with 3 and with 8 rows of zeros.
+Each version ran in three processes, with ten runs in each process.  The table gives the median time of all runs in
+milliseconds (`results/h100_job_21409275_middle_size_back.csv` and
+`results/h100_job_21409275_middle_size_forward.csv`).
 
-**Delays in the measurement can cause the difference.**  In the nightly, the time of a projection varies while the
-kernel stays the same.  The nightly runs each projection three times, and `nightly_trial_times.py` compares these three
-runs in 76 results of the nightly.  In 87% of the cases, a longer run takes less than 3.5 ms more than the shortest
-run.  In the other cases, the additional time is about 4.6 ms or a multiple of it.  We do not know the cause of these
-delays.  On two GPUs, even today's back projection took 109 ms in this job, and 97 to 98 ms in the three earlier jobs.
+| Version | Rows of zeros before the detector rows | Back, 512 x 448 x 384 | Kernel | Forward, 513 x 449 x 385 | Kernel |
+|---|---|---|---|---|---|
+| First version | 3 | 99.3 | 90.0 | 91.6 | 81.9 |
+| Stage 5 with 3 rows | 3 | 99.3 | 90.0 | 91.6 | 81.9 |
+| Stage 5 with 8 rows | 8 | 101.4 | 92.2 | 91.6 | 81.8 |
+| Stage 5 | 16 | 104.6 | 95.4 | 91.6 | 81.9 |
 
-These delays do not explain everything.  For the back projection at 512 x 448 x 384 on one GPU, the three runs of
-stage 5 took the same time to within 0.1 ms, so all three runs had the additional 9 ms.  In the older results of this
-projection, 3 of 26 results also have additional time in all three runs.  There, it is only 4 to 6 ms.
+**The back kernel takes longer with more rows of zeros.**  With 16 rows, it takes 6% longer than with 3 rows.  With
+3 rows, stage 5 takes the same time as the first version.  The whole projection of all pixels takes 5% longer with
+16 rows, and it still takes 32% less time than today's.
 
-**The rows of zeros can also cause the difference.**  The first version stores 3 rows of zeros on each side of the
-detector rows.  Stage 5 stores 16 rows before them and 15 or 16 rows after them at these sizes.  At the largest size,
-this number changes the time of the back kernel by only 0.7%.
-
-**The next job on one GPU will measure both versions together.**  The experiments `middle_size_back` and
-`middle_size_forward` also measure stage 5 with 3 and with 8 rows of zeros.  Each version runs in three processes, with
-ten runs in each process.  The results give the total time and the kernel time of every run.  They also give the number
-of memory blocks that PyTorch requested from the driver during the run.
+**The forward projection does not become slower.**  All four versions take the same time.  The difference in the
+nightly's test therefore came from the measurement.  In the nightly, the time of a projection varies while the kernel
+stays the same.  The nightly runs each projection three times, and `nightly_trial_times.py` compares these three runs in
+76 results of the nightly.  In 87% of the cases, a longer run takes less than 3.5 ms more than the shortest run.  In the
+other cases, the additional time is about 4.6 ms or a multiple of it.  We do not know the cause of these delays.
 
 ## Rows of zeros
 
@@ -247,7 +250,8 @@ difference.
 
 **We keep 16 rows of zeros.**  With 8, 16, and 32 rows, the iteration takes nearly the same time, 8.12 to 8.14 s.  The
 peak memory of the iteration would be 0.2 GB lower with 8 rows and 0.2 GB higher with 32 rows.  Both differences are
-about 1% of the peak.
+about 1% of the peak.  At the middle size, 8 rows would save 3% of the time of a back projection.  However, mbirtorch
+already uses the multiple 16 for all its kernels, and 8 rows would need a second constant.
 
 ## Interpretation
 
@@ -288,7 +292,7 @@ at the same time.
 ## How to run it
 
 The first two commands of the last section of `time_back_kernels.md` create the folder.  These commands submit the jobs
-from there.  The last two jobs measure stage 4, and the first of them also measures the middle sizes of cone beam.
+from there.  `time_parallel_beam.md` lists the job that measured the middle sizes.
 
 ```bash
 git clone https://github.com/cabouman/mbirtorch_metrics.git
@@ -302,9 +306,6 @@ sbatch --gpus-per-node=2 --cpus-per-task=28 $S nightly_cone_cells:equal_batches 
 sbatch $S changed_kernels_in_vcd tests:stage_5
 sbatch --gpus-per-node=2 --cpus-per-task=28 $S changed_kernels_in_vcd_on_two_gpus nightly_cone_cells:stage_5 \
     tests:stage_5
-sbatch --time=01:30:00 $S middle_size_back middle_size_forward stage_4_parallel stage_4_multiaxis_parallel tests:stage_4
-sbatch --time=01:30:00 --gpus-per-node=2 --cpus-per-task=28 $S nightly_parallel_cells:stage_4 \
-    nightly_multiaxis_parallel_cells:stage_4 tests:stage_4
 ```
 
 `nightly_trial_times.py` needs no GPU.  It reads the nightly's results from a clone of mbirtorch_metrics.  The section

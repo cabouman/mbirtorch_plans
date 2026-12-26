@@ -132,6 +132,6 @@ largest value.
 | Test kernels in CUDA C++ | 2.5e-5 | 2.5e-5 |
 | mbirtorch's changed Triton kernels | 4.2e-5 | 3.7e-5 |
 
-`check_changed_kernel.py` checks mbirtorch's changed kernels, which Sections 5 and 6 of `plan.md` describe.  It runs
-mbirtorch's own tests of the cone beam kernels on the CPU, and all 24 cases pass (2026-12-25).  It also computes the
-last row of the table.
+`check_changed_kernel.py` checks mbirtorch's changed kernels, which `changes.md` describes.  It runs mbirtorch's own
+tests of the cone beam kernels on the CPU, and all 24 cases pass (2026-12-25).  It also computes the last row of the
+table.

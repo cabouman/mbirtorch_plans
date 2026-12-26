@@ -1,7 +1,8 @@
 """Regenerate the status index in README.md from the plan and survey headers.
 
-Every plan of record (``plans/<task>/plan.md``), survey (``surveys/<topic>/survey.md``),
-and reference document (``reference/*.md``) starts with a four-line header:
+Every plan of record (``plans/<task>/plan.md`` or ``plans/<task>/plan_and_evidence.md``),
+survey (``surveys/<topic>/survey.md``), and reference document (``reference/*.md``) starts
+with a four-line header:
 
     Status: ACTIVE
     Updated: 2026-09-18
@@ -27,9 +28,10 @@ END = '<!-- status-index:end -->'
 STALE_DAYS = 30
 STATUS_ORDER = ['ACTIVE', 'PAUSED', 'APPROVED', 'PROPOSED', 'COMPLETE', 'SUPERSEDED']
 FIELDS = ['Status', 'Updated', 'Code', 'Next step']
-# (table title, folder, file pattern)
-KINDS = [('Plans', 'plans', '*/plan.md'), ('Surveys', 'surveys', '*/survey.md'),
-         ('Reference documents', 'reference', '*.md')]
+# (table title, folder, file patterns)
+KINDS = [('Plans', 'plans', ('*/plan.md', '*/plan_and_evidence.md')),
+         ('Surveys', 'surveys', ('*/survey.md',)),
+         ('Reference documents', 'reference', ('*.md',))]
 
 
 def read_header(path):
@@ -61,15 +63,15 @@ def stale(updated, today):
 
 def build_tables(today):
     lines, warnings = [], []
-    for title, folder, pattern in KINDS:
+    for title, folder, patterns in KINDS:
         rows = []
-        for path in sorted((ROOT / folder).glob(pattern)):
+        for path in sorted(p for pattern in patterns for p in (ROOT / folder).glob(pattern)):
             fields = read_header(path)
             missing = [k for k in FIELDS if k not in fields]
             if missing:
                 warnings.append(f'{path.relative_to(ROOT)}: header lacks {", ".join(missing)}')
             rel = path.relative_to(ROOT).as_posix()
-            name = path.parent.name if path.name in ('plan.md', 'survey.md') else path.stem
+            name = path.stem if folder == 'reference' else path.parent.name
             updated = fields.get('Updated', 'missing')
             if stale(updated, today):
                 updated += ' (stale)'

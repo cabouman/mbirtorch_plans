@@ -59,9 +59,8 @@ kernel also writes 6.5 TB to its buffer, and the L1 cache sends every write to t
 
 ## Counts for the changes to mbirtorch's kernels
 
-Sections 5 and 6 of `plan.md` describe the changes to mbirtorch's own kernels.  The branch
-`claude/project-thread-nmq2cq` of mbirtorch holds one commit for each change.  The other columns are the largest
-footprints that a kernel handles.
+`changes.md` describes the changes to mbirtorch's own kernels.  The branch `claude/project-thread-nmq2cq` of mbirtorch
+holds one commit for each change.  The other columns are the largest footprints that a kernel handles.
 
 The first table gives the instructions of the back kernel per voxel and view.  A footprint is in detector channels and
 rows.  mbirtorch uses squared weights for the Hessian diagonal.
