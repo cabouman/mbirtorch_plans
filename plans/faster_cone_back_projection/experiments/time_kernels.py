@@ -4,8 +4,8 @@ Usage: python time_kernels.py <experiment> <mbirtorch clone> <output folder>
 
 An experiment is a list of runs, and EXPERIMENTS holds the lists.  Each run times one kernel in one workload, in its
 own process and inside mbirtorch's own code.  nightly_case.py describes the workloads.  The script writes results.csv
-and prints it as a table.  time_back_kernels.md, time_changed_kernel.md, and time_forward_kernels.md describe the
-experiments.
+and prints it as a table.  time_back_kernels.md, time_changed_kernel.md, time_forward_kernels.md,
+time_changed_forward_kernel.md, and time_stages.md describe the experiments.
 """
 import csv
 import gc
@@ -19,16 +19,20 @@ import time
 
 # The kernels are the test kernels of test_kernels.py, or mbirtorch's own kernels at one of these commits.  The test
 # kernels run in the version that holds today's kernels, which is mbirtorch 0.2.1.  The commits that change the forward
-# kernel also contain the three changes of the back kernel.  In the last commit, the programs that have no view stop at
-# once.
+# kernel also contain the three changes of the back kernel.  In the commit forward_with_stop, the programs that have no
+# view stop at once.  The stages are commits of another branch, which also starts from 0.2.1.  They change VCD and keep
+# today's kernels.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
-COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02'}
+STAGES = {'stage_1': 'cc14468', 'stage_2': '25552b2', 'stage_3': '33ce9c1'}
+COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
 VIEW_GROUP_KERNELS = ('triton_2_views', 'triton_4_views', 'triton_8_views', 'triton_16_views')
+# A workload with this ending in its name runs on two GPUs.  Every other workload runs on one GPU.
+TWO_GPUS = '_on_two_gpus'
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
 # of a workload compare their output with the output of the first run.
 EXPERIMENTS = {
@@ -47,6 +51,10 @@ EXPERIMENTS = {
     'forward_programs_without_view': [(kernel, workload)
                                       for workload in ('forward_single', 'forward_all', 'forward_vcd')
                                       for kernel in ('today', 'forward_changes_1_to_4', 'forward_with_stop')],
+    'stages': [*((kernel, workload) for workload in ('iteration', 'recon') for kernel in ('today', *STAGES, 'today')),
+               *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_1', 'stage_3'))],
+    'stages_on_two_gpus': [(kernel, workload + TWO_GPUS) for workload in ('recon', 'recon_unweighted')
+                           for kernel in ('today', *STAGES)],
 }
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
@@ -134,32 +142,36 @@ def measure(kernel, workload_name, folder, label):
     print('library under test:', mbirtorch.__file__, flush=True)
     uuid = f'GPU-{torch.cuda.get_device_properties(0).uuid}'
     model, timer = nightly_model(), GpuTimer()
-    model.configure_devices(num_devices=1)
+    gpus = range(2 if workload_name.endswith(TWO_GPUS) else 1)
+    model.configure_devices(num_devices=len(gpus))
     use_kernel(model, kernel, timer)
-    time_projections(model, timer)
-    run_once = workload(model, workload_name)
+    if len(gpus) == 1:                          # The timer cannot separate the parts of work on two GPUs.
+        time_projections(model, timer)
+    run_once = workload(model, workload_name.removesuffix(TWO_GPUS))
 
     def run():
         output = run_once()
-        torch.cuda.synchronize()
+        for gpu in gpus:
+            torch.cuda.synchronize(gpu)
         return output
 
     run()
     timer.seconds()
     runs, peaks, output = [], [], None
     with ClockMonitor(uuid) as clock:
-        for _ in range(RECON_REPEATS if workload_name == 'recon' else REPEATS):
+        for _ in range(RECON_REPEATS if workload_name.startswith('recon') else REPEATS):
             output = None
             gc.collect()
-            torch.cuda.reset_peak_memory_stats()
+            for gpu in gpus:
+                torch.cuda.reset_peak_memory_stats(gpu)
             start = time.perf_counter()
             output = run()
             runs.append((time.perf_counter() - start, timer.seconds()))
-            peaks.append(torch.cuda.max_memory_allocated() / MB)
+            peaks.extend(torch.cuda.max_memory_allocated(gpu) / MB for gpu in gpus)
     difference = difference_from_first_run(output, os.path.join(folder, f'reference_{workload_name}.pt'))
     output = None
     counters = {}
-    if workload_name != 'recon':
+    if not workload_name.startswith('recon'):
         counters = read_counters(run, uuid, os.path.join(folder, f'counters_{label}.txt'))
 
     seconds, parts = min(runs, key=lambda pair: pair[0])        # The parts are those of the shortest run.

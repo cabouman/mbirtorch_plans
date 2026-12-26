@@ -9,8 +9,10 @@
 #SBATCH --output=/scratch/gautschi/%u/cone_back_kernels/%x-%j.log
 # This job runs experiments and tests on one H100 of gautschi.  Each argument is one of these:
 # - an experiment of time_kernels.py
-# - "nightly_cone_cells", which runs nightly_cone_cells.py
-# - a path in mbirtorch that starts with "tests", which pytest runs
+# - "nightly_cone_cells:<version>", which runs nightly_cone_cells.py
+# - a path in mbirtorch that starts with "tests", which pytest runs in the clone in ROOT
+# - "<path>:<version>", which runs the same tests in another version of mbirtorch
+# COMMITS in time_kernels.py lists the versions.
 # Section "How to run it" of time_back_kernels.md gives the commands that create the folder ROOT.
 
 ROOT=/scratch/gautschi/$USER/cone_back_kernels
@@ -32,19 +34,31 @@ status=0
 mkdir "$OUT"
 for step in "$@"; do
     echo "=== $step"
-    if [[ "$step" == tests* ]]; then
-        # PYTHONPATH selects the clone in ROOT instead of the installed mbirtorch.
-        (cd "$ROOT/mbirtorch" && PYTHONPATH=$PWD && export PYTHONPATH \
-            && python -c "import mbirtorch; print('mbirtorch under test:', mbirtorch.__file__)" \
-            && python -m pytest "$step" -ra -n 4) || status=1
-    else
-        if [[ "$step" == nightly_cone_cells ]]; then
-            python -u "$EXPERIMENTS/nightly_cone_cells.py" "$ROOT/mbirtorch" "$ROOT/mbirtorch_metrics" "$OUT/$step" \
-                || status=1
-        else
-            python -u "$EXPERIMENTS/time_kernels.py" "$step" "$ROOT/mbirtorch" "$OUT/$step" || status=1
+    name=${step%%:*}
+    version=${step#"$name"}
+    version=${version#:}
+    if [[ "$name" == tests* ]]; then
+        tree=$ROOT/mbirtorch
+        if [[ -n "$version" ]]; then
+            commit=$(cd "$EXPERIMENTS" && python -c "from time_kernels import COMMITS; print(COMMITS['$version'])")
+            tree=$OUT/mbirtorch_$commit
+            git -C "$ROOT/mbirtorch" worktree add --detach "$tree" "$commit"
         fi
-        cat "$OUT/$step/results.csv" || true
+        # PYTHONPATH selects this version instead of the installed mbirtorch.
+        (cd "$tree" && PYTHONPATH=$PWD && export PYTHONPATH \
+            && python -c "import mbirtorch; print('mbirtorch under test:', mbirtorch.__file__)" \
+            && python -m pytest "$name" -ra -n 4) || status=1
+        if [[ -n "$version" ]]; then
+            git -C "$ROOT/mbirtorch" worktree remove --force "$tree"
+        fi
+    else
+        if [[ "$name" == nightly_cone_cells ]]; then
+            python -u "$EXPERIMENTS/nightly_cone_cells.py" "$ROOT/mbirtorch" "$ROOT/mbirtorch_metrics" "$OUT/$name" \
+                "$version" || status=1
+        else
+            python -u "$EXPERIMENTS/time_kernels.py" "$name" "$ROOT/mbirtorch" "$OUT/$name" || status=1
+        fi
+        cat "$OUT/$name/results.csv" || true
     fi
 done
 exit $status

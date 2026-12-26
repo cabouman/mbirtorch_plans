@@ -48,10 +48,14 @@ def workload(model, name):
                                  contain every pixel column
         back_single, forward_single    one projection with every pixel column, in batches of one view
         recon                    the nightly's VCD test: three iterations with weights that are not constant
-    The returned function returns the output of the last projection or of the reconstruction.
+        recon_unweighted         the same test without weights
+        iteration                one VCD iteration with 128 subsets and with weights that are not constant
+    The returned function returns the output of the last projection, or the reconstruction.
     """
-    if name == 'recon':
-        return _reconstruction(model)
+    if name.startswith('recon'):
+        return _reconstruction(model, weighted=name == 'recon')
+    if name == 'iteration':
+        return _iteration(model)
     direction, pixel_set = name.split('_')
     pixel_lists = list(vcd_subsets('cuda')) if pixel_set == 'vcd' else [all_pixels()]
     if pixel_set == 'single':
@@ -72,10 +76,43 @@ def workload(model, name):
     return run
 
 
-def _reconstruction(model):
-    """This function returns a function that runs the nightly's VCD test, from arrays in host memory."""
+def _sinogram_and_weights():
+    """This function returns the sinogram and the weights of the nightly's VCD test, in host memory."""
     sino = np.random.default_rng(SEED).random((VIEWS, ROWS, CHANNELS), dtype=np.float32)
-    weights = np.random.default_rng(WEIGHT_SEED).uniform(0.5, 1.5, size=sino.shape).astype(np.float32)
+    return sino, np.random.default_rng(WEIGHT_SEED).uniform(0.5, 1.5, size=sino.shape).astype(np.float32)
+
+
+def _iteration(model):
+    """This function returns a function that runs one more VCD iteration with 128 subsets each time it is called.
+
+    It first runs a reconstruction with one such iteration, which starts from a volume of zeros.  It keeps the arrays of
+    this reconstruction on the GPU, and the returned function continues from there.
+    """
+    sino, weights = _sinogram_and_weights()
+    np.random.seed(VCD_SEED)
+    partitions = model.initialize_recon(sino, weights=weights)[3]
+    sequence = np.array([model.get_params('granularity').index(VCD_SUBSETS)])
+    iterate, arguments = model.vcd_partition_iterator, []
+
+    def recording_iterate(*args, **kwargs):
+        arguments[:] = args, kwargs
+        return iterate(*args, **kwargs)
+
+    model.vcd_partition_iterator = recording_iterate
+    model._vcd_recon(sino, partitions, sequence, stop_threshold_change_pct=0.0, weights=weights, init_recon=0)
+    model.vcd_partition_iterator = iterate
+
+    def run():
+        np.random.seed(VCD_SEED)
+        args, kwargs = arguments
+        return iterate(*args, **kwargs)[0]
+    return run
+
+
+def _reconstruction(model, weighted):
+    """This function returns a function that runs the nightly's VCD test, from arrays in host memory."""
+    sino, weights = _sinogram_and_weights()
+    weights = weights if weighted else None
     np.random.seed(VCD_SEED)
     partitions, sequence = model.initialize_recon(sino, weights=weights, max_iterations=VCD_ITERATIONS)[3:5]
 
