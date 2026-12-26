@@ -1,4 +1,4 @@
-"""Step 6 of improve_qggmrf_denoiser.md: does the tomography update share the
+"""Step 6 of plans/improve_denoiser/plan.md: does the tomography update share the
 denoiser's scaling problem, and does the clamp on its step size alpha bind?
 
 Each VCD subset update of recon and prox_map moves along a direction and

@@ -1,7 +1,7 @@
 # Step 4: the stopping rule and the default number of iterations
 
 This page reports step 4 of
-`plans/improve_denoiser/improve_qggmrf_denoiser.md`.  Step 4 asked how the
+`plans/improve_denoiser/plan.md`.  Step 4 asked how the
 stopping rule and the default number of iterations of `denoise` should be set
 for each place that calls it.  The page has four parts:
 

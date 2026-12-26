@@ -7,7 +7,7 @@ is synthetic.
 
 ## The question
 
-Step 6 of `improve_qggmrf_denoiser.md` asks two questions.  The first is
+Step 6 of `plans/improve_denoiser/plan.md` asks two questions.  The first is
 whether the tomography models need a scaling adjustment like the one that
 PR #14 made in the denoiser.  PR #14 made the denoiser's update give the same
 result in any unit of the image.  The second question is whether the clamp
