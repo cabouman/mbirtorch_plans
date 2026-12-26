@@ -1,4 +1,4 @@
-"""This script times cone beam projections and reconstructions of the nightly case on one GPU.
+"""This script times projections and reconstructions of the nightly case on one or two GPUs.
 
 Usage: python time_kernels.py <experiment> <mbirtorch clone> <output folder>
 
@@ -22,7 +22,7 @@ import time
 # kernel also contain the three changes of the back kernel.  In the commit forward_with_stop, the programs that have no
 # view stop at once.  The stages are commits of another branch, which also starts from 0.2.1.  Stages 1 to 3 change VCD
 # and keep today's kernels.  The commit equal_batches follows stage 3 and reduces its memory at small sizes.  Stage 5
-# follows equal_batches and has the changed kernels.
+# follows equal_batches and has the changed kernels.  Stage 4 follows stage 5 and changes VCD for parallel beam.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -32,12 +32,17 @@ STAGE_5 = 'fa8992f'
 # them.  Each entry gives the arguments of test_kernels.use_rows_of_zeros.
 ROWS_OF_ZEROS = {'stage_5_3_rows': (3, 1), 'stage_5_8_rows': (8, 16), 'stage_5_32_rows': (32, 32)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
-           'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS}}
+           'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
+           'stage_4': '5d3ec9c'}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
 VIEW_GROUP_KERNELS = ('triton_2_views', 'triton_4_views', 'triton_8_views', 'triton_16_views')
 VERSIONS_IN_VCD = ('today', 'equal_batches', 'stage_5')
+# Stage 5 is the version before stage 4.  Its kernels for parallel beam are today's kernels.
+STAGE_4_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
+                  for kernel in ('today', 'stage_5', 'stage_4', 'today')),
+                *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_4'))]
 # A workload with this ending in its name runs on two GPUs.  Every other workload runs on one GPU.
 TWO_GPUS = '_on_two_gpus'
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
@@ -68,7 +73,11 @@ EXPERIMENTS = {
                                *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_5'))],
     'changed_kernels_in_vcd_on_two_gpus': [(kernel, workload + TWO_GPUS) for workload in ('recon', 'recon_unweighted')
                                            for kernel in VERSIONS_IN_VCD],
+    'stage_4_parallel': STAGE_4_RUNS,
+    'stage_4_multiaxis_parallel': STAGE_4_RUNS,
 }
+# The other experiments use cone beam.
+GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'multiaxis_parallel'}
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 CLOCK_SAMPLE_MS = 100           # nvidia-smi reads the clock and the power this often during the timed runs.
@@ -143,7 +152,7 @@ def difference_from_first_run(output, path):
     return float((output - reference).abs().max() / reference.abs().max())
 
 
-def measure(kernel, workload_name, folder, label):
+def measure(geometry, kernel, workload_name, folder, label):
     """This function measures one kernel in one workload in the current process, and it writes a JSON file."""
     import torch
     import mbirtorch
@@ -156,7 +165,7 @@ def measure(kernel, workload_name, folder, label):
     if kernel in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[kernel])
     uuid = f'GPU-{torch.cuda.get_device_properties(0).uuid}'
-    model, timer = nightly_model(), GpuTimer()
+    model, timer = nightly_model(geometry), GpuTimer()
     gpus = range(2 if workload_name.endswith(TWO_GPUS) else 1)
     model.configure_devices(num_devices=len(gpus))
     use_kernel(model, kernel, timer)
@@ -246,11 +255,11 @@ def main(experiment, clone, folder):
     os.makedirs(folder)
     with open(os.path.join(folder, 'environment.txt'), 'w') as f:
         f.write(environment(clone))
-    records, failures = [], []
+    geometry, records, failures = GEOMETRIES.get(experiment, 'cone'), [], []
     for position, (kernel, workload_name) in enumerate(EXPERIMENTS[experiment]):
         label = f'{position}_{workload_name}_{kernel}'
         start = time.perf_counter()
-        command = [sys.executable, '-u', os.path.abspath(__file__), kernel, workload_name, folder, label]
+        command = [sys.executable, '-u', os.path.abspath(__file__), geometry, kernel, workload_name, folder, label]
         if subprocess.run(command, env={**os.environ, 'PYTHONPATH': source_folder(kernel, clone, folder)}).returncode:
             failures.append(label)
             continue
@@ -277,4 +286,4 @@ def main(experiment, clone, folder):
 if __name__ == '__main__':
     if len(sys.argv) == 4:
         sys.exit(main(*sys.argv[1:]))
-    measure(kernel=sys.argv[1], workload_name=sys.argv[2], folder=sys.argv[3], label=sys.argv[4])
+    measure(*sys.argv[1:])

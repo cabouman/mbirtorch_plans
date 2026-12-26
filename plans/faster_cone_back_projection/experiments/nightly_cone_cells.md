@@ -12,7 +12,7 @@ the smallest size, it takes the same time as today.
 ## Method
 
 The nightly is the performance test of the mbirtorch_metrics repository, which runs every night.
-`nightly_cone_cells.py` uses the nightly's own code to measure two versions of mbirtorch.  The first is today's version
+`nightly_cells.py` uses the nightly's own code to measure two versions of mbirtorch.  The first is today's version
 (commit ae82c8f), and the second is the version with all kernel changes (commit 3a0cc02).  The nightly's code then
 compares the two versions in the same way as it compares two successive commits.
 

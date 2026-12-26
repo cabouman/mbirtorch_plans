@@ -9,7 +9,7 @@
 #SBATCH --output=/scratch/gautschi/%u/cone_back_kernels/%x-%j.log
 # This job runs experiments and tests on one H100 of gautschi.  Each argument is one of these:
 # - an experiment of time_kernels.py
-# - "nightly_cone_cells:<version>", which runs nightly_cone_cells.py
+# - "nightly_<geometry>_cells:<version>", which runs nightly_cells.py for one geometry of the nightly, for example cone
 # - a path in mbirtorch that starts with "tests", which pytest runs in the clone in ROOT
 # - "<path>:<version>", which runs the same tests in another version of mbirtorch
 # COMMITS in time_kernels.py lists the versions.
@@ -52,9 +52,10 @@ for step in "$@"; do
             git -C "$ROOT/mbirtorch" worktree remove --force "$tree"
         fi
     else
-        if [[ "$name" == nightly_cone_cells ]]; then
-            python -u "$EXPERIMENTS/nightly_cone_cells.py" "$ROOT/mbirtorch" "$ROOT/mbirtorch_metrics" "$OUT/$name" \
-                "$version" || status=1
+        if [[ "$name" == nightly_*_cells ]]; then
+            geometry=${name#nightly_}
+            python -u "$EXPERIMENTS/nightly_cells.py" "$ROOT/mbirtorch" "$ROOT/mbirtorch_metrics" "$OUT/$name" \
+                "$version" "${geometry%_cells}" || status=1
         else
             python -u "$EXPERIMENTS/time_kernels.py" "$name" "$ROOT/mbirtorch" "$OUT/$name" || status=1
         fi

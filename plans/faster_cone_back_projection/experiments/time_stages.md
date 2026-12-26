@@ -37,7 +37,7 @@ defines them.
 - **`recon_unweighted`** is the same test without weights.  Only this test has an array of ones.
 
 A second job repeats both reconstructions on two GPUs.  It also measures stage 3 at the nightly's cone beam sizes with
-`nightly_cone_cells.py`, which `nightly_cone_cells.md` describes.  Another job repeats this measurement with the equal
+`nightly_cells.py`, which `nightly_cone_cells.md` describes.  Another job repeats this measurement with the equal
 batches.  mbirtorch's test suite runs for each version on two GPUs, and for the three stages also on one GPU.
 
 ## Results

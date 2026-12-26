@@ -13,6 +13,8 @@ import torch
 from torch.utils import cpp_extension
 
 import mbirtorch.triton_cone as triton_cone
+import mbirtorch.triton_multiaxis as triton_multiaxis
+import mbirtorch.triton_parallel as triton_parallel
 from mbirtorch.cone_beam import _cone_horizontal_data, _cone_vertical_affine
 
 from triton_kernels import buffer_back_kernel, short_formulas_back_kernel, short_index_forward_kernel
@@ -60,6 +62,19 @@ FORWARD_KERNELS = {
     'cuda_1_view': {**SHARED_FORWARD, 'VIEW_GROUP': 1},
     'cuda_no_sums': {**SHARED_FORWARD, 'KEEP_SUMS': 0},
     'cuda_sorted': {**SHARED_FORWARD, 'SORTED': 1},
+}
+
+
+# These are the functions of mbirtorch that compute the geometry arrays, and the kernels in Triton.
+GEOMETRY_FUNCTIONS = {
+    triton_cone: ('_cone_horizontal_data', '_cone_vertical_affine'),
+    triton_multiaxis: ('_multiaxis_horizontal_data', '_multiaxis_vertical_terms'),
+    triton_parallel: ('_parallel_hfan_math',),
+}
+KERNELS = {
+    triton_cone: ('_cone_back_kernel', '_cone_forward_kernel'),
+    triton_multiaxis: ('_multiaxis_back_kernel', '_multiaxis_forward_kernel'),
+    triton_parallel: ('_parallel_back_kernel', '_parallel_forward_kernel', '_parallel_forward_sorted_kernel'),
 }
 
 
@@ -121,27 +136,29 @@ def time_projections(model, timer):
 
     The parts are 'back' and 'forward'.  Each of them contains 'geometry' for the geometry arrays and 'kernel' for the
     kernel.  The part 'back/copy' is the copy of the sinogram.  mbirtorch 0.2.1 has no function for this copy, so the
-    part is missing there.  The part 'forward/order' is the sorting of the pixels, which only one test kernel needs.
+    part is missing there.  The part 'forward/order' is the sorting of the pixels by one of the test kernels.
+    mbirtorch's own forward kernel for ordinary parallel beam also sorts the pixels, but it has no function for this.
     """
     model.sparse_back_project = timer.wrap('back', model.sparse_back_project)
     model.sparse_forward_project = timer.wrap('forward', model.sparse_forward_project)
-    for name, part in (('_cone_horizontal_data', 'geometry'), ('_cone_vertical_affine', 'geometry'),
-                       ('_channels_first_copy', 'copy')):
-        if hasattr(triton_cone, name):
-            setattr(triton_cone, name, timer.wrap(part, getattr(triton_cone, name)))
-    for name in ('_cone_back_kernel', '_cone_forward_kernel'):
-        setattr(triton_cone, name, _TimedTritonKernel(getattr(triton_cone, name), timer))
+    for module, names in GEOMETRY_FUNCTIONS.items():
+        for name in names:
+            setattr(module, name, timer.wrap('geometry', getattr(module, name)))
+    for module, names in KERNELS.items():
+        for name in names:
+            setattr(module, name, _TimedTritonKernel(getattr(module, name), timer))
+    if hasattr(triton_cone, '_channels_first_copy'):
+        triton_cone._channels_first_copy = timer.wrap('copy', triton_cone._channels_first_copy)
 
 
 def use_kernel(model, name, timer):
     """This function makes ``model`` use the kernel ``name`` for every later projection.
 
-    ``name`` is a key of BACK_KERNELS or FORWARD_KERNELS.  The projections in the other direction use mbirtorch's own
-    kernel.  For any other name, and for 'today', both directions use mbirtorch's own kernels.  ``timer`` is a
-    GpuTimer that measures the parts of a projection with a test kernel.
+    ``name`` is a key of BACK_KERNELS or FORWARD_KERNELS.  These kernels are for cone beam only.  The projections in the
+    other direction use mbirtorch's own kernel.  For any other name, and for 'today', both directions use mbirtorch's
+    own kernels.  ``timer`` is a GpuTimer that measures the parts of a projection with a test kernel.
     """
-    forward_function = type(model)._view_batch_bodies(model)[0]
-    back_function = triton_cone._cone_back_view_batch_triton
+    forward_function, back_function = type(model)._view_batch_bodies(model)
     if name != 'today' and name in BACK_KERNELS:
         back_function = _back_function(name, timer)
     if name != 'today' and name in FORWARD_KERNELS:

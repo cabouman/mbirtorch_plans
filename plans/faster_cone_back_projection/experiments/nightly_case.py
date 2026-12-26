@@ -1,7 +1,8 @@
 """This module defines the case of the experiments in this folder.
 
-It is the largest cone beam case of the nightly in the mbirtorch_metrics repository.  The parameters are
-the ones that tooling/scaling_tests/performance_tracking.py uses there.
+It is the largest case of the nightly in the mbirtorch_metrics repository.  The parameters are the ones that
+tooling/scaling_tests/performance_tracking.py uses there.  Most experiments use cone beam.  The two parallel beam
+geometries have a case of the same size.
 """
 import numpy as np
 import torch
@@ -12,6 +13,7 @@ VIEWS, ROWS, CHANNELS, SLICES = 1024, 1008, 992, 1008
 RECON_SHAPE = (992, 992, SLICES)
 SOURCE_DETECTOR_DIST = 4.0 * CHANNELS
 SOURCE_ISO_DIST = SOURCE_DETECTOR_DIST / 2.0
+ELEVATION_DEG = 25.0            # The elevation of every view in multi-axis parallel beam.
 # VCD's default partitions have 128 subsets from iteration 4 on.
 VCD_SUBSETS = 128
 SEED = 0
@@ -19,11 +21,22 @@ SEED = 0
 VCD_ITERATIONS, WEIGHT_SEED, VCD_SEED = 3, 13, 7
 
 
-def nightly_model():
-    """This function returns the ConeBeamModel of the case."""
-    angles = np.linspace(0, np.pi, VIEWS, endpoint=False)
-    model = mbirtorch.ConeBeamModel((VIEWS, ROWS, CHANNELS), angles,
-                                    source_detector_dist=SOURCE_DETECTOR_DIST, source_iso_dist=SOURCE_ISO_DIST)
+def nightly_model(geometry='cone'):
+    """This function returns the model of the case.
+
+    ``geometry`` is 'cone', 'parallel', or 'multiaxis_parallel'.  The nightly uses the same names.
+    """
+    sinogram_shape, angles = (VIEWS, ROWS, CHANNELS), np.linspace(0, np.pi, VIEWS, endpoint=False)
+    if geometry == 'cone':
+        model = mbirtorch.ConeBeamModel(sinogram_shape, angles, source_detector_dist=SOURCE_DETECTOR_DIST,
+                                        source_iso_dist=SOURCE_ISO_DIST)
+    elif geometry == 'parallel':
+        model = mbirtorch.ParallelBeamModel(sinogram_shape, angles)
+    elif geometry == 'multiaxis_parallel':
+        elevations = np.full(VIEWS, np.deg2rad(ELEVATION_DEG))
+        model = mbirtorch.MultiAxisParallelModel(sinogram_shape, np.column_stack([angles, elevations]))
+    else:
+        raise ValueError(f'unknown geometry: {geometry}')
     model.set_params(recon_shape=RECON_SHAPE, verbose=0, no_warning=True)
     return model
 
