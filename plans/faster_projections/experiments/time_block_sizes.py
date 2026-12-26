@@ -6,16 +6,17 @@ In the version adjacent_slices of time_kernels.py, a program of these kernels co
 adjacent slices for BLOCK_P pixel columns.  Each thread computes GROUPS slices of one pixel column.  The script measures
 one launch of the kernel for ranges of 16 to 1008 slices.  A launch projects one batch of views of the nightly case onto
 one VCD subset, or onto all pixel columns.  For comparison, the script also measures the version final, which has other
-blocks.  It writes results.csv.
+blocks, and the version adjacent_rows_together.  It writes results.csv.
 """
 import csv
 import os
 import subprocess
 import sys
 
-VERSIONS = ('final', 'adjacent_slices')
+VERSIONS = ('final', 'adjacent_slices', 'adjacent_rows_together')
 SLICE_COUNTS = (16, 32, 64, 128, 256, 512, 1008)
 LARGEST_BLOCK = 512             # A block has at most this many slices of a pixel column.
+SMALLEST_BLOCK = 128            # The largest range of slices is also measured with smaller blocks, down to this size.
 MOST_SLICES_PER_THREAD = 16     # The number of registers limits this number.
 VIEWS_IN_BATCH = 128
 REPEATS = 10                    # The number of timed launches, after one launch that compiles the kernel.
@@ -24,12 +25,16 @@ COLUMNS = ('version', 'pixels', 'slices', 'groups', 'group_slices', 'ms', 'ms_ma
 
 def block_sizes(num_slices, threads_per_warp):
     """This function returns the numbers of groups and of slices per group that the script tests for ``num_slices``."""
-    block_slices = min(LARGEST_BLOCK, 1 << (num_slices - 1).bit_length())
-    sizes, groups = [], MOST_SLICES_PER_THREAD
-    while groups >= 1:
-        if groups <= block_slices <= groups * threads_per_warp:
-            sizes.append((groups, block_slices // groups))
-        groups //= 2
+    largest = min(LARGEST_BLOCK, 1 << (num_slices - 1).bit_length())
+    smallest = SMALLEST_BLOCK if num_slices == max(SLICE_COUNTS) else largest
+    sizes, block_slices = [], largest
+    while block_slices >= smallest:
+        groups = MOST_SLICES_PER_THREAD
+        while groups >= 1:
+            if groups <= block_slices <= groups * threads_per_warp:
+                sizes.append((groups, block_slices // groups))
+            groups //= 2
+        block_slices //= 2
     return sizes
 
 
@@ -39,7 +44,9 @@ def measure(version, geometry, path):
     from mbirtorch import triton_cone, triton_multiaxis
     from nightly_case import CHANNELS, ROWS, SEED, SLICES, all_pixels, nightly_model, vcd_subsets
     from test_kernels import GpuTimer, time_projections
+    from time_kernels import change_mbirtorch
 
+    change_mbirtorch(version)
     module, order, back, warps = {
         'cone': (triton_cone, triton_cone._cone_kernel_order, triton_cone._cone_back_view_batch_triton,
                  triton_cone.CONE_BACK_NUM_WARPS),

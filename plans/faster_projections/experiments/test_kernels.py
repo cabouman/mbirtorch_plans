@@ -8,6 +8,7 @@ import contextlib
 import functools
 import os
 import re
+import textwrap
 import types
 
 import torch
@@ -248,6 +249,31 @@ def use_smaller_blocks(slices):
     block_sizes = triton_cone._back_block_sizes
     for module in (triton_cone, triton_multiaxis):
         module._back_block_sizes = lambda num_slices, num_warps: block_sizes(min(num_slices, slices), num_warps)
+
+
+def read_rows_together():
+    """This function changes the order of the reads in the back kernels for cone beam and multi-axis parallel beam.
+
+    The reads for the row taps of one channel are in nearly the same cache lines.  After this change, these reads follow
+    each other, so the L1 cache can serve more of them.  The sums stay the same except for rounding.  The function needs
+    the version adjacent_slices of time_kernels.py or a later one.
+    """
+    loops = re.compile(r'(?P<row_loop> {8}for tr in .*\n)(?P<row_weight>(?:.*\n)+?)(?P<zeros> {12}row_vals = .*\n)'
+                       r'(?P<channel_loop> {12}for tc in .*\n)(?P<channel_weight>(?:.*\n)+?)'
+                       r'(?P<read> {16}vals = .*\n) {16}row_vals = .*\n {12}acc = .*\n')
+
+    def exchange(match):
+        part = match.groupdict()
+        outer = re.sub('^ {4}', '', part['channel_loop'] + part['channel_weight'], flags=re.MULTILINE)
+        inner = textwrap.indent(part['row_loop'] + part['row_weight'], 4 * ' ')
+        return (f"{outer}{part['zeros']}{inner}{part['read']}"
+                '                row_vals = row_vals + w_row * vals\n'
+                '            acc = acc + w_chan[None, :, None] * row_vals\n')
+
+    for kernel in (triton_cone._cone_back_kernel, triton_multiaxis._multiaxis_back_kernel):
+        source, changes = loops.subn(exchange, kernel.src)
+        assert changes == 1, 'The kernel has another form than expected.'
+        kernel._unsafe_update_src(source)
 
 
 def remove_load_masks():

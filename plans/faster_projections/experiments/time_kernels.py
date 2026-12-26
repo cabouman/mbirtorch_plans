@@ -73,13 +73,16 @@ COMBINATIONS = {f'{name}_add_instruction': (name, 'final_add_instruction')
 # to 512 slices.  In these versions, it computes at most this many.  test_kernels.use_smaller_blocks explains this.
 SLICES_PER_BLOCK = {'adjacent_256_slices': 256, 'adjacent_128_slices': 128, 'adjacent_64_slices': 64,
                     'adjacent_32_slices': 32}
+# In this version, the back kernels read the rows of one channel together.  test_kernels.read_rows_together explains it.
+ADJACENT_ROWS_TOGETHER = 'adjacent_rows_together'
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
            **{name: '80f6144' for name in (*ADD_ASSEMBLY, *BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER,
                                            *COMBINATIONS, 'final_shared_memory')},
-           **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK)}, 'both_changes': 'bf8740e'}
+           **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
+           'both_changes': 'bf8740e'}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -383,8 +386,8 @@ def measure(experiment, kernel, workload_name, folder, label):
 def change_mbirtorch(version):
     """This function changes mbirtorch in the current process if ``version`` is a changed form of a commit."""
     import triton_kernels
-    from test_kernels import (remove_load_masks, use_add_assembly, use_add_instruction, use_adjacent_slices,
-                              use_back_blocks, use_rows_of_zeros, use_smaller_blocks)
+    from test_kernels import (read_rows_together, remove_load_masks, use_add_assembly, use_add_instruction,
+                              use_adjacent_slices, use_back_blocks, use_rows_of_zeros, use_smaller_blocks)
     if version in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[version])
     if version in ADD_INSTRUCTION:
@@ -401,6 +404,8 @@ def change_mbirtorch(version):
         use_adjacent_slices(*ROWS_TOGETHER[version], rows_together=True)
     if version in SLICES_PER_BLOCK:
         use_smaller_blocks(SLICES_PER_BLOCK[version])
+    if version == ADJACENT_ROWS_TOGETHER:
+        read_rows_together()
 
 
 def check_triton_kernels(model, geometry):
