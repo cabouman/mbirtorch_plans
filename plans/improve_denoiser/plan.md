@@ -2,7 +2,8 @@
 
 Status: PAUSED
 Updated: 2026-12-26
-Code: mbirtorch `main` and `prerelease` at ae82c8f (version 0.2.1) hold the scaling fix as Charlie's commit 2498dc1.  The other changes of this plan are in pull requests #15, #17, #18 and #19 into `greg_dev`, and `prerelease` does not have them.
+Code: mbirtorch `main` and `prerelease` at ae82c8f (version 0.2.1) hold the scaling fix as Charlie's commit 2498dc1.  The other changes of this plan are not in `prerelease` or `main`: requests #15, #17, #18 and #19 into `greg_dev` plus merge d64e31e into`greg_dev`, which lowered the default iteration limit of denoise from 200 to 50.
+
 Next step: The work is paused until Greg and Charlie choose the stopping rule and the noise estimate from the options in the section "Open decisions".
 
 This plan replaces the starting prompt of 2026-10-03, `improve_qggmrf_denoiser.md`.
