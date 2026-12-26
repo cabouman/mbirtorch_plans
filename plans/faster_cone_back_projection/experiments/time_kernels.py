@@ -43,6 +43,9 @@ VERSIONS_IN_VCD = ('today', 'equal_batches', 'stage_5')
 STAGE_4_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
                   for kernel in ('today', 'stage_5', 'stage_4', 'today')),
                 *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_4'))]
+# The commit forward_with_stop is the first version of the changed kernels.  In the nightly's own test, stage 5 was
+# slower at two middle sizes.  Each version runs twice there, because the time can change from process to process.
+MIDDLE_SIZE_VERSIONS = ('forward_with_stop', 'stage_5', 'stage_5_3_rows', 'stage_5_8_rows')
 # A workload with this ending in its name runs on two GPUs.  Every other workload runs on one GPU.
 TWO_GPUS = '_on_two_gpus'
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
@@ -75,11 +78,16 @@ EXPERIMENTS = {
                                            for kernel in VERSIONS_IN_VCD],
     'stage_4_parallel': STAGE_4_RUNS,
     'stage_4_multiaxis_parallel': STAGE_4_RUNS,
+    'middle_size_back': [(kernel, 'back_all') for kernel in 2 * MIDDLE_SIZE_VERSIONS],
+    'middle_size_forward': [(kernel, 'forward_all') for kernel in 2 * MIDDLE_SIZE_VERSIONS],
 }
-# The other experiments use cone beam.
+# The other experiments use cone beam and the nightly's largest size.  A size gives the numbers of views, detector rows,
+# and detector channels.
 GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'multiaxis_parallel'}
+SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385)}
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
+MIDDLE_SIZE_REPEATS = 20        # The same number for a projection at one of the sizes in SIZES.
 CLOCK_SAMPLE_MS = 100           # nvidia-smi reads the clock and the power this often during the timed runs.
 COUNTER_SECONDS = 8             # A separate run of this length reads the GPU's activity counters, once per second.
 # These are the numbers of the counters in NVIDIA's management library (nvmlGpmMetricId_t).
@@ -108,11 +116,12 @@ class ClockMonitor:
 
     def __enter__(self):
         self.process = subprocess.Popen(self.command, stdout=subprocess.PIPE, text=True)
+        self.first_line = self.process.stdout.readline()        # The start of nvidia-smi is not part of the timed runs.
         return self
 
     def __exit__(self, *exception):
         self.process.terminate()
-        rows = [line.split(', ') for line in self.process.communicate()[0].splitlines()]
+        rows = [line.split(', ') for line in (self.first_line + self.process.communicate()[0]).splitlines()]
         clocks, powers, temperatures = ([as_number(row[i]) for row in rows if len(row) == 4] for i in range(3))
         self.summary = {'clock_min_mhz': min(clocks, default=None), 'power_max_w': max(powers, default=None),
                         'temperature_max_c': max(temperatures, default=None),
@@ -152,11 +161,11 @@ def difference_from_first_run(output, path):
     return float((output - reference).abs().max() / reference.abs().max())
 
 
-def measure(geometry, kernel, workload_name, folder, label):
+def measure(experiment, kernel, workload_name, folder, label):
     """This function measures one kernel in one workload in the current process, and it writes a JSON file."""
     import torch
     import mbirtorch
-    from nightly_case import nightly_model, workload
+    from nightly_case import nightly_model, use_size, workload
     from test_kernels import GpuTimer, time_projections, use_kernel, use_rows_of_zeros
 
     assert torch.cuda.is_available(), 'NOT ON GPU'
@@ -165,7 +174,9 @@ def measure(geometry, kernel, workload_name, folder, label):
     if kernel in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[kernel])
     uuid = f'GPU-{torch.cuda.get_device_properties(0).uuid}'
-    model, timer = nightly_model(geometry), GpuTimer()
+    if experiment in SIZES:
+        use_size(*SIZES[experiment])
+    model, timer = nightly_model(GEOMETRIES.get(experiment, 'cone')), GpuTimer()
     gpus = range(2 if workload_name.endswith(TWO_GPUS) else 1)
     model.configure_devices(num_devices=len(gpus))
     use_kernel(model, kernel, timer)
@@ -182,8 +193,9 @@ def measure(geometry, kernel, workload_name, folder, label):
     run()
     timer.seconds()
     runs, peaks, output = [], [], None
+    repeats = MIDDLE_SIZE_REPEATS if experiment in SIZES else REPEATS
     with ClockMonitor(uuid) as clock:
-        for _ in range(RECON_REPEATS if workload_name.startswith('recon') else REPEATS):
+        for _ in range(RECON_REPEATS if workload_name.startswith('recon') else repeats):
             output = None
             gc.collect()
             for gpu in gpus:
@@ -202,7 +214,7 @@ def measure(geometry, kernel, workload_name, folder, label):
     record = {'kernel': kernel, 'workload': workload_name, 'seconds': seconds,
               'seconds_max': max(total for total, _ in runs),
               **{name: parts.get(name) for name in PARTS}, 'peak_mb': max(peaks), 'difference_from_today': difference,
-              **clock.summary, **counters}
+              **clock.summary, **counters, 'all_runs_ms': ' '.join(f'{1000 * total:.1f}' for total, _ in runs)}
     with open(os.path.join(folder, f'record_{label}.json'), 'w') as f:
         json.dump(record, f)
 
@@ -255,11 +267,11 @@ def main(experiment, clone, folder):
     os.makedirs(folder)
     with open(os.path.join(folder, 'environment.txt'), 'w') as f:
         f.write(environment(clone))
-    geometry, records, failures = GEOMETRIES.get(experiment, 'cone'), [], []
+    records, failures = [], []
     for position, (kernel, workload_name) in enumerate(EXPERIMENTS[experiment]):
         label = f'{position}_{workload_name}_{kernel}'
         start = time.perf_counter()
-        command = [sys.executable, '-u', os.path.abspath(__file__), geometry, kernel, workload_name, folder, label]
+        command = [sys.executable, '-u', os.path.abspath(__file__), experiment, kernel, workload_name, folder, label]
         if subprocess.run(command, env={**os.environ, 'PYTHONPATH': source_folder(kernel, clone, folder)}).returncode:
             failures.append(label)
             continue

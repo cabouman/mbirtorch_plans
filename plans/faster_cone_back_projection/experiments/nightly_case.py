@@ -2,23 +2,31 @@
 
 It is the largest case of the nightly in the mbirtorch_metrics repository.  The parameters are the ones that
 tooling/scaling_tests/performance_tracking.py uses there.  Most experiments use cone beam.  The two parallel beam
-geometries have a case of the same size.
+geometries have a case of the same size.  Call ``use_size`` to use another size.
 """
 import numpy as np
 import torch
 
 import mbirtorch
 
-VIEWS, ROWS, CHANNELS, SLICES = 1024, 1008, 992, 1008
-RECON_SHAPE = (992, 992, SLICES)
-SOURCE_DETECTOR_DIST = 4.0 * CHANNELS
-SOURCE_ISO_DIST = SOURCE_DETECTOR_DIST / 2.0
 ELEVATION_DEG = 25.0            # The elevation of every view in multi-axis parallel beam.
 # VCD's default partitions have 128 subsets from iteration 4 on.
 VCD_SUBSETS = 128
 SEED = 0
 # The nightly's VCD test uses these numbers.
 VCD_ITERATIONS, WEIGHT_SEED, VCD_SEED = 3, 13, 7
+
+
+def use_size(views, rows, channels):
+    """This function sets the size of the sinogram.  The volume and the distances follow from it, as in the nightly."""
+    global VIEWS, ROWS, CHANNELS, SLICES, RECON_SHAPE, SOURCE_DETECTOR_DIST, SOURCE_ISO_DIST
+    VIEWS, ROWS, CHANNELS, SLICES = views, rows, channels, rows
+    RECON_SHAPE = (CHANNELS, CHANNELS, SLICES)
+    SOURCE_DETECTOR_DIST = 4.0 * CHANNELS
+    SOURCE_ISO_DIST = SOURCE_DETECTOR_DIST / 2.0
+
+
+use_size(1024, 1008, 992)
 
 
 def nightly_model(geometry='cone'):
