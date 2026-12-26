@@ -108,8 +108,8 @@ additions.  The kernel time stays the same for `forward_all`, and it falls by 4%
 the number of atomic additions stays the same.  The kernel time falls by 20% for `forward_all` and by 18% for
 `forward_vcd`.
 
-**The order of the programs matters if the L2 cache cannot hold the voxels that one projection reads.**  This is the case
-for `forward_all`, and change 4 then saves another 17% of the kernel time.  The GPU memory is busy 13% of the time
+**The order of the programs matters if the L2 cache cannot hold the voxels that one projection reads.**  This is the
+case for `forward_all`, and change 4 then saves another 17% of the kernel time.  The GPU memory is busy 13% of the time
 instead of 35%, because the L2 cache serves more of the reads.  For `forward_vcd`, change 4 makes the kernel 2% slower.
 A subset has few pixel columns there, and the L2 cache can already hold them.
 
