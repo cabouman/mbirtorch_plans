@@ -49,15 +49,17 @@ PARALLEL_BACK_CHANGES_1_3 = {'parallel_back_changes_1_3': '62cdead'}
 # On an MI210, these versions add to the output of forward projection with one instruction instead of a loop.
 # test_kernels.use_add_instruction explains this.
 ADD_INSTRUCTION = {'today_add_instruction': 'ae82c8f', 'final_add_instruction': '80f6144'}
-# These versions divide the work of the final back kernel in another way.  Each entry gives the arguments of
-# test_kernels.use_back_blocks.  The final version uses (16, 64, 4).
-BACK_BLOCKS = {'back_8x64_4_warps': (8, 64, 4), 'back_8x64_8_warps': (8, 64, 8), 'back_4x64_4_warps': (4, 64, 4),
-               'back_4x128_8_warps': (4, 128, 8), 'back_8x128_8_warps': (8, 128, 8)}
+# These versions divide the work of the final back kernel in another way.  Each entry gives the numbers of pixel
+# columns, slices, and warps of a program.  The final version uses (16, 64, 4).  The versions in BACK_BLOCKS use the
+# final kernel.  Those in ADJACENT_SLICES use adjacent_slices_back_kernel of triton_kernels.py.
+BACK_BLOCKS = {'back_8x64_4_warps': (8, 64, 4), 'back_8x64_8_warps': (8, 64, 8)}
+ADJACENT_SLICES = {'adjacent_4x256_4_warps': (4, 256, 4), 'adjacent_8x256_4_warps': (8, 256, 4),
+                   'adjacent_8x256_8_warps': (8, 256, 8), 'adjacent_4x512_4_warps': (4, 512, 4)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
-           **{name: '80f6144' for name in BACK_BLOCKS}}
+           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES)}}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
@@ -136,7 +138,7 @@ EXPERIMENTS = {
                                      for kernel in ('today', *ADD_INSTRUCTION, 'final')),
                                    *((kernel, 'recon') for kernel in ('final', 'final_add_instruction'))],
     'final_cone_back_blocks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
-                               for kernel in ('final', *BACK_BLOCKS, 'final')],
+                               for kernel in ('final', *BACK_BLOCKS, *ADJACENT_SLICES, 'final')],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -254,8 +256,8 @@ def measure(experiment, kernel, workload_name, folder, label):
     import torch
     import mbirtorch
     from nightly_case import nightly_model, use_size, workload
-    from test_kernels import (GpuTimer, time_projections, use_add_instruction, use_back_blocks, use_kernel,
-                              use_rows_of_zeros)
+    from test_kernels import (GpuTimer, time_projections, use_add_instruction, use_adjacent_slices, use_back_blocks,
+                              use_kernel, use_rows_of_zeros)
 
     assert torch.cuda.is_available(), 'NOT ON GPU'
     assert mbirtorch.__file__.startswith(os.environ['PYTHONPATH']), f'wrong mbirtorch: {mbirtorch.__file__}'
@@ -266,6 +268,8 @@ def measure(experiment, kernel, workload_name, folder, label):
         use_add_instruction()
     if kernel in BACK_BLOCKS:
         use_back_blocks(*BACK_BLOCKS[kernel])
+    if kernel in ADJACENT_SLICES:
+        use_adjacent_slices(*ADJACENT_SLICES[kernel])
     first_gpu = torch.cuda.get_device_properties(0)
     if experiment in SIZES:
         use_size(*SIZES[experiment])

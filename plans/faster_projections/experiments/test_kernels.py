@@ -18,7 +18,8 @@ import mbirtorch.triton_multiaxis as triton_multiaxis
 import mbirtorch.triton_parallel as triton_parallel
 from mbirtorch.cone_beam import _cone_horizontal_data, _cone_vertical_affine
 
-from triton_kernels import buffer_back_kernel, short_formulas_back_kernel, short_index_forward_kernel
+from triton_kernels import (adjacent_slices_back_kernel, buffer_back_kernel, short_formulas_back_kernel,
+                            short_index_forward_kernel)
 
 # The test kernels in Triton use the same number of warps and pipeline stages as today's kernels.
 TRITON_OPTIONS = dict(num_warps=triton_cone.CONE_BACK_NUM_WARPS, num_stages=triton_cone.CONE_BACK_NUM_STAGES)
@@ -202,6 +203,26 @@ def use_back_blocks(columns, slices, warps):
     triton_cone.CONE_BACK_BLOCK_P, triton_cone.CONE_BACK_BLOCK_L = columns, slices
     triton_cone.CONE_BACK_NUM_WARPS = warps
     triton_cone.CONE_BACK_MIN_TILE = min(columns, slices, triton_cone.CONE_BACK_MIN_TILE)
+
+
+def use_adjacent_slices(columns, slices, warps):
+    """This function makes mbirtorch use ``adjacent_slices_back_kernel`` for every back projection in cone beam.
+
+    Each program then computes ``slices`` slices of ``columns`` pixel columns with ``warps`` warps.  The function needs
+    the version of mbirtorch with stage 5.
+    """
+    threads_per_warp = 32 if torch.version.hip is None else 64
+
+    class Launcher:
+        def __getitem__(self, grid):
+            def launch(*args, BLOCK_L, **constants):
+                group_slices = min(threads_per_warp, BLOCK_L)
+                adjacent_slices_back_kernel[grid](*args, GROUPS=BLOCK_L // group_slices, GROUP_SLICES=group_slices,
+                                                  **constants)
+            return launch
+
+    use_back_blocks(columns, slices, warps)
+    triton_cone._cone_back_kernel = Launcher()
 
 
 def use_add_instruction():

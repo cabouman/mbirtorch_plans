@@ -1,9 +1,10 @@
-"""This module holds the Triton test kernels for cone beam projection: two back kernels and one forward kernel.
+"""This module holds the Triton test kernels for cone beam projection: three back kernels and one forward kernel.
 
 The back kernels compute the same sums as today's kernel, ``_cone_back_kernel`` in mbirtorch/triton_cone.py of the
-mbirtorch repository.  They handle footprints of at most 3 channels and 3 rows, which is a tap radius of 1.  The
-forward kernel computes the same sums as ``_cone_forward_kernel`` there, and it handles every footprint size.
-The geometry arrays and most argument names are the same as in today's kernels.
+mbirtorch repository.  Two of them handle footprints of at most 3 channels and 3 rows, which is a tap radius of 1.  The
+third one, ``adjacent_slices_back_kernel``, handles every footprint size.  The forward kernel computes the same sums as
+``_cone_forward_kernel`` there, and it handles every footprint size.  The geometry arrays and most argument names are
+the same as in today's kernels.
 """
 import triton
 import triton.language as tl
@@ -162,6 +163,87 @@ def buffer_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr,
         acc = acc + tl.sqrt(1.0 + slope * slope) * total
 
     out_ptrs = out_ptr + p_offs.to(tl.int64)[:, None] * band_len + l_offs[None, :]
+    if ACCUMULATE:
+        acc = tl.load(out_ptrs, mask=tile_mask, other=0.0) + acc
+    tl.store(out_ptrs, acc, mask=tile_mask)
+
+
+@triton.jit
+def adjacent_slices_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr,
+                                m0_ptr, w_p_r_ptr, elevation_mag_ptr, z_offset_ptr,
+                                sino_ptr, out_ptr,
+                                num_views, num_pixels, num_channels, row_stride, band_len,
+                                slice_start, sino_view_stride,
+                                delta_voxel_slice, slice_center, inv_sdd, num_rows_f,
+                                DET_CHANNEL_RADIUS: tl.constexpr, DET_ROW_RADIUS: tl.constexpr,
+                                FIRST_ROW: tl.constexpr,
+                                COEFF_POWER: tl.constexpr, ACCUMULATE: tl.constexpr,
+                                BLOCK_P: tl.constexpr, GROUPS: tl.constexpr, GROUP_SLICES: tl.constexpr):
+    """This kernel is the back kernel of the final version, but it divides the slices among the threads in another way.
+
+    A GPU runs threads in groups that execute each instruction together.  Such a group is called a warp.  It has 32
+    threads on an NVIDIA GPU and 64 threads on an AMD GPU.  In the final version, each thread computes 4 adjacent
+    slices.  One load instruction of a warp then reads every fourth slice of several pixel columns.  In this kernel,
+    the threads of a warp compute adjacent slices of one pixel column.  One load instruction then reads adjacent
+    detector rows, which are in fewer cache lines.
+
+    One program computes ``BLOCK_P`` pixel columns and ``GROUPS`` groups of adjacent slices.  ``GROUP_SLICES`` is the
+    number of slices in a group.  It should be the number of threads in a warp.
+    """
+    # Triton gives the last axis of a block to the threads of a warp, and it gives the axis before it to the warps.
+    # The blocks therefore have the shape (GROUPS, BLOCK_P, GROUP_SLICES).
+    p_offs = tl.program_id(0) * BLOCK_P + tl.arange(0, BLOCK_P)
+    groups = tl.program_id(1) * GROUPS + tl.arange(0, GROUPS)
+    l_offs = groups[:, None] * GROUP_SLICES + tl.arange(0, GROUP_SLICES)[None, :]
+    p_mask = p_offs < num_pixels
+    tile_mask = p_mask[None, :, None] & (l_offs < band_len)[:, None, :]
+    k = (slice_start + l_offs).to(tl.float32)[:, None, :]
+    z_at_k = delta_voxel_slice * (k - slice_center)
+    acc = tl.zeros((GROUPS, BLOCK_P, GROUP_SLICES), dtype=tl.float32)
+    for v in range(num_views):
+        pix_base = v * num_pixels + p_offs
+        n_p = tl.load(n_p_ptr + pix_base, mask=p_mask, other=0.0)
+        centers = tl.load(centers_ptr + pix_base, mask=p_mask, other=0)
+        w_p_c = tl.load(w_p_c_ptr + pix_base, mask=p_mask, other=0.0)
+        weight_scale = tl.load(weight_scale_ptr + pix_base, mask=p_mask, other=0.0)
+        m0 = tl.load(m0_ptr + pix_base, mask=p_mask, other=0.0)
+        w_p_r = tl.load(w_p_r_ptr + pix_base, mask=p_mask, other=0.0)
+        elevation_mag = tl.load(elevation_mag_ptr + pix_base, mask=p_mask, other=0.0)
+        z_offset = tl.load(z_offset_ptr + v)
+
+        m = m0[None, :, None] + w_p_r[None, :, None] * k
+        m_center = tl.floor(m + 0.5)
+        m_center = tl.minimum(tl.maximum(m_center, -1.0 - DET_ROW_RADIUS), num_rows_f + DET_ROW_RADIUS)
+        m_dist = m - m_center
+        center_row = m_center.to(tl.int32)
+        v_det = elevation_mag[None, :, None] * (z_at_k + z_offset)
+        inv_cos_phi = tl.sqrt(1.0 + (v_det * inv_sdd) * (v_det * inv_sdd))
+        l_max_r = tl.minimum(w_p_r, 1.0)[None, :, None]
+        sino_view_ptr = sino_ptr + v * sino_view_stride
+
+        for tr in tl.static_range(-DET_ROW_RADIUS, DET_ROW_RADIUS + 1):
+            w_row = tl.maximum((w_p_r[None, :, None] + 1.0) / 2.0 - tl.abs(m_dist - tr), 0.0)
+            w_row = tl.minimum(w_row, l_max_r) * inv_cos_phi
+            if COEFF_POWER == 2:
+                w_row = w_row * w_row
+            row_vals = tl.zeros((GROUPS, BLOCK_P, GROUP_SLICES), dtype=tl.float32)
+            for tc in tl.static_range(0, 2 * DET_CHANNEL_RADIUS + 1):
+                n_tap = centers + (tc - DET_CHANNEL_RADIUS)
+                w_chan = tl.maximum((w_p_c + 1.0) / 2.0 - tl.abs(n_p - n_tap.to(tl.float32)), 0.0)
+                w_chan = tl.minimum(w_chan, tl.minimum(w_p_c, 1.0)) * weight_scale
+                w_chan = tl.where((n_tap >= 0) & (n_tap < num_channels), w_chan, 0.0)
+                if COEFF_POWER == 2:
+                    w_chan = w_chan * w_chan
+                n_chan = tl.minimum(tl.maximum(n_tap, 0), num_channels - 1)
+                chan_ptr = sino_view_ptr + n_chan * row_stride
+                vals = tl.load((chan_ptr[None, :, None] + center_row) + (FIRST_ROW + tr), mask=tile_mask, other=0.0)
+                row_vals = row_vals + w_chan[None, :, None] * vals
+            acc = acc + w_row * row_vals
+
+    # If Triton knows that the slices of a group are adjacent in the output, it gives 4 adjacent slices to each thread
+    # in the whole kernel.  This step is always 1, but Triton does not know its value.
+    step = (row_stride > 0).to(tl.int32)
+    out_ptrs = out_ptr + p_offs.to(tl.int64)[None, :, None] * band_len + (l_offs * step)[:, None, :]
     if ACCUMULATE:
         acc = tl.load(out_ptrs, mask=tile_mask, other=0.0) + acc
     tl.store(out_ptrs, acc, mask=tile_mask)
