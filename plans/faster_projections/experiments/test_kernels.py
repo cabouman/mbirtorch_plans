@@ -81,7 +81,7 @@ FORWARD_KERNELS = {
 # Each entry gives a back kernel and a forward kernel that a reconstruction uses together.  The version
 # branch_shared_memory uses the fastest kernels on each GPU.
 FASTEST_ON_H100 = ('shared_8x128', 'cuda_sorted')
-FASTEST_ON_MI210 = ('shared_8x256_more_threads', 'cuda_sorted_more_threads')
+FASTEST_ON_MI210 = ('shared_8x256_more_threads', 'cuda_sorted_2_columns')
 KERNEL_PAIRS = {'final_shared_memory': FASTEST_ON_H100,
                 'branch_shared_memory': FASTEST_ON_H100 if torch.version.hip is None else FASTEST_ON_MI210}
 
