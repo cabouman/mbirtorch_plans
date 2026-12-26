@@ -359,3 +359,18 @@ def add_in_one_instruction(pointers, values, sem: tl.constexpr, mask):
             "s_mov_b64 exec, $0",
         constraints="=&s,v,v,v,~{vcc},~{scc},~{memory}",
         args=[pointers.to(tl.int64), values, mask.to(tl.int32)], dtype=tl.int64, is_pure=False, pack=1)
+
+
+@triton.jit
+def add_or_skip(pointers, values, sem: tl.constexpr, mask):
+    """This function does the same as ``add_in_one_instruction``.  A warp skips the addition if ``mask`` is False for
+    all of its threads."""
+    tl.inline_asm_elementwise(
+        asm="v_cmp_ne_u32_e32 vcc, 0, $3\n"
+            "s_and_saveexec_b64 $0, vcc\n"
+            "s_cbranch_execz .Lskip_add_${:uid}\n"
+            "global_atomic_add_f32 $1, $2, off\n"
+            ".Lskip_add_${:uid}:\n"
+            "s_mov_b64 exec, $0",
+        constraints="=&s,v,v,v,~{vcc},~{scc},~{memory}",
+        args=[pointers.to(tl.int64), values, mask.to(tl.int32)], dtype=tl.int64, is_pure=False, pack=1)

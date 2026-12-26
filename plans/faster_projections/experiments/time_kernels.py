@@ -49,9 +49,9 @@ PARALLEL_BACK_CHANGES_1_3 = {'parallel_back_changes_1_3': '62cdead'}
 # On an MI210, these versions add to the output of forward projection with one instruction instead of a loop.
 # test_kernels.use_add_instruction explains this.
 ADD_INSTRUCTION = {'today_add_instruction': 'ae82c8f', 'final_add_instruction': '80f6144'}
-# In these versions, mbirtorch's forward kernels contain the same instruction as assembly code.
-# test_kernels.use_add_assembly explains this.
-ADD_ASSEMBLY = {'final_add_assembly': '80f6144'}
+# In these versions, mbirtorch's forward kernels contain the same instruction as assembly code.  Each entry gives the
+# function of triton_kernels.py with this code.  test_kernels.use_add_assembly explains this.
+ADD_ASSEMBLY = {'final_add_assembly': 'add_in_one_instruction', 'final_add_or_skip': 'add_or_skip'}
 # These versions divide the work of the final back kernel in another way.  Each entry gives the numbers of pixel
 # columns, slices, and warps of a program.  The final version uses (16, 64, 4).  The versions in BACK_BLOCKS use the
 # final kernel.  Those in ADJACENT_SLICES use adjacent_slices_back_kernel of triton_kernels.py.  If the name of a
@@ -72,9 +72,8 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
-           **ADD_ASSEMBLY,
-           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER, *COMBINATIONS,
-                                           'final_shared_memory')}}
+           **{name: '80f6144' for name in (*ADD_ASSEMBLY, *BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER,
+                                           *COMBINATIONS, 'final_shared_memory')}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -361,6 +360,7 @@ def measure(experiment, kernel, workload_name, folder, label):
 
 def change_mbirtorch(version):
     """This function changes mbirtorch in the current process if ``version`` is a changed form of a commit."""
+    import triton_kernels
     from test_kernels import (remove_load_masks, use_add_assembly, use_add_instruction, use_adjacent_slices,
                               use_back_blocks, use_rows_of_zeros)
     if version in ROWS_OF_ZEROS:
@@ -368,7 +368,7 @@ def change_mbirtorch(version):
     if version in ADD_INSTRUCTION:
         use_add_instruction()
     if version in ADD_ASSEMBLY:
-        use_add_assembly()
+        use_add_assembly(getattr(triton_kernels, ADD_ASSEMBLY[version]))
     if version.endswith(NO_MASKS):
         remove_load_masks()
     if version in BACK_BLOCKS:
