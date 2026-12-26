@@ -87,6 +87,10 @@ FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 
 VIEW_GROUP_KERNELS = ('triton_2_views', 'triton_4_views', 'triton_8_views', 'triton_16_views')
 SHARED_BACK_KERNELS = ('shared_16x64', 'shared_8x128', 'shared_8x256')
 SHARED_FORWARD_KERNELS = ('cuda', 'cuda_sorted')
+# These lists also hold the kernels with other settings for an AMD GPU.
+AMD_BACK_KERNELS = ('shared_16x64', 'shared_8x128', 'shared_16x64_more_threads', 'shared_8x128_more_threads',
+                    'shared_8x256_more_threads')
+AMD_FORWARD_KERNELS = ('cuda_sorted', 'cuda_sorted_more_threads', 'cuda_sorted_2_columns', 'cuda_sorted_512_rows')
 VERSIONS_IN_VCD = ('today', 'equal_batches', 'stage_5')
 # Stage 5 is the version before stage 4.  Its kernels for parallel beam are today's kernels.
 STAGE_4_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
@@ -124,6 +128,10 @@ EXPERIMENTS = {
                                 for kernel in ('today', *SHARED_BACK_KERNELS)),
                               *((kernel, workload) for workload in ('forward_vcd', 'forward_all')
                                 for kernel in ('today', *SHARED_FORWARD_KERNELS))],
+    'shared_memory_on_amd': [*((kernel, workload) for workload in ('back_vcd', 'back_all')
+                               for kernel in AMD_BACK_KERNELS),
+                             *((kernel, workload) for workload in ('forward_vcd', 'forward_all')
+                               for kernel in AMD_FORWARD_KERNELS)],
     'changed_forward_kernel': [*((kernel, workload) for workload in ('forward_all', 'forward_vcd')
                                  for kernel in ('today', *FORWARD_CHANGES, 'today')),
                                *((kernel, 'forward_all') for kernel in VIEW_GROUP_KERNELS),

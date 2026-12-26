@@ -28,7 +28,8 @@ TRITON_FORWARD_OPTIONS = dict(num_warps=triton_cone.CONE_FWD_NUM_WARPS, num_stag
 ROW_MARGIN = 4
 # One launch of the buffer kernel uses a buffer of at most this many bytes, or the buffer of one block of slices.
 BUFFER_LIMIT_BYTES = 400 * 10**6
-# These numbers must equal the constants with the same names in shared_memory_back.cu and shared_memory_forward.cu.
+# These numbers must equal the constants with the same names in shared_memory_back.cu and shared_memory_forward.cu.  An
+# entry of BACK_KERNELS can give another value of THREADS_PER_PIXEL.
 THREADS_PER_PIXEL = 8
 ROWS_PER_LOAD = 4
 SLICES_PER_LOAD = 4
@@ -48,6 +49,10 @@ BACK_KERNELS = {
     'shared_16x64': dict(BLOCK_P=16, BLOCK_L=64, BLOCK_W=96, ROW_ALIGN=16),
     'shared_8x128': dict(BLOCK_P=8, BLOCK_L=128, BLOCK_W=160, ROW_ALIGN=8),
     'shared_8x256': dict(BLOCK_P=8, BLOCK_L=256, BLOCK_W=320, ROW_ALIGN=16),
+    # These three kernels use the same shared memory for more threads.  An AMD GPU can then keep more threads ready.
+    'shared_16x64_more_threads': dict(BLOCK_P=16, BLOCK_L=64, BLOCK_W=128, ROW_ALIGN=16, THREADS_PER_PIXEL=16),
+    'shared_8x128_more_threads': dict(BLOCK_P=8, BLOCK_L=128, BLOCK_W=192, ROW_ALIGN=16, THREADS_PER_PIXEL=16),
+    'shared_8x256_more_threads': dict(BLOCK_P=8, BLOCK_L=256, BLOCK_W=384, ROW_ALIGN=16, THREADS_PER_PIXEL=32),
 }
 # Each entry gives the settings of one forward kernel.  triton_kernels.py and shared_memory_forward.cu explain them.
 # The values of BLOCK_K are large enough if a slice covers at least 0.888 detector rows, as in the nightly case.
@@ -67,6 +72,10 @@ FORWARD_KERNELS = {
     'cuda_1_view': {**SHARED_FORWARD, 'VIEW_GROUP': 1},
     'cuda_no_sums': {**SHARED_FORWARD, 'KEEP_SUMS': 0},
     'cuda_sorted': {**SHARED_FORWARD, 'SORTED': 1},
+    # These three kernels use less shared memory for each thread, for the same reason as the last three back kernels.
+    'cuda_sorted_more_threads': {**SHARED_FORWARD, 'SORTED': 1, 'THREADS': 256},
+    'cuda_sorted_2_columns': {**SHARED_FORWARD, 'SORTED': 1, 'GROUP': 2},
+    'cuda_sorted_512_rows': {**SHARED_FORWARD, 'SORTED': 1, 'BLOCK_R': 512, 'BLOCK_K': 592},
 }
 # Each entry gives a back kernel and a forward kernel that a reconstruction uses together.
 KERNEL_PAIRS = {'final_shared_memory': ('shared_8x128', 'cuda_sorted')}
@@ -438,7 +447,7 @@ def _launch_shared_memory_back(b, tile, timer):
     kernel = compile_shared_memory_kernel('shared_memory_back', tuple(tile.items()))
     grid = (_blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L']), 1)
     with timer.part('kernel'):
-        kernel(grid=grid, block=(tile['BLOCK_P'] * THREADS_PER_PIXEL, 1, 1),
+        kernel(grid=grid, block=(tile['BLOCK_P'] * tile.get('THREADS_PER_PIXEL', THREADS_PER_PIXEL), 1, 1),
                args=[*b.geometry, sino, b.out, b.num_views, b.num_pixels, b.num_channels, row_stride, b.band_len,
                      b.slice_start, *b.scalars, int(b.accumulate)])
 

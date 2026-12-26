@@ -2,6 +2,7 @@
 # sets the folder ROOT.  It then reads this file with "source", and it passes its own arguments.
 # Each argument is one of these:
 # - an experiment of time_kernels.py
+# - "block_sizes_<geometry>", which runs time_block_sizes.py for cone or multiaxis_parallel
 # - "nightly_<geometry>_cells:<version>", which runs nightly_cells.py for one geometry of the nightly, for example cone
 # - a path in mbirtorch that starts with "tests", which pytest runs in the clone in ROOT
 # - "<path>:<version>", which runs the same tests in another version of mbirtorch
@@ -51,6 +52,9 @@ for step in "$@"; do
             geometry=${name#nightly_}
             python -u "$EXPERIMENTS/nightly_cells.py" "$ROOT/mbirtorch" "$ROOT/mbirtorch_metrics" "$OUT/$name" \
                 "$version" "${geometry%_cells}" || status=1
+        elif [[ "$name" == block_sizes_* ]]; then
+            python -u "$EXPERIMENTS/time_block_sizes.py" "${name#block_sizes_}" "$ROOT/mbirtorch" "$OUT/$name" \
+                || status=1
         elif [[ "$name" == measured_*_scan ]]; then
             geometry=${name#measured_}
             python -u "$EXPERIMENTS/measured_scan.py" "${geometry%_scan}" "$ROOT/mbirtorch" "$version" "$OUT/$name" \
