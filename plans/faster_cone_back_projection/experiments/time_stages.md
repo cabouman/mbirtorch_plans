@@ -22,6 +22,11 @@ size from the views of a forward projection.  It lowers the peak memory at the s
 | Stage 2: the cone beam projections accept the new order | `stage_2` | 25552b2 |
 | Stage 3: VCD keeps its sinograms in the new order | `stage_3` | 33ce9c1 |
 | Stage 3 with equal batches of views | `equal_batches` | 0ae2da5 |
+| Stage 5: the changed cone beam kernels, added to the equal batches | `stage_5` | fa8992f |
+
+Stage 5 has eight commits, and the table gives the last one.  Its sinograms have 16 rows of zeros before the first
+detector row.  The job for stage 5 also times versions with 3, 8, and 32 rows of zeros.  The section "Rows of zeros"
+explains why.
 
 The case and the checks are those of `time_back_kernels.md`.  The experiment has three workloads.  `nightly_case.py`
 defines them.
@@ -111,6 +116,27 @@ memory of stage 3 is from job 21404063 (`results/h100_job_21404063_nightly_cone_
   pixels took 94 ms with the equal batches and 89 ms with today's version.  Both versions run the same kernel on the
   same batches there.  In the first job, stage 3 needed 99 ms for this forward projection and 107 ms instead of 97 ms
   for the back projection.  The second job did not repeat the difference of the back projection.
+
+## Rows of zeros
+
+The changed back kernel reads a few rows beyond the first and the last detector row.  The sinograms in the new order
+therefore have rows of zeros on both sides of the detector rows.  A footprint of three rows needs three rows of zeros on
+each side.
+
+The number of rows before the first detector row also changes the forward kernel.  Triton generates shorter code if this
+number and the number of stored rows are multiples of 8 or 16.  The table shows the instructions in the loop over the
+detector rows for the nightly's largest case.  `count_instructions.py` counts them without a GPU.
+
+| Version | Rows of zeros before the detector rows | Stored rows | Instructions in the loop | Added memory |
+|---|---|---|---|---|
+| `stage_5_3_rows` | 3 | 1014 | 311 | 0.6% |
+| `stage_5_8_rows` | 8 | 1024 | 243 | 1.6% |
+| `stage_5` | 16 | 1040 | 243 | 3.2% |
+| `stage_5_32_rows` | 32 | 1056 | 243 | 4.8% |
+
+The added memory is relative to a sinogram with 1008 rows.  The counts do not show whether 8, 16, and 32 rows of zeros
+take the same time.  The position of a channel in memory can change the time of the atomic additions.  The job for stage
+5 measures this.
 
 ## Interpretation
 
