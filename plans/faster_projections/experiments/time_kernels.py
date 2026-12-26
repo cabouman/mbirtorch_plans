@@ -206,12 +206,13 @@ class ClockMonitor:
 
     def __enter__(self):
         self.process = subprocess.Popen(self.command, stdout=subprocess.PIPE, text=True)
-        self.first_line = self.process.stdout.readline()        # The timed runs begin after the first reading.
+        # The timed runs begin after the first reading.  This reading is not used, because an idle GPU has a low clock.
+        self.process.stdout.readline()
         return self
 
     def __exit__(self, *exception):
         self.process.terminate()
-        rows = [line.split(', ') for line in (self.first_line + self.process.communicate()[0]).splitlines()]
+        rows = [line.split(', ') for line in self.process.communicate()[0].splitlines()]
         clocks, powers, temperatures = ([as_number(row[i]) for row in rows if len(row) == 4] for i in range(3))
         self.summary = {'clock_min_mhz': min(clocks, default=None), 'power_max_w': max(powers, default=None),
                         'temperature_max_c': max(temperatures, default=None),
