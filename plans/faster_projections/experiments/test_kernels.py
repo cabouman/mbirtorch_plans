@@ -191,6 +191,16 @@ def use_rows_of_zeros(first_row, multiple):
     triton_cone.KernelOrder = OtherOrder
 
 
+def use_back_blocks(columns, slices, warps):
+    """This function changes how mbirtorch's back kernel for cone beam divides its work.
+
+    Each program then computes ``slices`` slices of ``columns`` pixel columns with ``warps`` warps.
+    """
+    triton_cone.CONE_BACK_BLOCK_P, triton_cone.CONE_BACK_BLOCK_L = columns, slices
+    triton_cone.CONE_BACK_NUM_WARPS = warps
+    triton_cone.CONE_BACK_MIN_TILE = min(columns, slices, triton_cone.CONE_BACK_MIN_TILE)
+
+
 def use_add_instruction():
     """This function makes Triton compile an atomic addition to one instruction for an MI210 or an MI250X.
 
