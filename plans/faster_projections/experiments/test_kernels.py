@@ -209,11 +209,11 @@ def use_back_blocks(columns, slices, warps):
     triton_cone.CONE_BACK_MIN_TILE = min(columns, slices, triton_cone.CONE_BACK_MIN_TILE)
 
 
-def use_adjacent_slices(columns, slices, warps):
+def use_adjacent_slices(columns, slices, warps, rows_together=False):
     """This function makes mbirtorch use ``adjacent_slices_back_kernel`` for every back projection in cone beam.
 
-    Each program then computes ``slices`` slices of ``columns`` pixel columns with ``warps`` warps.  The function needs
-    the version of mbirtorch with stage 5.
+    Each program then computes ``slices`` slices of ``columns`` pixel columns with ``warps`` warps.  The kernel's
+    docstring describes ``rows_together``.  The function needs the version of mbirtorch with stage 5.
     """
     threads_per_warp = 32 if torch.version.hip is None else 64
 
@@ -222,7 +222,7 @@ def use_adjacent_slices(columns, slices, warps):
             def launch(*args, BLOCK_L, **constants):
                 group_slices = min(threads_per_warp, BLOCK_L)
                 adjacent_slices_back_kernel[grid](*args, GROUPS=BLOCK_L // group_slices, GROUP_SLICES=group_slices,
-                                                  **constants)
+                                                  ROWS_TOGETHER=rows_together, **constants)
             return launch
 
     use_back_blocks(columns, slices, warps)
@@ -238,7 +238,7 @@ def remove_load_masks():
     ``use_adjacent_slices``.  It needs the version of mbirtorch with stage 6.
     """
     for kernel in (triton_cone._cone_back_kernel, triton_multiaxis._multiaxis_back_kernel, adjacent_slices_back_kernel):
-        source, changes = re.subn(r'(FIRST_ROW \+ tr\)),\s*mask=tile_mask, other=0\.0\)', r'\1)', kernel.src)
+        source, changes = re.subn(r'(FIRST_ROW \+ tr[\w -]*\)),\s*mask=tile_mask, other=0\.0\)', r'\1)', kernel.src)
         assert changes == 1, 'The kernel has another form than expected.'
         kernel._unsafe_update_src(source)
 

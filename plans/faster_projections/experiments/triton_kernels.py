@@ -169,6 +169,12 @@ def buffer_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr,
 
 
 @triton.jit
+def _add_to_element(values, index: tl.constexpr, addend):
+    """This function returns the tuple ``values`` with ``addend`` added to the element ``index``."""
+    return values[:index] + (values[index] + addend,) + values[index + 1:]
+
+
+@triton.jit
 def adjacent_slices_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr,
                                 m0_ptr, w_p_r_ptr, elevation_mag_ptr, z_offset_ptr,
                                 sino_ptr, out_ptr,
@@ -178,7 +184,8 @@ def adjacent_slices_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_pt
                                 DET_CHANNEL_RADIUS: tl.constexpr, DET_ROW_RADIUS: tl.constexpr,
                                 FIRST_ROW: tl.constexpr,
                                 COEFF_POWER: tl.constexpr, ACCUMULATE: tl.constexpr,
-                                BLOCK_P: tl.constexpr, GROUPS: tl.constexpr, GROUP_SLICES: tl.constexpr):
+                                BLOCK_P: tl.constexpr, GROUPS: tl.constexpr, GROUP_SLICES: tl.constexpr,
+                                ROWS_TOGETHER: tl.constexpr):
     """This kernel is the back kernel of the final version, but it divides the slices among the threads in another way.
 
     A GPU runs threads in groups that execute each instruction together.  Such a group is called a warp.  It has 32
@@ -189,7 +196,13 @@ def adjacent_slices_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_pt
 
     One program computes ``BLOCK_P`` pixel columns and ``GROUPS`` groups of adjacent slices.  ``GROUP_SLICES`` is the
     number of slices in a group.  It should be the number of threads in a warp.
+
+    ``ROWS_TOGETHER`` chooses the order of the reads.  The reads for the row taps of one channel are in nearly the same
+    cache lines.  If ``ROWS_TOGETHER`` is True, these reads follow each other, so the L1 cache can serve more of them.
+    If it is False, the reads have the same order as in the final version.  The result does not depend on the order.
     """
+    ROW_TAPS: tl.constexpr = 2 * DET_ROW_RADIUS + 1
+    CHANNEL_TAPS: tl.constexpr = 2 * DET_CHANNEL_RADIUS + 1
     # Triton gives the last axis of a block to the threads of a warp, and it gives the axis before it to the warps.
     # The blocks therefore have the shape (GROUPS, BLOCK_P, GROUP_SLICES).
     p_offs = tl.program_id(0) * BLOCK_P + tl.arange(0, BLOCK_P)
@@ -221,13 +234,12 @@ def adjacent_slices_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_pt
         l_max_r = tl.minimum(w_p_r, 1.0)[None, :, None]
         sino_view_ptr = sino_ptr + v * sino_view_stride
 
-        for tr in tl.static_range(-DET_ROW_RADIUS, DET_ROW_RADIUS + 1):
-            w_row = tl.maximum((w_p_r[None, :, None] + 1.0) / 2.0 - tl.abs(m_dist - tr), 0.0)
-            w_row = tl.minimum(w_row, l_max_r) * inv_cos_phi
-            if COEFF_POWER == 2:
-                w_row = w_row * w_row
-            row_vals = tl.zeros((GROUPS, BLOCK_P, GROUP_SLICES), dtype=tl.float32)
-            for tc in tl.static_range(0, 2 * DET_CHANNEL_RADIUS + 1):
+        # row_sums has one sum over the channel taps for each row tap.
+        row_sums = (tl.zeros((GROUPS, BLOCK_P, GROUP_SLICES), dtype=tl.float32),) * ROW_TAPS
+        for first in tl.static_range(0, CHANNEL_TAPS if ROWS_TOGETHER else ROW_TAPS):
+            for second in tl.static_range(0, ROW_TAPS if ROWS_TOGETHER else CHANNEL_TAPS):
+                tc = first if ROWS_TOGETHER else second
+                tr = second if ROWS_TOGETHER else first
                 n_tap = centers + (tc - DET_CHANNEL_RADIUS)
                 w_chan = tl.maximum((w_p_c + 1.0) / 2.0 - tl.abs(n_p - n_tap.to(tl.float32)), 0.0)
                 w_chan = tl.minimum(w_chan, tl.minimum(w_p_c, 1.0)) * weight_scale
@@ -235,10 +247,15 @@ def adjacent_slices_back_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_pt
                 if COEFF_POWER == 2:
                     w_chan = w_chan * w_chan
                 n_chan = tl.minimum(tl.maximum(n_tap, 0), num_channels - 1)
-                chan_ptr = sino_view_ptr + n_chan * row_stride
-                vals = tl.load((chan_ptr[None, :, None] + center_row) + (FIRST_ROW + tr), mask=tile_mask, other=0.0)
-                row_vals = row_vals + w_chan[None, :, None] * vals
-            acc = acc + w_row * row_vals
+                row_ptr = (sino_view_ptr + n_chan * row_stride)[None, :, None] + center_row
+                vals = tl.load(row_ptr + (FIRST_ROW + tr - DET_ROW_RADIUS), mask=tile_mask, other=0.0)
+                row_sums = _add_to_element(row_sums, second if ROWS_TOGETHER else first, w_chan[None, :, None] * vals)
+        for tr in tl.static_range(0, ROW_TAPS):
+            w_row = tl.maximum((w_p_r[None, :, None] + 1.0) / 2.0 - tl.abs(m_dist - (tr - DET_ROW_RADIUS)), 0.0)
+            w_row = tl.minimum(w_row, l_max_r) * inv_cos_phi
+            if COEFF_POWER == 2:
+                w_row = w_row * w_row
+            acc = acc + w_row * row_sums[tr]
 
     # If Triton knows that the slices of a group are adjacent in the output, it gives 4 adjacent slices to each thread
     # in the whole kernel.  This step is always 1, but Triton does not know its value.

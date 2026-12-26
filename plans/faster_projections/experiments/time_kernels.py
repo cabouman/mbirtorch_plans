@@ -58,11 +58,15 @@ BACK_BLOCKS = {'final_no_masks': (16, 64, 4), 'back_8x64_4_warps': (8, 64, 4), '
 ADJACENT_SLICES = {'adjacent_8x256_8_warps': (8, 256, 8), 'adjacent_8x256_8_warps_no_masks': (8, 256, 8),
                    'adjacent_4x256_4_warps_no_masks': (4, 256, 4), 'adjacent_8x256_4_warps_no_masks': (8, 256, 4),
                    'adjacent_4x512_4_warps_no_masks': (4, 512, 4), 'adjacent_8x512_8_warps_no_masks': (8, 512, 8)}
+# The versions in ROWS_TOGETHER differ from those in ADJACENT_SLICES in the order of the reads.
+ROWS_TOGETHER = {'rows_together_8x256_8_warps': (8, 256, 8), 'rows_together_8x256_8_warps_no_masks': (8, 256, 8),
+                 'rows_together_8x256_4_warps': (8, 256, 4), 'rows_together_4x512_4_warps': (4, 512, 4),
+                 'rows_together_4x512_4_warps_no_masks': (4, 512, 4), 'rows_together_8x512_8_warps': (8, 512, 8)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
-           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES)}, 'final_shared_memory': '80f6144'}
+           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER, 'final_shared_memory')}}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
@@ -148,6 +152,8 @@ EXPERIMENTS = {
                                    *((kernel, 'recon') for kernel in ('final', 'final_add_instruction'))],
     'final_cone_back_blocks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                                for kernel in ('final', *BACK_BLOCKS, *ADJACENT_SLICES, 'final')],
+    'final_cone_back_row_order': [(kernel, 'back_vcd')
+                                  for kernel in ('final', 'adjacent_8x256_8_warps', *ROWS_TOGETHER)],
     'final_multiaxis_back_masks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                                    for kernel in ('final', 'final_no_masks', 'final')],
     # In the version final_shared_memory, both kernels are the C++ kernels of test_kernels.KERNEL_PAIRS.
@@ -272,22 +278,12 @@ def measure(experiment, kernel, workload_name, folder, label):
     import torch
     import mbirtorch
     from nightly_case import nightly_model, use_size, workload
-    from test_kernels import (GpuTimer, remove_load_masks, time_projections, use_add_instruction, use_adjacent_slices,
-                              use_back_blocks, use_kernel, use_rows_of_zeros)
+    from test_kernels import GpuTimer, time_projections, use_kernel
 
     assert torch.cuda.is_available(), 'NOT ON GPU'
     assert mbirtorch.__file__.startswith(os.environ['PYTHONPATH']), f'wrong mbirtorch: {mbirtorch.__file__}'
     print('library under test:', mbirtorch.__file__, flush=True)
-    if kernel in ROWS_OF_ZEROS:
-        use_rows_of_zeros(*ROWS_OF_ZEROS[kernel])
-    if kernel in ADD_INSTRUCTION:
-        use_add_instruction()
-    if kernel.endswith(NO_MASKS):
-        remove_load_masks()
-    if kernel in BACK_BLOCKS:
-        use_back_blocks(*BACK_BLOCKS[kernel])
-    if kernel in ADJACENT_SLICES:
-        use_adjacent_slices(*ADJACENT_SLICES[kernel])
+    change_mbirtorch(kernel)
     first_gpu = torch.cuda.get_device_properties(0)
     if experiment in SIZES:
         use_size(*SIZES[experiment])
@@ -346,6 +342,24 @@ def measure(experiment, kernel, workload_name, folder, label):
               **clock.summary, **details}
     with open(os.path.join(folder, f'record_{label}.json'), 'w') as f:
         json.dump(record, f)
+
+
+def change_mbirtorch(version):
+    """This function changes mbirtorch in the current process if ``version`` is a changed form of a commit."""
+    from test_kernels import (remove_load_masks, use_add_instruction, use_adjacent_slices, use_back_blocks,
+                              use_rows_of_zeros)
+    if version in ROWS_OF_ZEROS:
+        use_rows_of_zeros(*ROWS_OF_ZEROS[version])
+    if version in ADD_INSTRUCTION:
+        use_add_instruction()
+    if version.endswith(NO_MASKS):
+        remove_load_masks()
+    if version in BACK_BLOCKS:
+        use_back_blocks(*BACK_BLOCKS[version])
+    if version in ADJACENT_SLICES:
+        use_adjacent_slices(*ADJACENT_SLICES[version])
+    if version in ROWS_TOGETHER:
+        use_adjacent_slices(*ROWS_TOGETHER[version], rows_together=True)
 
 
 def check_triton_kernels(model, geometry):
