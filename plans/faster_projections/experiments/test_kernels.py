@@ -7,6 +7,7 @@ import collections
 import contextlib
 import functools
 import os
+import re
 import types
 
 import torch
@@ -188,6 +189,29 @@ def use_rows_of_zeros(first_row, multiple):
             self.first_row, self.stored_rows = first_row, -(-needed_rows // multiple) * multiple
 
     triton_cone.KernelOrder = OtherOrder
+
+
+def use_add_instruction():
+    """This function makes Triton compile an atomic addition to one instruction for an MI210 or an MI250X.
+
+    These GPUs have such an instruction, but it gives wrong results in memory that the GPU and the CPU can use at the same
+    time.  Triton does not know the kind of memory, so it uses a loop.  PyTorch stores the arrays in ordinary GPU memory,
+    where the instruction gives the right result.  This function therefore marks every atomic addition as valid.  Call it
+    before the first kernel is compiled.
+    """
+    from triton import knobs
+    from triton.backends.amd.compiler import HIPBackend
+    make_assembly = HIPBackend.make_amdgcn
+
+    def make_assembly_with_marks(source, metadata, options):
+        marks = r', !amdgpu.no.fine.grained.memory !99999, !amdgpu.ignore.denormal.mode !99999'
+        source = re.sub('^.* = atomicrmw fadd .*$', r'\g<0>' + marks, source, flags=re.MULTILINE)
+        return make_assembly(source + '\n!99999 = !{}\n', metadata, options)
+
+    HIPBackend.make_amdgcn = staticmethod(make_assembly_with_marks)
+    # Triton keeps the compiled kernels in a folder.  It does not notice this change, so the marked kernels need
+    # another folder.
+    knobs.cache.dir = os.path.join(knobs.cache.dir, 'add_instruction')
 
 
 def _back_function(name, timer):
