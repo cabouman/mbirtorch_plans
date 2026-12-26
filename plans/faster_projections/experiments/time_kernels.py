@@ -51,10 +51,13 @@ PARALLEL_BACK_CHANGES_1_3 = {'parallel_back_changes_1_3': '62cdead'}
 ADD_INSTRUCTION = {'today_add_instruction': 'ae82c8f', 'final_add_instruction': '80f6144'}
 # These versions divide the work of the final back kernel in another way.  Each entry gives the numbers of pixel
 # columns, slices, and warps of a program.  The final version uses (16, 64, 4).  The versions in BACK_BLOCKS use the
-# final kernel.  Those in ADJACENT_SLICES use adjacent_slices_back_kernel of triton_kernels.py.
-BACK_BLOCKS = {'back_8x64_4_warps': (8, 64, 4), 'back_8x64_8_warps': (8, 64, 8)}
-ADJACENT_SLICES = {'adjacent_4x256_4_warps': (4, 256, 4), 'adjacent_8x256_4_warps': (8, 256, 4),
-                   'adjacent_8x256_8_warps': (8, 256, 8), 'adjacent_4x512_4_warps': (4, 512, 4)}
+# final kernel.  Those in ADJACENT_SLICES use adjacent_slices_back_kernel of triton_kernels.py.  If the name of a
+# version ends with NO_MASKS, its kernel reads the sinogram without a mask.
+NO_MASKS = '_no_masks'
+BACK_BLOCKS = {'final_no_masks': (16, 64, 4), 'back_8x64_4_warps': (8, 64, 4), 'back_8x64_8_warps': (8, 64, 8)}
+ADJACENT_SLICES = {'adjacent_8x256_8_warps': (8, 256, 8), 'adjacent_8x256_8_warps_no_masks': (8, 256, 8),
+                   'adjacent_4x256_4_warps_no_masks': (4, 256, 4), 'adjacent_8x256_4_warps_no_masks': (8, 256, 4),
+                   'adjacent_4x512_4_warps_no_masks': (4, 512, 4), 'adjacent_8x512_8_warps_no_masks': (8, 512, 8)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -266,8 +269,8 @@ def measure(experiment, kernel, workload_name, folder, label):
     import torch
     import mbirtorch
     from nightly_case import nightly_model, use_size, workload
-    from test_kernels import (GpuTimer, time_projections, use_add_instruction, use_adjacent_slices, use_back_blocks,
-                              use_kernel, use_rows_of_zeros)
+    from test_kernels import (GpuTimer, remove_load_masks, time_projections, use_add_instruction, use_adjacent_slices,
+                              use_back_blocks, use_kernel, use_rows_of_zeros)
 
     assert torch.cuda.is_available(), 'NOT ON GPU'
     assert mbirtorch.__file__.startswith(os.environ['PYTHONPATH']), f'wrong mbirtorch: {mbirtorch.__file__}'
@@ -276,6 +279,8 @@ def measure(experiment, kernel, workload_name, folder, label):
         use_rows_of_zeros(*ROWS_OF_ZEROS[kernel])
     if kernel in ADD_INSTRUCTION:
         use_add_instruction()
+    if kernel.endswith(NO_MASKS):
+        remove_load_masks()
     if kernel in BACK_BLOCKS:
         use_back_blocks(*BACK_BLOCKS[kernel])
     if kernel in ADJACENT_SLICES:
