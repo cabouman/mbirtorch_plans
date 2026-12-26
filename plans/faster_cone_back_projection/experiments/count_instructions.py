@@ -4,8 +4,9 @@ It compiles each back kernel of test_kernels.py for the nightly case.  It then c
 executes for one view.  A warp is a group of 32 threads that execute the same instructions together.
 A second table lists mbirtorch's own back kernel for larger footprints and for squared weights.
 A third table lists the forward kernels in Triton, and a fourth table lists mbirtorch's own forward kernel for larger
-footprints.
-predicted_times.md describes the method and lists the results.
+footprints.  With the version of mbirtorch that has stage 5, a fifth table lists the forward kernel for several numbers
+of rows of zeros.
+predicted_times.md describes the method and lists the results.  time_stages.md lists the results of the fifth table.
 
 Usage: python count_instructions.py
 """
@@ -26,8 +27,9 @@ from triton.runtime.jit import create_function_from_signature
 
 import mbirtorch.triton_cone as triton_cone
 from nightly_case import CHANNELS, ROWS, SLICES, SOURCE_DETECTOR_DIST, VIEWS, all_pixels
+from time_kernels import ROWS_OF_ZEROS
 from test_kernels import (BACK_KERNELS, FORWARD_KERNELS, ROW_MARGIN, THREADS_PER_PIXEL, TRITON_FORWARD_OPTIONS,
-                          TRITON_OPTIONS, shared_memory_source)
+                          TRITON_OPTIONS, shared_memory_source, use_rows_of_zeros)
 from triton_kernels import buffer_back_kernel, short_formulas_back_kernel, short_index_forward_kernel
 
 ARCHITECTURE = 90                       # The H100 has the architecture sm_90.
@@ -41,6 +43,7 @@ ARITHMETIC = ('FFMA', 'FMUL', 'FADD')   # These instructions multiply, add, or d
 # channels and 2 r + 1 rows.  The fourth table uses the radii.
 OTHER_LAUNCHES = ((1, 1), (1, 2), (2, 1), (3, 1))
 FORWARD_RADII = (1, 2, 3)
+STAGE_5 = hasattr(triton_cone, '_cone_kernel_order')        # True if mbirtorch has the kernels of stage 5.
 INSTRUCTION = re.compile(r'\s*/\*[0-9a-f]+\*/\s+(@!?U?P\w+\s+)?([A-Z][A-Z0-9_\.]*)(.*);')
 LABEL = re.compile(r'^\s*(\.L_x_\d+):\s*$')
 
@@ -63,6 +66,9 @@ def back_launches(radius=1, power=1):
     if hasattr(triton_cone, '_row_margin'):     # The changed back kernel reads zeros outside the detector.
         today_constants['ROW_MARGIN'] = triton_cone._row_margin(radius)
         today_stride += 2 * today_constants['ROW_MARGIN']
+    if STAGE_5:                                 # So does the back kernel of stage 5.
+        order = triton_cone._cone_kernel_order(ROWS, CHANNELS, radius)
+        today_constants['FIRST_ROW'], today_stride = order.first_row, order.stored_rows
     margin_stride = ROWS + 2 * ROW_MARGIN
     align = BACK_KERNELS['buffer']['ROW_ALIGN']
     buffer_stride = align * math.ceil(ROWS / align)
@@ -82,10 +88,10 @@ def back_launches(radius=1, power=1):
     }
 
 
-def forward_launches(radius=1):
+def forward_launches(radius=1, order=None):
     """This function returns the kernel, the arguments, and the compile-time constants of each forward Triton kernel.
 
-    ``radius`` is the tap radius.
+    ``radius`` is the tap radius.  ``order`` is None, or the KernelOrder in which stage 5 stores the output.
     """
     floats, geometry, counts, scalars = common_arguments()
     arrays, sizes = [*geometry, floats, floats], [ROWS, SLICES, 0, CHANNELS * ROWS]
@@ -95,6 +101,10 @@ def forward_launches(radius=1):
     today = triton_cone._cone_forward_kernel, [*arrays, *counts[1:], *sizes, *scalars, *limits], constants
     if hasattr(triton_cone, 'CONE_FWD_VIEW_GROUP'):         # The changed forward kernel also needs these arguments.
         today = today[0], test_kernel[1], {**constants, 'VIEW_GROUP': triton_cone.CONE_FWD_VIEW_GROUP}
+    if STAGE_5:                                 # The forward kernel of stage 5 has one more argument, the row stride.
+        first_row, stride = (0, ROWS) if order is None else (order.first_row, order.stored_rows)
+        today = today[0], [*geometry, floats, floats[first_row:], *counts, ROWS, stride, SLICES, 0, CHANNELS * stride,
+                           *scalars, *limits], today[2]
     return {name: today if name == 'today' else test_kernel for name in FORWARD_KERNELS if not name.startswith('cuda')}
 
 
@@ -223,7 +233,26 @@ def print_forward_kernels():
         print(f'| {taps} channels x {taps} slices | {count_forward_kernel("today", radius)[1]:.1f} |', flush=True)
 
 
+def print_rows_of_zeros():
+    """This function prints a table of the forward kernel of stage 5 for several numbers of rows of zeros."""
+    orders = {'stage_5': triton_cone.KernelOrder}
+    for name, arguments in ROWS_OF_ZEROS.items():
+        use_rows_of_zeros(*arguments)
+        orders[name] = triton_cone.KernelOrder
+    triton_cone.KernelOrder = orders['stage_5']
+    print('| Version | Rows of zeros before the detector rows | Stored rows | Instructions in the loop over rows |\n'
+          '|---|---|---|---|')
+    for name, kind in orders.items():
+        order = kind(ROWS, CHANNELS, row_margin=3)
+        kernel, args, constants = forward_launches(order=order)['today']
+        cubin = compile_triton_kernel(kernel, args, {**constants, **FORWARD_KERNELS['today']}, TRITON_FORWARD_OPTIONS)
+        print(f'| `{name}` | {order.first_row} | {order.stored_rows} | {len(instructions(cubin)[1])} |', flush=True)
+
+
 if __name__ == '__main__':
     print_back_kernels()
     print()
     print_forward_kernels()
+    if STAGE_5:
+        print()
+        print_rows_of_zeros()
