@@ -64,6 +64,9 @@ STAGE_6_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
                 *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_6'))]
 FINAL_RUNS = [(kernel, workload) for workload in ('iteration', 'recon', 'recon_unweighted')
               for kernel in ('today', 'final')]
+# With 16 detector rows, VCD keeps the usual order of the sinogram in cone beam and in multi-axis parallel beam.
+FEW_ROWS_RUNS = [(kernel, workload) for workload in ('back_all', 'forward_all', 'iteration', 'recon')
+                 for kernel in ('today', 'final', 'today')]
 # The commit forward_with_stop is the first version of the changed kernels.  In the nightly's own test, stage 5 was
 # slower at two middle sizes.  Each version runs in three processes there, because the time can change from process to
 # process.
@@ -120,6 +123,9 @@ EXPERIMENTS = {
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
     'middle_size_forward': [(kernel, 'forward_all') for kernel in MIDDLE_SIZE_RUNS],
+    'few_rows_cone': FEW_ROWS_RUNS,
+    'few_rows_parallel': FEW_ROWS_RUNS,
+    'few_rows_multiaxis_parallel': FEW_ROWS_RUNS,
 }
 # The other experiments use cone beam and the nightly's largest size.  A size gives the numbers of views, detector rows,
 # and detector channels.
@@ -127,11 +133,14 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'stage_6_parallel': 'parallel', 'stage_6_multiaxis_parallel': 'multiaxis_parallel',
               'stage_6_parallel_back_kernel': 'parallel', 'stage_6_multiaxis_kernels': 'multiaxis_parallel',
               'final_parallel': 'parallel', 'final_multiaxis_parallel': 'multiaxis_parallel',
-              'final_parallel_back_kernel': 'parallel'}
-SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385)}
+              'final_parallel_back_kernel': 'parallel', 'few_rows_parallel': 'parallel',
+              'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
+FEW_ROWS = (1024, 16, 992)
+SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385), 'few_rows_cone': FEW_ROWS,
+         'few_rows_parallel': FEW_ROWS, 'few_rows_multiaxis_parallel': FEW_ROWS}
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
-MIDDLE_SIZE_REPEATS = 10        # The same number for a projection at one of the sizes in SIZES.
+SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
 CLOCK_SAMPLE_MS = 100           # nvidia-smi reads the clock and the power this often during the timed runs.
 COUNTER_SECONDS = 8             # A separate run of this length reads the GPU's activity counters, once per second.
 # These are the numbers of the counters in NVIDIA's management library (nvmlGpmMetricId_t).
@@ -237,9 +246,11 @@ def measure(experiment, kernel, workload_name, folder, label):
     run()
     timer.seconds()
     runs, peaks, new_blocks, output = [], [], [], None
-    repeats = MIDDLE_SIZE_REPEATS if experiment in SIZES else REPEATS
+    repeats = RECON_REPEATS if workload_name.startswith('recon') else REPEATS
+    if experiment in SIZES:
+        repeats = SMALLER_SIZE_REPEATS
     with ClockMonitor(uuid) as clock:
-        for _ in range(RECON_REPEATS if workload_name.startswith('recon') else repeats):
+        for _ in range(repeats):
             output = None
             gc.collect()
             for gpu in gpus:
