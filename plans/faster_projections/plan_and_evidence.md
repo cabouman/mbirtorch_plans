@@ -1,0 +1,774 @@
+# Faster projections: plan and evidence
+
+Status: ACTIVE
+Updated: 2026-12-26
+Code: mbirtorch branches claude/faster-projections and claude/project-thread-nmq2cq (on main ae82c8f, not merged)
+Next step: Greg reviews the branch claude/faster-projections and decides the open points at the end of Section 1.
+
+## 1. Summary
+
+The branch `claude/faster-projections` of mbirtorch makes reconstructions on an H100 faster.  The table shows the time
+of the nightly's VCD test at its largest size.  The test runs three iterations on a sinogram with 1024 views, 1008 rows,
+and 992 channels.  "Today" means mbirtorch 0.2.1.
+
+| Geometry | GPUs | Today | Branch | Branch relative to today |
+|---|---|---|---|---|
+| Cone beam | 1 | 45.1 s | 28.0 s | 62% |
+| Cone beam | 2 | 24.1 s | 15.0 s | 62% |
+| Multi-axis parallel beam | 1 | 43.3 s | 26.0 s | 60% |
+| Multi-axis parallel beam | 2 | 23.3 s | 13.9 s | 60% |
+| Ordinary parallel beam | 1 | 15.0 s | 12.3 s | 82% |
+| Ordinary parallel beam | 2 | 8.3 s | 6.7 s | 80% |
+
+The branch contains two kinds of changes:
+
+- **The VCD loop no longer copies its sinograms.**  The kernels need the sinogram values in another order than the rest
+  of mbirtorch.  We call it the kernel order, and we call the other one the usual order.  Today, every projection copies
+  the sinogram from one order into the other.  On the branch, the VCD loop keeps its sinograms in the kernel order.
+  Section 8 describes this change.
+- **The kernels do less work for the same result.**  They compute fewer memory indices, and three of the six kernels
+  skip the detector channels with zero weight.  In the cone beam test on one GPU, the kernels of the back projections
+  take 14.9 s instead of 22.3 s.  Those of the forward projections take 8.7 s instead of 17.6 s.  Sections 5 to 7
+  describe these changes.
+
+`changes.md` explains all changes and shows the code.
+
+**A longer reconstruction saves more time.**  We reconstructed a measured cone beam scan of about the same size with 15
+iterations.  This takes 142 s instead of 221 s, which is 64% of today's time.
+
+**The results agree with today's to within rounding.**  In the nightly's VCD test, the volumes differ by at most 3.7e-5
+of the largest value.  The peak GPU memory of this test does not rise.
+
+**The branch is ready for Greg's review.**  Claude agents that had not written the code reviewed it.  mbirtorch's tests
+pass on one and on two H100s.
+
+These decisions are open:
+
+| Decision | Our recommendation | Section |
+|---|---|---|
+| Merge the branch? | Yes, after the review by Greg and Charlie | 10 |
+| Write kernels in CUDA C++? | Decide after the merge and after two more tests.  Such kernels would reduce the time of the cone beam test on one GPU to 32% to 35% of today's time (estimated). | 9 |
+| Correct three errors that today's version already has? | Yes, in a separate change | 10 |
+
+## 2. The test kernels
+
+We first wrote test kernels for cone beam, in order to find out how fast the projections can be.  This section describes
+the test kernels, and Section 3 gives their times.  The test kernels themselves are not part of the branch.  For a
+review of the branch, continue with Section 4.
+
+The words in parentheses give the language and the status of each kernel:
+
+- **Recommended** means that the branch contains a kernel of this kind.  It handles every footprint size (Sections 5
+  and 6).
+- **Rejected** means that we do not plan to use the kernel.
+- **Deferred** means that the decision is open (Section 9).
+
+A GPU divides the work of a kernel into programs, and many programs run at the same time.
+
+Support for AMD GPUs matters here, because the collaborators at ORNL mostly have them.  Triton supports NVIDIA and AMD
+GPUs.  The kernels in CUDA C++ also compile as HIP for AMD GPUs.
+
+### Back projection
+
+- **Today's kernel (Triton)** reads 9 detector values for each voxel and view: 3 channels times 3 rows.  On average, 3.7
+  of them have a nonzero weight.
+- **The short-formula kernel (Triton, recommended)** is today's kernel with shorter formulas for the memory indices and
+  the footprint weights.  It reads the same 9 detector values.
+- **The buffer kernel (Triton, rejected based on performance)** handles each view in two passes.  Pass 1 adds the
+  detector channels once for each detector row, and it stores the row values in a buffer in GPU memory.  Pass 2 computes
+  each voxel from 3 row values.
+- **The shared-memory kernel (CUDA C++ or HIP, deferred)** has the same two passes, but it stores the row values in
+  shared memory.  Shared memory is a small, fast memory on the GPU chip.  Triton gives no direct access to it, so this
+  kernel is written in CUDA C++.
+
+### Forward projection
+
+Many pixel columns project to the same detector values.  The kernels therefore use atomic additions.  An atomic addition
+is correct even if several programs add to the same value at the same time, but it is slower than a normal addition.
+
+- **Today's kernel (Triton)** reads 3 voxels for each pixel column, detector row, and view.  It adds the result to 3
+  detector channels with atomic additions.
+- **The short-index kernel (Triton, recommended)** is today's kernel with shorter formulas for the memory indices.  It
+  skips the channels with zero weight.  One program computes all rows of 8 pixel columns, instead of 128 rows.  In a
+  second version, programs of 4 views run at about the same time.  We recommend the second version.
+- **The shared-memory kernel (CUDA C++ or HIP, deferred)** copies the voxels of 4 pixel columns into shared memory and
+  computes the rows from there.  For each row, it keeps the sums of 3 channels.  It adds a sum to the sinogram only when
+  the next pixel column needs another channel.  In a second version, the pixels of each view are first sorted by
+  channel.  VCD would need the second version (Section 3).
+
+## 3. Times of the test kernels
+
+Each time is the shortest of five projections on one H100 (2026-12-25).  The case has 1024 views, a detector with 1008
+rows and 992 channels, and a volume of 992 x 992 x 1008 voxels.  We call it the nightly case, because it is the largest
+size of mbirtorch's nightly performance test.
+
+**We timed two cases for each kernel.**  In the first case, one projection handles all pixels at once.  In the second
+case, 128 projections handle one VCD subset each, and the subsets together contain all pixels.  The times of both cases
+include the geometry arrays and today's copies of the sinogram.
+
+**The second case is more important for a reconstruction.**  By default, VCD uses 4, 16, and 64 subsets in its first
+three iterations and 128 subsets in all later ones.  It projects all pixels at once only before the first iteration, for
+example to compute the initial image.
+
+Today's kernels have different limits:
+
+- **The number of machine instructions limits the back kernel.**  Only a quarter of its instructions are additions and
+  multiplications.  Many of the others compute memory indices.
+- **The number of atomic additions limits the forward kernel.**  More than a third of the atomic additions add zero.
+
+### Back projection
+
+`experiments/time_back_kernels.md` describes this test.
+
+| Kernel | Instructions for each voxel and view | Time for all pixels at once | Time for 128 VCD subsets |
+|---|---|---|---|
+| Today's kernel | 130 | 4.50 s | 5.96 s |
+| Short-formula kernel | 68 | 2.87 s | 4.62 s |
+| Buffer kernel | 81 | 3.45 s | 5.35 s |
+| Shared-memory kernel, blocks of 16 columns and 64 slices | 41 | 1.43 s | 3.10 s |
+| Shared-memory kernel, blocks of 8 columns and 128 slices | 34 | 1.27 s | 2.84 s |
+| Shared-memory kernel, blocks of 8 columns and 256 slices | 31 | 1.28 s | 2.87 s |
+
+**Instructions are the main limit.**  The short-formula kernel shows this, because it has fewer instructions and the
+same detector reads.  It has 47% fewer instructions, and the kernel takes 37% less time.  With all pixels at once,
+every kernel ran at 59% to 74% of the H100's maximum instruction rate.
+
+**The buffer kernel has no advantage.**  It is slower than the short-formula kernel in both tests, and it needs the
+extra buffer.
+
+**The peak GPU memory is nearly the same for all back kernels.**  It is 4.7 to 4.8 GB for 128 subsets and 9.0 GB for all
+pixels at once.  A GB is 10^9 bytes in this document.
+
+### Forward projection
+
+`experiments/time_forward_kernels.md` describes this test and the other test kernels.
+
+The table also lists the instructions and the atomic additions for each pixel, row, and view.  The second number of
+atomic additions is the one for VCD subsets.
+
+| Kernel | Instructions | Atomic additions | Time for all pixels at once | Time for 128 VCD subsets |
+|---|---|---|---|---|
+| Today's kernel | 125 | 3.0 / 3.0 | 4.81 s | 5.29 s |
+| Short-index kernel | 69 | 1.9 / 1.9 | 2.79 s | 3.80 s |
+| Short-index kernel, 4 views at about the same time | 68 | 1.9 / 1.9 | 2.36 s | 3.84 s |
+| Shared-memory kernel | about 33 | 0.7 / 1.9 | 1.42 s | 4.32 s |
+| Shared-memory kernel, sorted pixels | about 33 | 0.1 / 0.2 | 1.28 s | 2.82 s |
+
+**The order of the programs matters when all pixels are projected at once.**  The version with 4 views is then faster by
+0.43 s.  It reads the volume from GPU memory less often.  For 128 subsets, both versions take about the same time.
+
+**Atomic additions limit the shared-memory kernel.**  With sorted pixels, successive pixel columns project to the same
+channels, and the kernel needs far fewer atomic additions.  VCD subsets need this sorting.  Without it, the
+shared-memory kernel is slower than the short-index kernel.
+
+**Only the sorting needs additional GPU memory.**  For 128 subsets, it needs 0.02 GB, and the peak is 5.2 GB with every
+kernel.  For all pixels at once, it needs 1.2 GB, and the peak rises from 9.2 GB to 10.4 GB.  Section 9 gives an
+estimate for 4 subsets, which is the smallest default number.
+
+**These results change an earlier conclusion.**  In August 2026, two tests of the forward kernel found no gain, and the
+work on this kernel stopped.  One test grouped the pixels, and the other sorted them (sections 1.32 and 1.33 of
+`archive/torch_port/active/multigpu_findings.md`).  The kernel with grouped pixels had fewer atomic additions, but it
+needed about five times as many operations for each voxel.  The other test did not change the kernel.
+
+## 4. Effect on a reconstruction
+
+**The branch makes reconstructions in all three geometries faster.**  The table shows two tests at the nightly's largest
+size.  The nightly's VCD test has three iterations with 4, 16, and 64 subsets.  The other test is one iteration with 128
+subsets, because a longer reconstruction runs most of its iterations with this number.  The column "Kernel order" shows
+the change of Section 8 alone, with today's kernels.
+
+| Geometry | Test | GPUs | Today | Kernel order | Branch | Branch relative to today |
+|---|---|---|---|---|---|---|
+| Cone beam | The nightly's VCD test | 1 | 45.1 s | 43.6 s | 28.0 s | 62% |
+| Cone beam | The nightly's VCD test | 2 | 24.1 s | 22.7 s | 15.0 s | 62% |
+| Cone beam | One iteration with 128 subsets | 1 | 13.0 s | 11.0 s | 8.2 s | 63% |
+| Multi-axis parallel beam | The nightly's VCD test | 1 | 43.3 s | 42.2 s | 26.0 s | 60% |
+| Multi-axis parallel beam | The nightly's VCD test | 2 | 23.3 s | 22.0 s | 13.9 s | 60% |
+| Multi-axis parallel beam | One iteration with 128 subsets | 1 | 12.9 s | 10.9 s | 7.8 s | 60% |
+| Ordinary parallel beam | The nightly's VCD test | 1 | 15.0 s | 13.3 s | 12.3 s | 82% |
+| Ordinary parallel beam | The nightly's VCD test | 2 | 8.3 s | 7.2 s | 6.7 s | 80% |
+| Ordinary parallel beam | One iteration with 128 subsets | 1 | 6.8 s | 4.6 s | 4.3 s | 63% |
+
+The column "Kernel order" comes from other jobs than the other two columns.  The time of the same test differs by up to
+3% from job to job.  `experiments/time_final_version.md` describes the tests of the branch.
+
+**In cone beam and multi-axis parallel beam, most of the saving comes from the changed kernels.**  In ordinary parallel
+beam, most of it comes from the kernel order.  The kernels of this geometry were already fast, and only the back kernel
+has changed.
+
+**The gain is about the same with Triton 3.9.**  All other times in this document come from Triton 3.8, but PyTorch 2.15
+and 2.16 use Triton 3.9.  With this version, the branch takes at most 3% longer, and today's version takes up to 4%
+longer.
+
+### Parts of one iteration
+
+The table shows the parts of one iteration with 128 subsets for cone beam.  The geometry arrays describe where each
+pixel column projects on the detector in each view.  mbirtorch computes them again for each subset, because each subset
+has different pixel columns.
+
+| Part of the iteration | Today | Branch | Branch relative to today |
+|---|---|---|---|
+| Kernels of the back projections | 4.57 s | 3.17 s | 69% |
+| Kernels of the forward projections | 3.68 s | 2.28 s | 62% |
+| Copies of the sinogram, and filling with zeros | 2.37 s | 0.32 s | 13% |
+| Geometry arrays | 0.74 s | 0.75 s | 101% |
+| Steps of VCD outside the projections | 1.61 s | 1.66 s | 103% |
+| Total | 12.98 s | 8.17 s | 63% |
+
+### Reconstructions of measured scans
+
+We reconstructed two measured scans on one H100 with 15 iterations, which is mbirtorch's default.  The time includes
+the initial image.  Today's version ran twice, and the table shows the shorter time.
+
+| Geometry | Sinogram (views, rows, channels) | Volume | Today | Branch | Branch relative to today |
+|---|---|---|---|---|---|
+| Cone beam | 1050 x 1024 x 1024 | 1024 x 1024 x 1024 | 221 s | 142 s | 64% |
+| Ordinary parallel beam | 1313 x 540 x 1280 | 1664 x 1664 x 540 | 150 s | 116 s | 78% |
+
+### Other sizes
+
+The nightly also tests smaller sizes.  The table shows the time of its VCD test on the branch relative to today.  A size
+gives the numbers of views, detector rows, and channels.  The nightly does not test every size in every geometry.
+
+| Size | GPUs | Cone beam | Multi-axis parallel beam | Ordinary parallel beam |
+|---|---|---|---|---|
+| 129 x 113 x 97 | 1 | | 90% | |
+| 200 x 208 x 160 | 1 | 98% | | 97% |
+| 256 x 224 x 192 | 1 | | 98% | |
+| 512 x 448 x 384 | 1 | 72% | 67% | 93% |
+| 512 x 448 x 384 | 2 | 81% | 81% | 80% |
+| 513 x 449 x 385 | 1 | 68% | 70% | 94% |
+| 513 x 449 x 385 | 2 | | 86% | |
+| 1024 x 1008 x 992 | 1 | 62% | 60% | 82% |
+| 1024 x 1008 x 992 | 2 | 62% | 60% | 80% |
+
+**Small scans gain little.**  The projections take only a small part of the time there.  The times of these tests also
+vary by several percent from job to job.
+
+**A detector with few rows gains little too.**  With 16 detector rows, the nightly's VCD test takes 92% to 98% of
+today's time.  In cone beam, one iteration with 128 subsets takes 1% to 4% longer.  `experiments/time_final_version.md`
+describes this test.
+
+**At the middle sizes, a second GPU helps less on the branch than today.**  In multi-axis parallel beam at 512 x 448 x
+384, the test takes 1.28 s on one GPU and 1.42 s on two GPUs.  With today's version, it takes 1.90 s and 1.76 s, so
+mbirtorch uses two GPUs by default.  The file `_min_problem_sizes.py` contains the smallest sizes for several GPUs.
+They were measured in August 2026, and mbirtorch already reports that they may be out of date.  They should be measured
+again after a merge.
+
+### Peak GPU memory
+
+The table shows the peak GPU memory of the nightly's VCD test at its largest size.  One sinogram has 4.1 GB.
+
+| Geometry | Weights | GPUs | Today | Branch | Branch relative to today |
+|---|---|---|---|---|---|
+| Cone beam | yes | 1 | 22.9 GB | 22.6 GB | 99% |
+| Cone beam | no | 1 | 22.9 GB | 19.5 GB | 85% |
+| Cone beam | yes | 2 | 12.3 GB | 12.3 GB | 100% |
+| Multi-axis parallel beam | yes | 1 | 22.5 GB | 22.3 GB | 99% |
+| Multi-axis parallel beam | no | 1 | 22.5 GB | 19.5 GB | 86% |
+| Multi-axis parallel beam | yes | 2 | 12.0 GB | 11.8 GB | 99% |
+| Ordinary parallel beam | yes | 1 | 22.8 GB | 22.1 GB | 97% |
+| Ordinary parallel beam | no | 1 | 22.8 GB | 19.3 GB | 85% |
+| Ordinary parallel beam | yes | 2 | 12.0 GB | 11.5 GB | 96% |
+
+**Without weights, the peak falls by 3.1 to 3.5 GB on one GPU.**  The branch releases an array of ones before the VCD
+loop (Section 8).
+
+**At the nightly's smallest sizes, the peak rises slightly.**  With at most 200 views, it is at most 15 MB or 6% higher
+than today.  At all larger sizes of the nightly, the change of the peak lies between -10% and +1%.
+
+### Agreement with today's results
+
+- **Back projections are identical to today's.**  This holds for all geometries and sizes of the nightly.
+- **Forward projections change by rounding in cone beam and multi-axis parallel beam.**  The nightly compares sample
+  values with a tolerance of 1e-5, and it reports a warning for these projections.  It will therefore report warnings
+  once after a merge.
+- **The volumes of the nightly's VCD test agree to within rounding.**  On one GPU, the largest difference is 3.7e-5 of
+  the largest value.  Two runs of today's version differ by up to 1.8e-5.
+- **The volumes of the measured scans differ by 7.0e-5 in cone beam and 1.3e-6 in ordinary parallel beam.**  These
+  numbers are root mean squares, relative to the volume.  Two runs of today's version differ by 4.1e-5 and 1.5e-6.
+  Single voxels of the cone beam scan differ by up to 1% of the largest value, also between two runs of today's version.
+- **With 16 detector rows, the volumes differ more, but only by rounding.**  In cone beam, the largest difference is
+  3.6e-4 of the largest value.  Today's version differs from itself by the same amount if we change only its batches of
+  views.
+
+## 5. The changed back kernel
+
+The changed back kernel computes the same sums as today, but it needs fewer instructions for the memory indices.
+Sections 1.4 and 2.5 of `changes.md` explain the changes and show the code.  In short, there are three changes for cone
+beam:
+
+1. In the kernel order, the sinogram gets rows of zeros on both sides of the detector rows.  The kernel reads these
+   zeros where a voxel projects outside the detector, so it needs no test for each row.
+2. The kernel computes one index for all rows of a footprint, because these rows are adjacent in memory.
+3. The indices of the views and the channels have 32 bits instead of 64 bits.
+
+The table shows the effect of each change.  The instructions are those for each voxel and view, and we counted them in
+the compiled kernels.  The times are from one H100.  `experiments/time_changed_kernel.md` describes this test.
+
+| Version of the kernel | Instructions | Time for all pixels at once | Time for 128 VCD subsets |
+|---|---|---|---|
+| Today's kernel | 130 | 4.50 s | 5.98 s |
+| With change 1 | 112 | 3.97 s | 5.52 s |
+| With changes 1 and 2 | 84 | 3.12 s | 4.80 s |
+| With changes 1, 2, and 3 | 77 | 2.86 s | 4.63 s |
+
+**The results are identical to today's.**  The kernel still handles every footprint size and the squared weights of the
+Hessian diagonal, so mbirtorch needs no second version of it.
+
+**The short-formula kernel of Section 2 needs 8 fewer instructions, but it is not faster.**  Its formulas also hold only
+for footprints of at most 3 rows.  We therefore leave its other changes out.
+
+## 6. The changed forward kernel
+
+The changed forward kernel needs fewer atomic additions and fewer instructions.  Sections 1.5 and 2.5 of `changes.md`
+explain the changes and show the code.  In short, there are four changes for cone beam:
+
+1. The kernel computes one index for all slices that it reads, and one comparison tests the range of the slices.
+2. The kernel makes no atomic additions for channels with zero weight.
+3. One program computes all detector rows, so it reads the geometry arrays only once.
+4. Programs of 4 views run at about the same time, so the L2 cache can serve many of their reads.
+
+The table shows the effect of each change.  The instructions and the atomic additions are those for each pixel, row, and
+view.  `experiments/time_changed_forward_kernel.md` describes this test.
+
+| Version of the kernel | Instructions | Atomic additions | Time for all pixels at once | Time for 128 VCD subsets |
+|---|---|---|---|---|
+| Today's kernel | 125 | 3.0 | 4.80 s | 5.28 s |
+| With change 1 | 90 | 3.0 | 4.80 s | 5.14 s |
+| With changes 1 and 2 | 91 | 1.9 | 3.44 s | 4.27 s |
+| With changes 1, 2, and 3 | 66 | 1.9 | 2.77 s | 3.81 s |
+| With changes 1, 2, 3, and 4 | 66 | 1.9 | 2.31 s | 3.85 s |
+
+**The atomic additions are the main limit of today's kernel.**  Change 1 removes 28% of the instructions, but it saves
+almost no time.  Change 2 removes 37% of the atomic additions, and it saves the most time.
+
+**With fewer atomic additions, the instructions matter too.**  Change 3 removes another 27% of the instructions, and it
+makes both projections faster.
+
+**Change 4 helps if the L2 cache cannot hold the voxels that one projection reads.**  For all pixels at once, these
+voxels need 3.1 GB, and the projection takes 17% less time with change 4.  For 128 subsets, the voxels of one subset
+need only 24 MB, and the L2 cache of the H100 (50 MB) can already hold them.  The projections then take 1% longer with
+change 4.  With 4 subsets, which is the smallest default number, the voxels of one subset need 0.8 GB.  We therefore
+expect a gain there, but we have not measured it alone.
+
+**We use groups of 4 views.**  With groups of 2, 4, 8, and 16 views, a projection of all pixels at once takes 2.50 s,
+2.32 s, 2.38 s, and 3.16 s.
+
+**The results agree with today's to within rounding.**  They cannot be identical, because the order of the atomic
+additions changes from run to run.  The kernel still handles every footprint size.
+
+## 7. Parallel beam
+
+Greg asked on 2026-12-25 whether the changes also apply to parallel beam.  All of them apply to multi-axis parallel
+beam.  Ordinary parallel beam gets the kernel order of Section 8 and one change of its back kernel.
+`experiments/time_parallel_beam.md` describes the tests of this section.
+
+### Multi-axis parallel beam
+
+**The kernels have the same structure as those of cone beam, so they get the same changes.**  The back kernel gets the
+three changes of Section 5, and the forward kernel gets the four changes of Section 6.
+
+The forward kernel also gets a fifth change: it reads fewer slices for each detector row.  In the nightly case, it reads
+5 slices today, but at most 3 of them have a nonzero weight.  The other 2 slices are a margin against rounding errors,
+and Section 1.5 of `changes.md` explains why this margin is not needed.
+
+| Version of the back kernel | Instructions | Time for all pixels at once | Time for 128 VCD subsets |
+|---|---|---|---|
+| Today's kernel | 125 | 4.15 s | 5.46 s |
+| With change 1 | 109 | 3.65 s | 5.06 s |
+| With changes 1 and 2 | 79 | 2.65 s | 4.57 s |
+| With changes 1 to 3 | 72 | 2.61 s | 4.51 s |
+
+| Version of the forward kernel | Instructions | Atomic additions | Time for all pixels at once | Time for 128 VCD subsets |
+|---|---|---|---|---|
+| Today's kernel | 140 | 3.0 | 4.82 s | 5.84 s |
+| With change 1 | 99 | 3.0 | 4.70 s | 5.00 s |
+| With changes 1 and 2 | 99 | 1.9 | 3.45 s | 4.45 s |
+| With changes 1 to 3 | 83 | 1.9 | 2.82 s | 3.94 s |
+| With changes 1 to 4 | 83 | 1.9 | 2.59 s | 3.95 s |
+| With changes 1 to 5 | 53 | 1.9 | 2.23 s | 3.70 s |
+
+**The gains are similar to those of cone beam.**  For 128 subsets, back projection takes 17% less time, and forward
+projection takes 37% less time.  For all pixels at once, these numbers are 37% and 54%.
+
+### Ordinary parallel beam
+
+**The back kernel skips the channels with zero weight.**  The projections of 128 subsets then take 1.92 s instead of
+2.30 s.  A projection of all pixels at once takes 0.63 s instead of 0.75 s.  The first two changes of Section 5 are not
+needed, because each detector row belongs to one slice here.
+
+**The forward kernel stays the same.**  It already sorts the pixels by channel, so it needs few atomic additions, and
+one program computes 16 views.  We have not tested the changes of Section 6 in this kernel.  Such a test could follow
+later, because forward projection now takes the largest part of an iteration in this geometry (1.79 s of 4.26 s).
+
+### Changes that we tested and removed
+
+Four changes of the back kernels reduced the number of instructions, but they saved too little time or none.  Two of
+them skipped the channels with zero weight in cone beam and in multi-axis parallel beam.  The other two used 32-bit
+indices in ordinary parallel beam.  We removed all four.
+
+## 8. Copies of the sinogram
+
+The VCD loop needs no copies if it keeps its sinograms in the kernel order.  Greg asked on 2026-12-25 how to reduce the
+time of the copies.  This section describes the copies of today, the new approach, and its effects.  `changes.md`
+explains the kernel order in more detail and shows the code.
+
+### The copies of today
+
+mbirtorch usually stores a sinogram with the shape (views, rows, channels), which is the usual order.  The kernels need
+the shape (views, channels, rows), which is the kernel order.  This order suits them, because a pixel column projects to
+many rows of only a few channels.  Every projection therefore makes a copy in GPU memory:
+
+- **A back projection** copies the sinogram into the kernel order.
+- **A forward projection** computes its result in the kernel order and copies it into the usual order.
+
+VCD makes one back projection and one forward projection for each subset.  Each of them uses all views, so each copy
+handles the whole sinogram, which has 4.1 GB in the nightly case.  VCD cannot use a copy twice, because each subset
+changes the error sinogram.  With 128 subsets, the copies and the filling of arrays with zeros take 2.4 s of the 13.0 s
+of one iteration.
+
+### The new approach
+
+On the branch, the VCD loop keeps its sinograms in the kernel order.  The kernels read and write these sinograms
+directly, so the loop needs no copies.  Each forward projection still fills its output array with zeros.  This takes
+about 0.25 s for 128 subsets.
+
+We also considered three other approaches:
+
+- **Do each copy in a step that VCD needs anyway.**  For example, VCD multiplies the error sinogram by the weights
+  before each back projection.  This step could write its result in the kernel order.  We expect nearly the same saving,
+  but this approach needs up to three new kernels.
+- **Copy faster.**  PyTorch's copy uses only about 30% of the bandwidth of the GPU memory.  We estimate that a new
+  kernel for the copy would save a little more than 1 s of each iteration.  This is about half of what the new approach
+  saves.
+- **Copy during a projection.**  The GPU could copy the next batch of views while it projects the current batch.
+  However, our kernels occupy all processors of the GPU, so the gain is uncertain.  It cannot be larger than that of the
+  new approach.
+
+### The parameter `kernel_order`
+
+The projection functions have a new optional parameter, `kernel_order`.  It states how the sinogram is stored:
+
+| `kernel_order` | Back projection | Forward projection |
+|---|---|---|
+| None (the default) | It takes a sinogram in the usual order and copies it for the kernel. | It returns a sinogram in the usual order. |
+| A `KernelOrder` | It takes a sinogram in the kernel order, and the kernel reads it without a copy. | It returns a sinogram in the kernel order, without a copy. |
+
+`KernelOrder` is a small new class that describes the kernel order of a geometry.  It holds the number of stored rows
+and the position of the first detector row.  The same kernels run in both cases, so mbirtorch has no second version of a
+kernel.
+
+**Users do not need this parameter.**  The arguments of `recon` and `prox_map` stay the same.  VCD asks the geometry for
+its kernel order and passes it to the projections.  Translation geometry has no kernel order, and no geometry has one on
+a computer without Triton.  VCD then works as today.
+
+### When VCD keeps the usual order
+
+VCD keeps the usual order in three cases.  The result is the same in both orders, and only the time and the GPU memory
+differ.
+
+- **The detector has few rows.**  The rows of zeros would then need much memory and time.  VCD uses the kernel order
+  only if it adds at most 25% to the detector rows.  In cone beam with a footprint of 3 rows, this rule excludes every
+  detector with fewer than 77 rows, and it excludes no detector with at least 128 rows.
+- **The GPUs have too little memory for the kernel order.**  mbirtorch still chooses the number of GPUs with the
+  estimate for the usual order.  A reconstruction that has enough memory only with the usual order therefore still runs.
+- **A method that VCD calls is replaced.**  For example, a user can write a subclass with its own projection method.  If
+  this method does not have the parameter `kernel_order`, it expects sinograms in the usual order.
+
+### What the kernel order enables for the kernels
+
+The kernel order has three advantages for the kernels.
+
+**In cone beam and multi-axis parallel beam, rows of zeros surround the detector rows.**  A back kernel reads these
+zeros where a voxel projects outside the detector rows.  It therefore needs no test for each row, and it computes one
+index for all rows of a footprint.  Section 5 shows how much time this saves.  The rows of zeros cost little, because
+they are only 3% of the stored rows in the nightly case.  Ordinary parallel beam needs no such rows, because each slice
+projects only to its own detector row.
+
+**The first detector row and the number of stored rows are multiples of 16.**  Triton then generates shorter code for
+the forward kernel.  With only 3 rows of zeros before the first detector row, the loop over the detector rows would have
+311 instead of 243 machine instructions.  One iteration with 128 subsets would take 9.6 s instead of 8.1 s.  mbirtorch
+already uses multiples of 16 for the same reason (section 1.51 of `archive/torch_port/active/multigpu_findings.md`).
+
+**A forward projection needs fewer arrays.**  Its kernel adds all batches of views to one array, so mbirtorch needs no
+new array for each batch.
+
+**The changed kernels also work with the usual order.**  The copy in each back projection then adds the rows of zeros.
+This is the case in `back_project`, for example.  The two kinds of changes could therefore be merged one after the
+other.
+
+### Effect on other parts of the code
+
+- **The VCD loop** keeps four arrays in the kernel order: the weights, the error sinogram, the product of these two, and
+  the projection of the update.  Apart from the projections, the loop only multiplies and adds their values, so the
+  order does not matter there.
+- **The other steps of a reconstruction** see the usual shape.  PyTorch can describe the same memory with another shape,
+  and this needs no copy.  Every sinogram that mbirtorch returns has the usual shape.
+- **MACE** calls `prepare_sino_for_devices` once.  This function places the weights on the GPUs in the usual order, as
+  today.  Each call of `prox_map` copies them into the kernel order once.  The part "Memory" below explains this choice.
+- **A restart** can use a saved error sinogram, as before.  If an earlier run made it on the same GPU, VCD continues
+  with the same memory.
+- **The two back projections before the loop** still use the usual order.  They compute the initial image and the
+  diagonal of the Hessian, and each of them copies its sinogram once.
+- **Direct reconstructions**, `forward_project`, and `back_project` still use the usual order.
+- **Several GPUs** each store the views that they own.  In ordinary parallel beam, one back projection then computes
+  only some of the slices, so it needs only some of the detector rows.  Today, mbirtorch selects these rows before the
+  copy.  On the branch, the function that launches the kernel selects them in the kernel order.
+- **The batches of views** of a forward projection in the kernel order have equal size.  The whole output exists before
+  the first batch there, and equal batches limit the memory that is needed at the same time.
+- **The estimate of the GPU memory** counts the stored rows, which include the rows of zeros.
+
+### Time
+
+The column "Kernel order" of the first table in Section 4 shows the effect of this change alone.  The pages
+`experiments/time_stages.md` and `experiments/time_parallel_beam.md` describe these tests.
+
+**The saving depends on the number of subsets.**  Today, VCD makes the copies for each subset, so the kernel order saves
+16 ms for each subset in the nightly case.  The three iterations of the nightly's test have 4, 16, and 64 subsets, which
+is 84 subsets in total.  The test therefore saves only 1.3 to 1.6 s on one GPU.
+
+**A longer reconstruction saves more.**  From the fourth iteration on, VCD uses 128 subsets by default.  A
+reconstruction with 15 iterations has 1,620 subsets, so it saves about 26 s.
+
+### Memory
+
+**The kernel order needs no additional memory in the nightly case.**  The arrays in the kernel order replace the arrays
+in the usual order.  For cone beam with weights and with today's kernels, the peak falls from 22.9 GB to 22.2 GB,
+because the projections no longer copy batches of views.  The changed kernels need the rows of zeros.  A sinogram then
+has 1040 rows instead of 1008, so it needs 0.13 GB more.  With all changes, the peak is 22.6 GB.
+
+**Without weights, the peak falls by 3.1 to 3.5 GB on one GPU.**  A reconstruction without weights makes an array of
+ones, which is as large as the sinogram.  It needs this array only for the diagonal of the Hessian, but today it keeps
+the array until the end of the VCD loop.  The branch releases the array before the loop.
+
+**Two kinds of reconstructions need more memory than today.**  VCD uses the kernel order for them only if this memory is
+free.
+
+- **There are few views on each GPU.**  If a GPU has at most 128 views, all of them are in one batch, and the kernel
+  order saves no memory.  For example, a cone beam scan with 100 views, 208 rows, and 160 channels has a peak of 162 MB
+  instead of 145 MB.  An MB is 2^20 bytes here, as in the nightly.  We calculated these numbers on a CPU.
+- **The weights are already on the GPU.**  This is the case for weights from `prepare_sino_for_devices`.  VCD copies
+  them into the kernel order once, and both copies are in GPU memory until the reconstruction ends.
+
+**mbirtorch's estimate of the peak is still higher than the measured peak.**  For cone beam with weights, the estimate
+is 23.9 GB on one GPU, and the measured peak is 22.6 GB.  The estimate still counts the copies of a batch of views in
+the VCD loop.
+
+**The function `prepare_sino_for_devices` stores the weights in the usual order.**  This function places the weights on
+the GPUs before the first reconstruction.  An earlier version of the branch stored them in the kernel order, as we
+proposed on 2026-12-25.  The review of the code then showed a disadvantage.  In the kernel order, the weights need
+memory for the rows of zeros, because VCD multiplies them by the error sinogram value by value.  This memory stays in
+use even if a later reconstruction must use the usual order.  Greg therefore chose the usual order on 2026-12-26.  The
+table compares the two ways to store the weights:
+
+| | In the usual order (branch) | In the kernel order (earlier version) |
+|---|---|---|
+| Copies | One copy in each call of `recon` or `prox_map`, which takes about 9 ms in the nightly case | None |
+| Memory of the weights | As today | For cone beam, 3% more than today with 1008 detector rows, and 25% more with 128 rows |
+| Additional memory during a call | One copy of the weights.  If this memory is not free, VCD keeps the usual order | None |
+| A run that fits in the memory today | It still fits | It can fail if the weights of several scans fill a GPU, for example in MACE with several time frames on one GPU |
+
+The copy takes almost no time.  The usual order also follows Greg's rule that everything that runs today must still run
+after a change.
+
+### The number of rows of zeros
+
+A footprint of 3 rows needs 3 rows of zeros on each side, but the branch stores 16 rows before the first detector row.
+We tested 3, 8, 16, and 32 rows (`experiments/time_stages.md`).
+
+- **In the nightly case, 8, 16, and 32 rows give the same time.**  One iteration with 128 subsets takes 8.12 to 8.14 s.
+  With 3 rows, it takes 9.6 s, because the forward kernel is slower.
+- **At the middle sizes of the nightly, more rows of zeros make the back kernel slower.**  At 512 x 448 x 384, a back
+  projection of all pixels takes 99.3 ms with 3 rows, 101.4 ms with 8 rows, and 104.6 ms with 16 rows.  Today's kernel
+  needs 153 ms.
+
+We keep 16 rows.  This number is also the multiple that mbirtorch uses for all its kernels, so the code needs no new
+constant.  With 8 rows, the back projection at the middle size would take 3% less time.
+
+## 9. Decision about CUDA C++
+
+**With kernels in CUDA C++, a cone beam reconstruction would take about 40% of today's time (estimated).**  With the
+branch, it takes 62%.  Both numbers are for 15 iterations of the nightly case on one GPU.  Greg decided on 2026-12-25 to
+change the Triton kernels first, and the decision about CUDA C++ is open.
+
+### Benefit
+
+The first table shows the parts of the nightly's VCD test for cone beam on one GPU.  The kernels in CUDA C++ have not
+run in a reconstruction, so their columns are estimates.  The totals for today and for the branch differ slightly from
+those in Section 4, because they come from another job.
+
+| Part of the test | Today | Branch | Branch relative to today | CUDA C++, estimated | CUDA C++ relative to today |
+|---|---|---|---|---|---|
+| Kernels of the back projections | 22.3 s | 14.9 s | 67% | 5.8 to 7.2 s | 26% to 32% |
+| Kernels of the forward projections | 17.6 s | 8.7 s | 50% | 4.7 to 4.8 s | 27% |
+| Copies of the sinogram, and filling with zeros | 1.6 s | 0.20 s | 13% | 0.20 s | 13% |
+| Geometry arrays | 1.1 s | 1.1 s | 100% | 1.1 s | 100% |
+| Steps of VCD outside the projections | 2.4 s | 2.4 s | 103% | 2.4 s | 103% |
+| Total | 44.9 s | 27.3 s | 61% | 14 to 16 s | 32% to 35% |
+
+**The kernel order of Section 8 saves the copies, so its effect is in the third row.**  The columns for CUDA C++ include
+this saving.
+
+The second table shows longer reconstructions of the nightly case.  A reconstruction with 15 iterations consists of the
+nightly's VCD test and 12 more iterations with 128 subsets.  We calculated its times from these two parts.
+
+| Test | Today | Branch | Branch relative to today | CUDA C++, estimated | CUDA C++ relative to today |
+|---|---|---|---|---|---|
+| One iteration with 128 subsets | 13.0 s | 8.2 s | 63% | 5.3 s | 41% |
+| 15 iterations, which is mbirtorch's default | 201 s | 125 s | 62% | 78 to 80 s | 39% to 40% |
+
+### The estimate
+
+For the estimate, we replaced the times of the kernels by those of the shared-memory kernels.  All other times are those
+of the branch.
+
+- **The number of projections.**  The nightly's VCD test projects all pixels back 5 times and forward 4 times.  Three of
+  these projections come before the first iteration, and they handle all pixels at once.  They compute the initial
+  image, its projection, and the diagonal of the Hessian.  The three iterations use 4, 16, and 64 subsets, and each
+  iteration projects all pixels once in each direction.
+- **The time of one projection.**  Without the copies and the geometry arrays, one back projection takes 1.16 s for all
+  pixels at once and 1.43 s for 128 subsets.  One forward projection takes 1.17 s and 1.19 s, including the sorting.  We
+  have not measured other numbers of subsets, so these two cases give the two ends of each range.
+- **A check.**  The same calculation with today's kernels gives 37 to 42 s for all projections of the test.  The
+  measured time is 39.9 s.
+
+### Costs
+
+- **mbirtorch would contain kernels in a second language.**  It would also keep the Triton kernels, because they are
+  needed on some computers and for the cases of the next point.  Each change of a kernel would then need two versions.
+- **The test kernels do not cover every case.**  They handle footprints of at most 3 channels and 3 rows.  They have no
+  squared weights, which the diagonal of the Hessian needs.  With the Triton kernel for this diagonal, the nightly's VCD
+  test would take about 1.7 s longer than estimated.  Multi-axis parallel beam would need its own kernels, and no test
+  kernels exist for it.  All kernels would also need a small change for the kernel order of the branch.
+- **The sorting of the pixels needs GPU memory.**  With 4 subsets, which is the smallest default number, we estimate
+  0.7 GB.  This is 3% of the peak memory of the nightly's VCD test.  With 128 subsets, we measured only 0.02 GB.  The
+  projection of the initial image handles all pixels at once, and its sorting needs 1.2 GB.  However, mbirtorch
+  estimates that the reconstruction needs 2 GB less at this moment than at its peak.  Sorting fewer views at a time
+  would reduce all these numbers.
+
+### Computers that cannot compile CUDA C++
+
+mbirtorch would compile the kernels with `torch.cuda._compile_kernel`.  This function is private, so it can change
+between PyTorch versions.  It also raises an error if it finds no CUDA installation.
+
+**A try clause solves both problems, as Greg proposed on 2026-12-26.**  If the compilation fails, mbirtorch uses the
+Triton kernel.  If Triton is not available either, it uses the torch function.  mbirtorch already chooses between Triton
+and torch in this way.  In `kernel_availability.py`, it runs each Triton kernel once in a try clause, and it compares
+the result with the torch function.  Kernels in CUDA C++ would get the same check.
+
+We would add two things to the try clause:
+
+- **A folder for the headers.**  Many computers have PyTorch but no separate CUDA installation.  The function would
+  always fail there, because it looks for the folder of the CUDA headers.  Our kernels do not use these headers, so
+  mbirtorch can name any folder.  The test kernels already do this.
+- **A line in the log.**  All kernels give the same result to within rounding, and only the time differs.  mbirtorch
+  should therefore write in its log which kernels it uses.  Today, it does not report that it uses torch instead of
+  Triton.
+
+### Recommendation
+
+We recommend merging the changed Triton kernels first.  They already give 57% to 60% of the saving that CUDA C++ would
+give in the nightly's VCD test.  mbirtorch needs them in any case, because they are the fallback.
+
+Two tests should come before the decision about CUDA C++:
+
+1. A test on an AMD GPU, because the collaborators at ORNL mostly have such GPUs.
+2. Reconstructions with the shared-memory kernels on the branch.  Measured times would then replace the estimate.
+
+Greg and Charlie can then decide whether the gain is worth a second language.
+
+## 10. Steps
+
+Greg wants no pull request before more discussion and testing (2026-12-25).
+
+### Stages
+
+The branch `claude/faster-projections` of mbirtorch builds the changes in stages.  Section 2.1 of `changes.md` lists the
+commits of each stage.
+
+| Stage | Change | State |
+|---|---|---|
+| 1 | VCD releases its array of ones | Done on 2026-12-25 |
+| 2 | The cone beam projections accept a sinogram in the kernel order | Done on 2026-12-25 |
+| 3 | VCD keeps its sinograms in the kernel order for cone beam | Done on 2026-12-25 |
+| 5 | The changed cone beam kernels | Done on 2026-12-25 |
+| 4 | Stages 2 and 3 for both parallel beam geometries | Done on 2026-12-26 |
+| 6 | The changed multi-axis kernels, and the back kernel of ordinary parallel beam | Done on 2026-12-26 |
+
+Greg approved stages 1 to 3 on 2026-12-25 and all six stages on 2026-12-26.  Stage 5 came before stage 4, because it
+brings the largest gain in the nightly's VCD test.  The two stages do not depend on each other.
+
+After each stage, mbirtorch's test suite ran on one and on two H100s.  We timed one iteration with 128 subsets and the
+nightly's VCD test, and we recorded the peak GPU memory.  From stage 3 on, we also timed the nightly's other sizes.
+
+### Reviews
+
+Greg asked for a panel that reviews the code and the documents (2026-12-26).  The reviewers were Claude agents that had
+not written the code or the documents.
+
+- **Code.**  Two reviewers checked the six stages, a third one checked the corrections, and a fourth one checked the
+  last corrections.  They found no wrong result in any tested case.  They found one index that could overflow for very
+  large detectors, more memory than today for detectors with few rows, and subclasses that could fail.  Later commits
+  correct these problems, and new tests cover them.  Section 2.1 of `changes.md` lists the commits.
+- **Documents.**  Three reviewers checked the facts, the reasoning, and the style of this plan, of `changes.md`, and of
+  two pages in `experiments/`.  We corrected what they found, and we ran the additional tests that they proposed.
+
+The reviewers also found three errors that today's version already has.  The branch does not change them, and we
+recommend a separate change:
+
+- With `compile_mode='off'`, the reconstruction of a small volume can need more memory than mbirtorch estimates.
+- The check of the memory counts some arrays wrongly that are already on a GPU.  For example, it assumes that a
+  reconstruction uses the memory of an initial volume again, but the reconstruction makes a copy of this volume.
+- `recon` fails for a sinogram that `prepare_sino_for_devices` has divided among more GPUs than there are views.
+
+### Changes after Greg's questions
+
+Greg asked two questions about the changes on 2026-12-26, and each of them led to a change.
+
+- **What prevents a batch of views that is too large for 32-bit integers?**  Only the limit of 2 GiB prevented it, and
+  no test would have failed after an increase of this limit.  The launch functions now check the size of each batch, and
+  a test checks the limit (Section 2.5 of `changes.md`).
+- **Why do prepared weights need more memory in the kernel order?**  In this order, they also have the rows of zeros.
+  Greg decided that prepared weights keep the usual order (Section 8, "Memory").
+
+The final version of the branch contains both changes.  It ran all tests on one and on two H100s.  On two GPUs, 501
+tests passed, and none was skipped.  `experiments/time_final_version.md` gives the results.
+
+### Work before the stages
+
+The first version of the changed cone beam kernels is on the branch `claude/project-thread-nmq2cq`.  Greg approved both
+kernel changes on 2026-12-25, and they were tested and timed on the same day.  This branch stays as the reference for
+stage 5.
+
+The folder of this plan had the name `faster_cone_back_projection` until 2026-12-26.  Older commits of this repository
+use that name.
+
+### Next steps
+
+1. Greg reviews the branch and the documents.  He then decides about a pull request.
+2. After a merge, measure mbirtorch's minimum sizes for several GPUs again (Section 4).  The script
+   `dev_scripts/measure_min_problem_sizes.py` does this.
+3. Before mbirtorch uses Triton 3.10, make sure that its kernels keep the fused instructions.  Such an instruction
+   multiplies and adds in one step, and Triton 3.10 will not use them by default.  The changed cone beam kernels would
+   then need 14% to 19% more instructions, and today's kernels 8% to 11% more (`experiments/time_final_version.md`).
+4. Repeat the timing on an AMD GPU, for example an MI210 of Purdue's Negishi cluster.  This step needs access to
+   Negishi.  Triton compiles an atomic addition to a loop for the MI210 and the MI250X, and to one instruction for the
+   MI300.  Forward projection may therefore be slower on the MI210 and the MI250X, with today's kernel and with the
+   changed kernel.
+5. Run the nightly's VCD test with the shared-memory kernels on the branch (Section 9).
+6. Decide about CUDA C++ (Section 9).
+
+## 11. Limits of the results
+
+- All tests ran on one GPU model, the H100, and on at most two GPUs.
+- The times after each single change, and the times of the kernels in CUDA C++, are those of one scan size on one GPU.
+- All tests of multi-axis parallel beam use an elevation of 25 degrees.
+- The nightly's sinogram consists of random numbers.  With 128 subsets, VCD enlarges rounding differences for this
+  sinogram.  After seven such iterations, the volumes of the branch and of today's version differ by 0.5% to 1.1% in
+  cone beam, by 0.5% in multi-axis parallel beam, and by 5.8% in ordinary parallel beam.  Two runs of today's version
+  differ by about the same amounts.  This test can therefore not show small errors.
+- The test kernels for back projection do not compute squared weights.
+- The changed kernels and the kernels in CUDA C++ compile for AMD GPUs, but they have not run on one.
+- In the reconstructions with the changed kernels, the GPU reached its power limit and lowered its clock at some
+  moments.  The times may therefore differ on another H100.

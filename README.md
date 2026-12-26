@@ -32,7 +32,8 @@ Every plan and survey folder has the same shape:
 
 ```
 plans/<task>/
-  plan.md          the plan of record (surveys: survey.md), starting with the status header
+  plan.md          the plan of record (surveys: survey.md), starting with the status header.
+                   A plan that also records its evidence can be named plan_and_evidence.md.
   findings/        findings pages: records of what was measured, never rewritten
   experiments/     scripts and their records.  Every experiment has a companion .md, which may
                    cover several scripts and names them; modules, tests, and app files need none.
@@ -77,6 +78,7 @@ plans/<task>/
 | Item | Status | Updated | Next step |
 |---|---|---|---|
 | [device_memory_tiers](plans/device_memory_tiers/plan.md) | ACTIVE | 2026-09-18 (stale) | Finish Increment 3 (the allocator setting in the docs, the preflight hint line, the opt-in call, the run-log line), then Increment 4, the automatic split mode. |
+| [faster_projections](plans/faster_projections/plan_and_evidence.md) | ACTIVE | 2026-12-26 | Greg reviews the branch claude/faster-projections and decides the open points at the end of Section 1. |
 | [mace4d](plans/mace4d/plan.md) | ACTIVE | 2026-09-19 (stale) | commit the staged change for decisions 13 and 17, decide the default `prox_partition_advance` from `experiments/m4d4_partition_advance.md`, finish the documentation, and record the timing. |
 | [mace_poc](plans/mace_poc/plan.md) | ACTIVE | 2026-09-18 (stale) | Move the remaining proof-of-concept functionality from experiments/drunet in the mbirtorch repository into the package, then the follow-ups of the findings page: the sigma_prox and rho sweeps and the divided-device exchange at 3D. |
 | [multi_slice_fusion](plans/multi_slice_fusion/plan.md) | ACTIVE | 2026-09-18 (stale) | Move the fusion onto mbirtorch.mace as a library function, and decide the stronger prior (0.03 or 0.04) for the unsettled ORNL run. |

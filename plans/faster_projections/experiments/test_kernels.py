@@ -1,0 +1,385 @@
+"""This module makes mbirtorch run a test kernel in place of one of its own cone beam kernels.
+
+Every kernel runs inside mbirtorch's own projection.  All kernels of one direction therefore use the same geometry
+arrays and the same batches of views.  Call ``use_kernel`` to choose the kernel of a model.
+"""
+import collections
+import contextlib
+import functools
+import os
+import types
+
+import torch
+from torch.utils import cpp_extension
+
+import mbirtorch.triton_cone as triton_cone
+import mbirtorch.triton_multiaxis as triton_multiaxis
+import mbirtorch.triton_parallel as triton_parallel
+from mbirtorch.cone_beam import _cone_horizontal_data, _cone_vertical_affine
+
+from triton_kernels import buffer_back_kernel, short_formulas_back_kernel, short_index_forward_kernel
+
+# The test kernels in Triton use the same number of warps and pipeline stages as today's kernels.
+TRITON_OPTIONS = dict(num_warps=triton_cone.CONE_BACK_NUM_WARPS, num_stages=triton_cone.CONE_BACK_NUM_STAGES)
+TRITON_FORWARD_OPTIONS = dict(num_warps=triton_cone.CONE_FWD_NUM_WARPS, num_stages=triton_cone.CONE_FWD_NUM_STAGES)
+# The sinogram copy of the short-formula kernel has this many rows of zeros on both sides.
+ROW_MARGIN = 4
+# One launch of the buffer kernel uses a buffer of at most this many bytes, or the buffer of one block of slices.
+BUFFER_LIMIT_BYTES = 400 * 10**6
+# These numbers must equal the constants with the same names in shared_memory_back.cu and shared_memory_forward.cu.
+THREADS_PER_PIXEL = 8
+ROWS_PER_LOAD = 4
+SLICES_PER_LOAD = 4
+FOLDER = os.path.dirname(os.path.abspath(__file__))
+# These options let the compiler use the short forms of the square root and the multiply-add, as Triton does.
+CUDA_OPTIONS = ('-std=c++17', '-ftz=true', '-prec-sqrt=false', '-prec-div=false', '-fmad=true')
+
+# Each entry gives the block size of one back kernel.  shared_memory_back.cu explains the numbers.  The entry 'today' is
+# mbirtorch's own kernel.
+BACK_KERNELS = {
+    'today': dict(BLOCK_P=triton_cone.CONE_BACK_BLOCK_P, BLOCK_L=triton_cone.CONE_BACK_BLOCK_L),
+    'short_formulas': dict(BLOCK_P=16, BLOCK_L=64),
+    'buffer': dict(BLOCK_P=16, BLOCK_L=64, BLOCK_W=128, ROW_ALIGN=32),
+    'shared_16x64': dict(BLOCK_P=16, BLOCK_L=64, BLOCK_W=96, ROW_ALIGN=16),
+    'shared_8x128': dict(BLOCK_P=8, BLOCK_L=128, BLOCK_W=160, ROW_ALIGN=8),
+    'shared_8x256': dict(BLOCK_P=8, BLOCK_L=256, BLOCK_W=320, ROW_ALIGN=16),
+}
+# Each entry gives the settings of one forward kernel.  triton_kernels.py and shared_memory_forward.cu explain them.
+# The values of BLOCK_K are large enough if a slice covers at least 0.888 detector rows, as in the nightly case.
+SHORT_INDEX_FORWARD = dict(BLOCK_P=triton_cone.CONE_FWD_BLOCK_P, BLOCK_R=triton_cone.CONE_FWD_BLOCK_R,
+                           PROGRAM_ROWS=1024, VIEW_GROUP=4)
+SHARED_FORWARD = dict(BLOCK_P=32, GROUP=4, BLOCK_R=1024, BLOCK_K=1160, THREADS=128, VIEW_GROUP=4, KEEP_SUMS=1, SORTED=0)
+FORWARD_KERNELS = {
+    'today': dict(BLOCK_P=triton_cone.CONE_FWD_BLOCK_P, BLOCK_R=triton_cone.CONE_FWD_BLOCK_R),
+    'triton_128_rows': {**SHORT_INDEX_FORWARD, 'PROGRAM_ROWS': triton_cone.CONE_FWD_BLOCK_R, 'VIEW_GROUP': 1},
+    'triton_all_rows': {**SHORT_INDEX_FORWARD, 'VIEW_GROUP': 1},
+    'triton_2_views': {**SHORT_INDEX_FORWARD, 'VIEW_GROUP': 2},
+    'triton_4_views': SHORT_INDEX_FORWARD,
+    'triton_8_views': {**SHORT_INDEX_FORWARD, 'VIEW_GROUP': 8},
+    'triton_16_views': {**SHORT_INDEX_FORWARD, 'VIEW_GROUP': 16},
+    'cuda': SHARED_FORWARD,
+    'cuda_512_rows': {**SHARED_FORWARD, 'BLOCK_R': 512, 'BLOCK_K': 592},
+    'cuda_1_view': {**SHARED_FORWARD, 'VIEW_GROUP': 1},
+    'cuda_no_sums': {**SHARED_FORWARD, 'KEEP_SUMS': 0},
+    'cuda_sorted': {**SHARED_FORWARD, 'SORTED': 1},
+}
+
+
+# These are the functions of mbirtorch that compute the geometry arrays, and the kernels in Triton.
+GEOMETRY_FUNCTIONS = {
+    triton_cone: ('_cone_horizontal_data', '_cone_vertical_affine'),
+    triton_multiaxis: ('_multiaxis_horizontal_data', '_multiaxis_vertical_terms'),
+    triton_parallel: ('_parallel_hfan_math',),
+}
+KERNELS = {
+    triton_cone: ('_cone_back_kernel', '_cone_forward_kernel'),
+    triton_multiaxis: ('_multiaxis_back_kernel', '_multiaxis_forward_kernel'),
+    triton_parallel: ('_parallel_back_kernel', '_parallel_forward_kernel', '_parallel_forward_sorted_kernel'),
+}
+
+
+class GpuTimer:
+    """This class adds up the GPU time of named parts of a program.
+
+    It records a CUDA event before and after each part, so it does not make the program wait for the GPU.  A part can
+    contain other parts.  The name of an inner part starts with the name of the outer part, as in 'back/kernel'.
+    """
+
+    def __init__(self):
+        self.open_parts, self.events = [], []
+
+    @contextlib.contextmanager
+    def part(self, name):
+        """This context manager measures the GPU work that starts inside its ``with`` block."""
+        if not torch.cuda.is_available():
+            yield
+            return
+        self.open_parts.append(name)
+        full_name = '/'.join(self.open_parts)
+        start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+        start.record()
+        yield
+        end.record()
+        self.open_parts.pop()
+        self.events.append((full_name, start, end))
+
+    def wrap(self, name, function):
+        """This method returns a function that runs ``function`` as the part ``name``."""
+        # With wraps, the new function has the signature of ``function``.  mbirtorch reads the signatures of the
+        # projection methods, in order to find out whether they accept the order of the kernels.
+        @functools.wraps(function)
+        def timed(*args, **kwargs):
+            with self.part(name):
+                return function(*args, **kwargs)
+        return timed
+
+    def seconds(self):
+        """This method returns a dictionary with the total time of each part since the last call of this method."""
+        if self.events:
+            torch.cuda.synchronize()
+        totals = collections.defaultdict(float)
+        for name, start, end in self.events:
+            totals[name] += start.elapsed_time(end) / 1000.0
+        self.events = []
+        return dict(totals)
+
+
+class _TimedTritonKernel:
+    """This class wraps a Triton kernel so that a GpuTimer measures every launch as the part 'kernel'."""
+
+    def __init__(self, kernel, timer):
+        self.kernel, self.timer = kernel, timer
+
+    def __getitem__(self, grid):
+        return self.timer.wrap('kernel', self.kernel[grid])
+
+
+def time_projections(model, timer):
+    """This function makes ``timer`` measure every projection of ``model`` and its parts.
+
+    The parts are 'back' and 'forward'.  Each of them contains 'geometry' for the geometry arrays and 'kernel' for the
+    kernel.  The part 'back/copy' is the copy of the sinogram.  mbirtorch 0.2.1 has no function for this copy, so the
+    part is missing there.  The part 'forward/order' is the sorting of the pixels by one of the test kernels.
+    mbirtorch's own forward kernel for ordinary parallel beam also sorts the pixels, but it has no function for this.
+    """
+    model.sparse_back_project = timer.wrap('back', model.sparse_back_project)
+    model.sparse_forward_project = timer.wrap('forward', model.sparse_forward_project)
+    for module, names in GEOMETRY_FUNCTIONS.items():
+        for name in names:
+            setattr(module, name, timer.wrap('geometry', getattr(module, name)))
+    for module, names in KERNELS.items():
+        for name in names:
+            setattr(module, name, _TimedTritonKernel(getattr(module, name), timer))
+    if hasattr(triton_cone, '_channels_first_copy'):
+        triton_cone._channels_first_copy = timer.wrap('copy', triton_cone._channels_first_copy)
+
+
+def use_kernel(model, name, timer):
+    """This function makes ``model`` use the kernel ``name`` for every later projection.
+
+    ``name`` is a key of BACK_KERNELS or FORWARD_KERNELS.  These kernels are for cone beam only.  The projections in the
+    other direction use mbirtorch's own kernel.  For any other name, and for 'today', both directions use mbirtorch's
+    own kernels.  ``timer`` is a GpuTimer that measures the parts of a projection with a test kernel.
+    """
+    forward_function, back_function = type(model)._view_batch_bodies(model)
+    if name != 'today' and name in BACK_KERNELS:
+        back_function = _back_function(name, timer)
+    if name != 'today' and name in FORWARD_KERNELS:
+        forward_function = _forward_function(name, timer)
+    model._view_batch_bodies = lambda: (forward_function, back_function)
+    model.create_projectors()
+
+
+def use_rows_of_zeros(first_row, multiple):
+    """This function changes the number of rows of zeros that mbirtorch stores around the detector rows of a sinogram.
+
+    Each channel then has ``first_row`` rows of zeros before the first detector row.  The number of rows that it stores
+    is a multiple of ``multiple``.  The function needs the version of mbirtorch with stage 5.
+    """
+    from mbirtorch.projectors import KernelOrder
+    from mbirtorch._utils import padded_kernel_width
+
+    class OtherOrder(KernelOrder):
+        def __init__(self, num_rows, num_channels, row_margin):
+            super().__init__(num_rows, num_channels, row_margin)
+            # The forward kernel computes a multiple of 16 rows.  The back kernel reads row_margin rows after the last
+            # detector row.
+            needed_rows = first_row + max(padded_kernel_width(num_rows), num_rows + row_margin)
+            self.first_row, self.stored_rows = first_row, -(-needed_rows // multiple) * multiple
+
+    triton_cone.KernelOrder = OtherOrder
+
+
+def _back_function(name, timer):
+    """This function returns a function that back projects one batch of views with the test kernel ``name``.
+
+    The returned function has the arguments and the output of ``_cone_back_view_batch_triton``.
+    """
+    launch = {'short_formulas': _launch_short_formulas, 'buffer': _launch_buffer}.get(name, _launch_shared_memory_back)
+
+    def back_view_batch(sino_batch, pixel_indices, view_params_batch, coeff_power=1, slice_start=0,
+                        band_slices=None, plan=None, accumulate_into=None, **a):
+        assert coeff_power == 1, 'The test kernels do not compute squared weights.'
+        assert (a['det_channel_radius'], a['det_row_radius']) == (1, 1), 'The test kernels need tap radius 1.'
+        band_len = int(a['num_slices'] if band_slices is None else band_slices)
+        batch = _batch(pixel_indices, view_params_batch, band_len, slice_start, a, timer)
+        batch.sino, batch.out, batch.accumulate = sino_batch, accumulate_into, accumulate_into is not None
+        if batch.out is None:
+            batch.out = torch.empty((batch.num_pixels, batch.band_len), dtype=torch.float32, device=sino_batch.device)
+        launch(batch, BACK_KERNELS[name], timer)
+        return batch.out
+
+    return _with_attributes_of(triton_cone._cone_back_view_batch_triton, back_view_batch)
+
+
+def _forward_function(name, timer):
+    """This function returns a function that forward projects one batch of views with the test kernel ``name``.
+
+    The returned function has the arguments and the output of ``_cone_forward_view_batch_triton``.
+    """
+    launch = _launch_shared_memory_forward if name.startswith('cuda') else _launch_short_index_forward
+
+    def forward_view_batch(values, pixel_indices, view_params_batch, slice_start=0, plan=None, **a):
+        assert (a['det_channel_radius'], a['vox_slice_radius']) == (1, 1), 'The test kernels need tap radius 1.'
+        batch = _batch(pixel_indices, view_params_batch, values.shape[1], slice_start, a, timer)
+        batch.values = values.contiguous()
+        out = launch(batch, FORWARD_KERNELS[name], timer)           # The shape is (views, channels, rows).
+        return out[:, :, :batch.num_rows].permute(0, 2, 1)
+
+    return _with_attributes_of(triton_cone._cone_forward_view_batch_triton, forward_view_batch)
+
+
+def _with_attributes_of(today, function):
+    """This function gives ``function`` the attributes of today's function that mbirtorch reads.
+
+    mbirtorch then uses the same batches of views for the test kernel as for today's kernel.
+    """
+    for attribute in ('_mbirtorch_no_compile', '_adds_into_output', '_view_batch_cost', '_view_peak_bytes'):
+        if hasattr(today, attribute):
+            setattr(function, attribute, getattr(today, attribute))
+    return function
+
+
+def _batch(pixel_indices, view_params, band_len, slice_start, a, timer):
+    """This function returns an object with the arguments that every kernel needs for one batch of views."""
+    with timer.part('geometry'):
+        geometry = _geometry_arrays(pixel_indices, view_params, a)
+    return types.SimpleNamespace(
+        geometry=geometry, num_views=len(view_params), num_pixels=len(pixel_indices), num_rows=int(a['num_rows_r']),
+        num_channels=int(a['num_channels']), band_len=band_len, slice_start=int(slice_start),
+        scalars=(float(a['delta_voxel_slice']), (int(a['num_slices']) - 1) / 2.0,
+                 1.0 / float(a['source_detector_dist'])))
+
+
+def _geometry_arrays(pixel_indices, view_params, a):
+    """This function returns the eight geometry arrays that every back kernel reads."""
+    n_p, centers, w_p_c, weight_scale, pixel_mag, elevation_mag = _cone_horizontal_data(
+        pixel_indices, view_params[:, 0], a['num_recon_rows'], a['num_recon_cols'], a['num_channels'],
+        a['delta_voxel'], a['delta_voxel_row'], a['delta_det_channel'], a['det_channel_offset'],
+        a['magnification'], a['source_detector_dist'], a['use_curved_detector'])
+    m0, w_p_r, z_offset = _cone_vertical_affine(
+        pixel_mag, view_params[:, 1], a['num_slices'], a['delta_voxel_slice'], a['delta_det_row'],
+        a['det_row_offset'], a['recon_slice_offset'], a['num_rows_r'])
+    return [t.contiguous() for t in (n_p, centers, w_p_c, weight_scale, m0, w_p_r, elevation_mag, z_offset)]
+
+
+def _channels_first_copy(sino, row_stride, margin=0):
+    """This function returns a copy of the views with shape (views, channels, row_stride).
+
+    Detector row 0 is at index ``margin`` of the last axis.  The entries outside the detector are zero.
+    """
+    num_views, num_rows, num_channels = sino.shape
+    copy = torch.empty((num_views, num_channels, row_stride), dtype=sino.dtype, device=sino.device)
+    copy[:, :, :margin] = 0
+    copy[:, :, margin + num_rows:] = 0
+    copy[:, :, margin:margin + num_rows] = sino.permute(0, 2, 1)
+    return copy
+
+
+def _blocks(extent, block):
+    """This function returns the number of blocks that cover ``extent``."""
+    return -(-extent // block)
+
+
+def _launch_short_formulas(b, tile, timer):
+    row_stride = b.num_rows + 2 * ROW_MARGIN
+    with timer.part('copy'):
+        copy = _channels_first_copy(b.sino, row_stride, ROW_MARGIN)
+    grid = (_blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L']))
+    with timer.part('kernel'):
+        short_formulas_back_kernel[grid](
+            *b.geometry, copy.view(-1)[ROW_MARGIN:], b.out, b.num_views, b.num_pixels, b.num_channels,
+            float(b.num_rows), row_stride, b.band_len, b.slice_start, b.num_channels * row_stride, *b.scalars,
+            ACCUMULATE=b.accumulate, ROW_MARGIN=ROW_MARGIN, **tile, **TRITON_OPTIONS)
+
+
+def _launch_buffer(b, tile, timer):
+    row_stride = tile['ROW_ALIGN'] * _blocks(b.num_rows, tile['ROW_ALIGN'])
+    with timer.part('copy'):
+        copy = _channels_first_copy(b.sino, row_stride)
+    p_blocks, l_blocks = _blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L'])
+    block_values = p_blocks * tile['BLOCK_P'] * tile['BLOCK_W']          # the buffer size for one block of slices
+    step = min(l_blocks, max(1, BUFFER_LIMIT_BYTES // (4 * block_values)))
+    buffer = torch.empty(step * block_values, dtype=torch.float32, device=b.sino.device)
+    for first in range(0, l_blocks, step):
+        with timer.part('kernel'):
+            buffer_back_kernel[(p_blocks, min(step, l_blocks - first))](
+                *b.geometry, copy, b.out, buffer, b.num_views, b.num_pixels, b.num_channels, b.num_rows, row_stride,
+                b.band_len, b.slice_start, first, b.num_channels * row_stride, *b.scalars,
+                ACCUMULATE=b.accumulate, **tile, **TRITON_OPTIONS)
+
+
+def _launch_shared_memory_back(b, tile, timer):
+    row_stride = ROWS_PER_LOAD * _blocks(b.num_rows, ROWS_PER_LOAD)
+    with timer.part('copy'):
+        copy = _channels_first_copy(b.sino, row_stride)
+    kernel = compile_shared_memory_kernel('shared_memory_back', tuple(tile.items()))
+    grid = (_blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L']), 1)
+    with timer.part('kernel'):
+        kernel(grid=grid, block=(tile['BLOCK_P'] * THREADS_PER_PIXEL, 1, 1),
+               args=[*b.geometry, copy, b.out, b.num_views, b.num_pixels, b.num_channels, row_stride, b.band_len,
+                     b.slice_start, *b.scalars, int(b.accumulate)])
+
+
+def _forward_grid(b, tile, block_rows):
+    """This function returns the grid of a forward kernel.  The blocks of VIEW_GROUP views are next to each other."""
+    group = tile['VIEW_GROUP']
+    return _blocks(b.num_pixels, tile['BLOCK_P']) * group, _blocks(b.num_rows, block_rows), _blocks(b.num_views, group)
+
+
+def _launch_short_index_forward(b, tile, timer):
+    out = torch.zeros((b.num_views, b.num_channels, b.num_rows), dtype=torch.float32, device=b.values.device)
+    # At these center slices, every slice of a footprint is outside the range of slices.
+    lowest, highest = b.slice_start - 2.0, b.slice_start + b.band_len + 1.0
+    with timer.part('kernel'):
+        short_index_forward_kernel[_forward_grid(b, tile, tile['PROGRAM_ROWS'])](
+            *b.geometry, b.values, out, b.num_views, b.num_pixels, b.num_channels, b.num_rows, b.band_len,
+            b.slice_start, b.num_channels * b.num_rows, *b.scalars, lowest, highest, DET_CHANNEL_RADIUS=1,
+            VOX_SLICE_RADIUS=1, **tile, **TRITON_FORWARD_OPTIONS)
+    return out
+
+
+def _launch_shared_memory_forward(b, tile, timer):
+    # The kernel reads SLICES_PER_LOAD slices at once, so the number of slices must be a multiple of it.
+    band_len = SLICES_PER_LOAD * _blocks(b.band_len, SLICES_PER_LOAD)
+    values = torch.nn.functional.pad(b.values, (0, band_len - b.band_len)) if band_len > b.band_len else b.values
+    grid = _forward_grid(b, tile, tile['BLOCK_R'])
+    row_stride = grid[1] * tile['BLOCK_R']
+    out = torch.zeros((b.num_views, b.num_channels, row_stride), dtype=torch.float32, device=values.device)
+    order = centers = b.geometry[1]                         # The kernel ignores the order if SORTED is 0.
+    if tile['SORTED']:
+        with timer.part('order'):                           # 16-bit integers are faster to sort than 32-bit integers.
+            order = torch.argsort(centers.short(), dim=1).int()
+    kernel = compile_shared_memory_kernel('shared_memory_forward', tuple(tile.items()))
+    with timer.part('kernel'):
+        kernel(grid=grid, block=(tile['THREADS'], 1, 1),
+               args=[*b.geometry, order, values, out, b.num_views, b.num_pixels, b.num_channels, row_stride, band_len,
+                     b.slice_start, *b.scalars])
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def compile_shared_memory_kernel(name, tile):
+    """This function compiles a CUDA C++ kernel for the current GPU with the compiler inside PyTorch.
+
+    ``name`` is the name of the kernel, which is also the name of its source file.  ``tile`` holds the (name, value)
+    pairs of one entry of BACK_KERNELS or FORWARD_KERNELS.  The result launches the kernel.
+    """
+    source, options = shared_memory_source(name, tile)
+    return torch.cuda._compile_kernel(source, name, nvcc_options=options)
+
+
+def shared_memory_source(name, tile):
+    """This function returns the source of a CUDA C++ kernel and the compiler options for its settings."""
+    # PyTorch adds the header folder of a CUDA installation to the compile command, and it raises an error if it
+    # finds no installation.  The kernels include no header of CUDA, so any folder satisfies PyTorch.
+    if cpp_extension.CUDA_HOME is None:
+        cpp_extension.CUDA_HOME = FOLDER
+    with open(cuda_source_path(name)) as f:
+        source = f.read()
+    return source, [*CUDA_OPTIONS, f'-I{FOLDER}', *(f'-D{key}={value}' for key, value in tile)]
+
+
+def cuda_source_path(name):
+    """This function returns the path of the source file of a CUDA C++ kernel."""
+    return os.path.join(FOLDER, f'{name}.cu')
