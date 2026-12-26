@@ -62,11 +62,17 @@ ADJACENT_SLICES = {'adjacent_8x256_8_warps': (8, 256, 8), 'adjacent_8x256_8_warp
 ROWS_TOGETHER = {'rows_together_8x256_8_warps': (8, 256, 8), 'rows_together_8x256_8_warps_no_masks': (8, 256, 8),
                  'rows_together_8x256_4_warps': (8, 256, 4), 'rows_together_4x512_4_warps': (4, 512, 4),
                  'rows_together_4x512_4_warps_no_masks': (4, 512, 4), 'rows_together_8x512_8_warps': (8, 512, 8)}
+# These versions combine a back kernel of the two lists above with the add instruction in forward projection.
+COMBINATIONS = {f'{name}_add_instruction': (name, 'final_add_instruction')
+                for name in (*ADJACENT_SLICES, *ROWS_TOGETHER)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
-           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER, 'final_shared_memory')}}
+           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER, *COMBINATIONS,
+                                           'final_shared_memory')}}
+# This back kernel in Triton is the fastest one on an MI210.
+FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
@@ -154,11 +160,13 @@ EXPERIMENTS = {
                                for kernel in ('final', *BACK_BLOCKS, *ADJACENT_SLICES, 'final')],
     'final_cone_back_row_order': [(kernel, 'back_vcd')
                                   for kernel in ('final', 'adjacent_8x256_8_warps', *ROWS_TOGETHER)],
+    # In the version final_shared_memory, both kernels are the C++ kernels of test_kernels.KERNEL_PAIRS.
+    'final_cone_changed_kernels': [
+        *((kernel, workload) for workload in ('iteration', 'recon')
+          for kernel in ('final', FASTEST_BACK, f'{FASTEST_BACK}_add_instruction', 'final_shared_memory')),
+        *((kernel, 'recon_unweighted') for kernel in (f'{FASTEST_BACK}_add_instruction', 'final_shared_memory'))],
     'final_multiaxis_back_masks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                                    for kernel in ('final', 'final_no_masks', 'final')],
-    # In the version final_shared_memory, both kernels are the C++ kernels of test_kernels.KERNEL_PAIRS.
-    'final_cone_shared_memory': [(kernel, workload) for workload in ('iteration', 'recon', 'recon_unweighted')
-                                 for kernel in ('final', 'final_shared_memory')],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -283,7 +291,8 @@ def measure(experiment, kernel, workload_name, folder, label):
     assert torch.cuda.is_available(), 'NOT ON GPU'
     assert mbirtorch.__file__.startswith(os.environ['PYTHONPATH']), f'wrong mbirtorch: {mbirtorch.__file__}'
     print('library under test:', mbirtorch.__file__, flush=True)
-    change_mbirtorch(kernel)
+    for version in COMBINATIONS.get(kernel, (kernel,)):
+        change_mbirtorch(version)
     first_gpu = torch.cuda.get_device_properties(0)
     if experiment in SIZES:
         use_size(*SIZES[experiment])
