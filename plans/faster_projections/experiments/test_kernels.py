@@ -230,14 +230,14 @@ def use_adjacent_slices(columns, slices, warps):
 
 
 def remove_load_masks():
-    """This function makes the back kernels for cone beam read the sinogram without a mask.
+    """This function makes the back kernels for cone beam and multi-axis parallel beam read the sinogram without a mask.
 
     The mask excludes the pixel columns and slices of a block that are not in the output.  A read does not need it,
     because the kernels limit the channel and the row of every tap to the memory of the sinogram.  The mask that the
     kernels use when they write the output stays.  Call this function before the first projection and before
-    ``use_adjacent_slices``.  It needs the version of mbirtorch with stage 5.
+    ``use_adjacent_slices``.  It needs the version of mbirtorch with stage 6.
     """
-    for kernel in (triton_cone._cone_back_kernel, adjacent_slices_back_kernel):
+    for kernel in (triton_cone._cone_back_kernel, triton_multiaxis._multiaxis_back_kernel, adjacent_slices_back_kernel):
         source, changes = re.subn(r'(FIRST_ROW \+ tr\)),\s*mask=tile_mask, other=0\.0\)', r'\1)', kernel.src)
         assert changes == 1, 'The kernel has another form than expected.'
         kernel._unsafe_update_src(source)

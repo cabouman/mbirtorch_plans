@@ -148,6 +148,8 @@ EXPERIMENTS = {
                                    *((kernel, 'recon') for kernel in ('final', 'final_add_instruction'))],
     'final_cone_back_blocks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                                for kernel in ('final', *BACK_BLOCKS, *ADJACENT_SLICES, 'final')],
+    'final_multiaxis_back_masks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
+                                   for kernel in ('final', 'final_no_masks', 'final')],
     # In the version final_shared_memory, both kernels are the C++ kernels of test_kernels.KERNEL_PAIRS.
     'final_cone_shared_memory': [(kernel, workload) for workload in ('iteration', 'recon', 'recon_unweighted')
                                  for kernel in ('final', 'final_shared_memory')],
@@ -167,6 +169,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'stage_6_parallel': 'parallel', 'stage_6_multiaxis_parallel': 'multiaxis_parallel',
               'stage_6_parallel_back_kernel': 'parallel', 'stage_6_multiaxis_kernels': 'multiaxis_parallel',
               'final_parallel': 'parallel', 'final_multiaxis_parallel': 'multiaxis_parallel',
+              'final_multiaxis_back_masks': 'multiaxis_parallel',
               'final_parallel_back_kernel': 'parallel', 'few_rows_parallel': 'parallel',
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
