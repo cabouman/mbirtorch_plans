@@ -64,6 +64,8 @@ BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128',
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
 VIEW_GROUP_KERNELS = ('triton_2_views', 'triton_4_views', 'triton_8_views', 'triton_16_views')
+SHARED_BACK_KERNELS = ('shared_16x64', 'shared_8x128', 'shared_8x256')
+SHARED_FORWARD_KERNELS = ('cuda', 'cuda_sorted')
 VERSIONS_IN_VCD = ('today', 'equal_batches', 'stage_5')
 # Stage 5 is the version before stage 4.  Its kernels for parallel beam are today's kernels.
 STAGE_4_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
@@ -97,6 +99,10 @@ EXPERIMENTS = {
                        ('today', 'recon'), ('changes_1_2_3', 'recon')],
     'forward_kernels': [(kernel, workload) for workload in ('forward_all', 'forward_vcd')
                         for kernel in ('today', *FORWARD_TEST_KERNELS, 'today')],
+    'shared_memory_kernels': [*((kernel, workload) for workload in ('back_vcd', 'back_all')
+                                for kernel in ('today', *SHARED_BACK_KERNELS)),
+                              *((kernel, workload) for workload in ('forward_vcd', 'forward_all')
+                                for kernel in ('today', *SHARED_FORWARD_KERNELS))],
     'changed_forward_kernel': [*((kernel, workload) for workload in ('forward_all', 'forward_vcd')
                                  for kernel in ('today', *FORWARD_CHANGES, 'today')),
                                *((kernel, 'forward_all') for kernel in VIEW_GROUP_KERNELS),
