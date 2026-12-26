@@ -15,13 +15,14 @@ today's version, and do mbirtorch's tests pass?
 
 ## Method
 
-The final version contains all six stages and the corrections after the reviews of the code.  Section 2.1 of
-`changes.md` lists its commits.  The case and the workloads are those of `time_stages.md` and `time_parallel_beam.md`.
+The final version contains all six stages, the corrections after the reviews of the code, and two changes that followed
+from Greg's questions.  Section 2.1 of `changes.md` lists its commits.  The case and the workloads are those of
+`time_stages.md` and `time_parallel_beam.md`.
 
 | Version | Name in the scripts | Commit |
 |---|---|---|
 | Today's version | `today` | ae82c8f |
-| The final version | `final` | 7fe8ee0 |
+| The final version | `final` | 80f6144 |
 
 | Job | GPUs | Commit | Content |
 |---|---|---|---|
@@ -32,13 +33,21 @@ The final version contains all six stages and the corrections after the reviews 
 | 21420672 | 1 | 7fe8ee0 | The effect of rounding on a detector with 16 rows |
 | 21420673 | 1 | 7fe8ee0 | The reconstructions of the first two jobs and mbirtorch's test suite, with Triton 3.9.0 |
 | 21423456 | 1 | ae82c8f | Two runs of today's version in both parallel beam geometries, with Triton 3.9.0 |
+| 21427015 | 1 | 80f6144 | mbirtorch's test suite, and the reconstructions in cone beam again |
+| 21427038 | 2 | 80f6144 | mbirtorch's test suite |
 
-The first three jobs used earlier commits, but their results also hold for the final version.  Commit c1c8f27 changes
-only the back kernel of ordinary parallel beam.  The later commits change no kernel.  They change only the conditions
-for the kernel order, the check of the GPU memory, the tests, and the documentation.
+The last two jobs ran the final version.  The jobs before them ran earlier commits, but their results also hold for the
+final version.  Commit c1c8f27 changes only the back kernel of ordinary parallel beam.  The later commits do not change
+what the kernels compute.  They change the conditions for the kernel order, the check of the GPU memory, the order of
+prepared weights, the tests, and the documentation.  They also add a check of the batch size before each start of a
+kernel.  The reconstructions on this page do not use prepared weights.
 
-All jobs used torch 2.14.1+cu132.  The last two jobs used Triton 3.9.0, and all others used Triton 3.8.0.  The files are
-in `results/`, and each file name starts with `h100_job_` and the number of the job.
+Job 21427015 repeated the reconstructions in cone beam.  Its times differ from those of job 21412800 by at most 0.3%,
+and its peak GPU memory is the same.  In the workload `iteration`, the volumes of the two versions differ by 1.1%, and
+by 0.5% in job 21412800.  This difference changes from run to run, because VCD enlarges rounding differences there.
+
+All jobs used torch 2.14.1+cu132.  Jobs 21420673 and 21423456 used Triton 3.9.0, and all others used Triton 3.8.0.  The
+files are in `results/`, and each file name starts with `h100_job_` and the number of the job.
 
 A GB is 10^9 bytes, and an MB is 2^20 bytes, as in the nightly.
 
@@ -100,8 +109,8 @@ For `iteration`, the volumes are compared after seven iterations with 128 subset
   5.7% in ordinary parallel beam.  The final version differs from today's by about the same amounts.
 - **The GPU reached its power limit in the VCD test.**  Its clock then fell from 1980 MHz at some moments.  The lowest
   clock was 1695 MHz in cone beam and 1635 MHz in ordinary parallel beam.
-- **mbirtorch's tests pass.**  With commit ff0c7d6 on one GPU, 444 tests passed.  The other 31 tests were skipped,
-  because they need two GPUs.  Job 21418696 ran all tests with the final version.
+- **mbirtorch's tests pass.**  With the final version on one GPU, 470 tests passed (job 21427015).  The other 31 tests
+  were skipped, because they need two GPUs.
 
 ## Measured scans
 
@@ -202,7 +211,7 @@ Triton 3.9.0 and the same version of PyTorch.  The times are in seconds.
   parallel beam.  Two runs of today's version differ by 5.9e-6 and 6.5e-7 (job 21423456).
 - **The workload `iteration` cannot show small errors here either.**  In ordinary parallel beam, the volumes of the two
   versions differ by 10% of the largest value, and two runs of today's version differ by 7%.
-- **mbirtorch's tests pass.**  With the final version on one GPU, 459 tests passed.  The other 31 tests were skipped,
+- **mbirtorch's tests pass.**  With commit 7fe8ee0 on one GPU, 459 tests passed.  The other 31 tests were skipped,
   because they need two GPUs.
 
 **Triton 3.10 will change a default that concerns all kernels.**  A fused instruction multiplies two values and adds a
@@ -260,7 +269,8 @@ pixels.  Today's version ran in the same job.  The times are in milliseconds.
   multi-axis parallel beam, because some of its sample values change by rounding.  Only the smallest size in multi-axis
   parallel beam gets no warning.  The nightly also reports that the second GPU helps less at two middle sizes in
   multi-axis parallel beam.
-- **mbirtorch's tests pass.**  On two GPUs, 490 tests passed, and no test was skipped.
+- **mbirtorch's tests pass.**  With the final version on two GPUs, 501 tests passed, and no test was skipped
+  (job 21427038).
 
 ## How to run it
 
@@ -277,4 +287,6 @@ sbatch --time=00:20:00 $S few_rows_rounding
 sbatch --time=01:30:00 --gpus-per-node=2 --cpus-per-task=28 $S tests:final nightly_cone_cells:final \
     nightly_parallel_cells:final nightly_multiaxis_parallel_cells:final
 PYTHON_FOLDER=<environment> sbatch --time=01:30:00 $S final_cone final_multiaxis_parallel final_parallel tests:final
+sbatch --time=01:00:00 $S tests:final final_cone
+sbatch --time=00:30:00 --gpus-per-node=2 --cpus-per-task=28 $S tests:final
 ```

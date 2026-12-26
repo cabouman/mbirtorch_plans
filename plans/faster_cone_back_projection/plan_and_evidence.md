@@ -46,7 +46,6 @@ These decisions are open:
 | Decision | Our recommendation | Section |
 |---|---|---|
 | Merge the branch? | Yes, after the review by Greg and Charlie | 10 |
-| How should `prepare_sino_for_devices` store the weights? | In the usual order, because a run that fits in the memory today then still fits | 8, "Memory" |
 | Write kernels in CUDA C++? | Decide after the merge, and after a test on an AMD GPU.  Such kernels would reduce the time of the cone beam test on one GPU to 14 to 17 s (estimated). | 9 |
 | Correct three errors that today's version already has? | Yes, in a separate change | 10 |
 
@@ -483,9 +482,8 @@ other.
   order does not matter there.
 - **The other steps of a reconstruction** see the usual shape.  PyTorch can describe the same memory with another shape,
   and this needs no copy.  Every sinogram that mbirtorch returns has the usual shape.
-- **MACE** calls `prepare_sino_for_devices` once.  On the branch, this function stores the weights in the kernel order.
-  The repeated calls of `prox_map` find these weights and do not copy them.  The part "Memory" below discusses this
-  choice.
+- **MACE** calls `prepare_sino_for_devices` once.  This function places the weights on the GPUs in the usual order, as
+  today.  Each call of `prox_map` copies them into the kernel order once.  The part "Memory" below explains this choice.
 - **A restart** can use a saved error sinogram, as before.  If an earlier run made it on the same GPU, VCD continues
   with the same memory.
 - **The two back projections before the loop** still use the usual order.  They compute the initial image and the
@@ -527,28 +525,29 @@ free.
 - **There are few views on each GPU.**  If a GPU has at most 128 views, all of them are in one batch, and the kernel
   order saves no memory.  For example, a cone beam scan with 100 views, 208 rows, and 160 channels has a peak of 162 MB
   instead of 145 MB.  An MB is 2^20 bytes here, as in the nightly.  We calculated these numbers on a CPU.
-- **The weights are already on the GPU in the usual order.**  VCD must copy them once, and both copies stay in GPU
-  memory.
+- **The weights are already on the GPU.**  This is the case for weights from `prepare_sino_for_devices`.  VCD copies
+  them into the kernel order once, and both copies are in GPU memory until the reconstruction ends.
 
 **mbirtorch's estimate of the peak is still higher than the measured peak.**  For cone beam with weights, the estimate
 is 23.9 GB on one GPU, and the measured peak is 22.6 GB.  The estimate still counts the copies of a batch of views in
 the VCD loop.
 
-**Greg decides how `prepare_sino_for_devices` stores the weights.**  This function places the weights on the GPUs before
-the first reconstruction.  The branch stores them in the kernel order, as we proposed on 2026-12-25.  The review of the
-code then showed a disadvantage.  The rows of zeros stay in memory even if a later reconstruction must use the usual
-order.  The table compares the two ways to store the weights:
+**The function `prepare_sino_for_devices` stores the weights in the usual order.**  This function places the weights on
+the GPUs before the first reconstruction.  An earlier version of the branch stored them in the kernel order, as we
+proposed on 2026-12-25.  The review of the code then showed a disadvantage.  In the kernel order, the weights need
+memory for the rows of zeros, because VCD multiplies them by the error sinogram value by value.  This memory stays in
+use even if a later reconstruction must use the usual order.  Greg therefore chose the usual order on 2026-12-26.  The
+table compares the two ways to store the weights:
 
-| | In the kernel order (branch) | In the usual order (as today) |
+| | In the usual order (branch) | In the kernel order (earlier version) |
 |---|---|---|
-| Copies | None | One copy in each call of `recon` or `prox_map`, which takes about 9 ms in the nightly case |
-| Memory of the weights | For cone beam, 3% more than today with 1008 detector rows, and 25% more with 128 rows | As today |
-| Additional memory during a call | None | One copy of the weights.  If this memory is not free, VCD keeps the usual order |
-| A run that fits in the memory today | It can fail if the weights of several scans fill a GPU, for example in MACE with several time frames on one GPU | It still fits |
+| Copies | One copy in each call of `recon` or `prox_map`, which takes about 9 ms in the nightly case | None |
+| Memory of the weights | As today | For cone beam, 3% more than today with 1008 detector rows, and 25% more with 128 rows |
+| Additional memory during a call | One copy of the weights.  If this memory is not free, VCD keeps the usual order | None |
+| A run that fits in the memory today | It still fits | It can fail if the weights of several scans fill a GPU, for example in MACE with several time frames on one GPU |
 
-We recommend the usual order.  The copy takes almost no time, and Greg's rule is that everything that runs today must
-still run after a change.  This change restores today's code of the function.  It is written and tested on a CPU, but it
-is not on the branch.
+The copy takes almost no time.  The usual order also follows Greg's rule that everything that runs today must still run
+after a change.
 
 ### The number of rows of zeros
 
@@ -641,9 +640,6 @@ not written the code or the documents.
 - **Documents.**  Three reviewers checked the facts, the reasoning, and the style of this plan, of `changes.md`, and of
   two pages in `experiments/`.  We corrected what they found, and we ran the additional tests that they proposed.
 
-The final version of the branch then ran all tests on two H100s (490 passed, none skipped).
-`experiments/time_final_version.md` gives the results.
-
 The reviewers also found three errors that today's version already has.  The branch does not change them, and we
 recommend a separate change:
 
@@ -651,6 +647,19 @@ recommend a separate change:
 - The check of the memory counts some arrays wrongly that are already on a GPU.  For example, it assumes that a
   reconstruction uses the memory of an initial volume again, but the reconstruction makes a copy of this volume.
 - `recon` fails for a sinogram that `prepare_sino_for_devices` has divided among more GPUs than there are views.
+
+### Changes after Greg's questions
+
+Greg asked two questions about the changes on 2026-12-26, and each of them led to a change.
+
+- **What prevents a batch of views that is too large for 32-bit integers?**  Only the limit of 2 GiB prevented it, and
+  no test would have failed after an increase of this limit.  The launch functions now check the size of each batch, and
+  a test checks the limit (Section 2.5 of `changes.md`).
+- **Why do prepared weights need more memory in the kernel order?**  In this order, they also have the rows of zeros.
+  Greg decided that prepared weights keep the usual order (Section 8, "Memory").
+
+The final version of the branch contains both changes.  It ran all tests on one and on two H100s.  On two GPUs, 501
+tests passed, and none was skipped.  `experiments/time_final_version.md` gives the results.
 
 ### Work before the stages
 
@@ -660,8 +669,7 @@ stage 5.
 
 ### Next steps
 
-1. Greg reviews the branch and the documents.  He decides how `prepare_sino_for_devices` stores the weights (Section 8,
-   "Memory"), and then about a pull request.
+1. Greg reviews the branch and the documents.  He then decides about a pull request.
 2. After a merge, measure mbirtorch's minimum sizes for several GPUs again (Section 4).  The script
    `dev_scripts/measure_min_problem_sizes.py` does this.
 3. Before mbirtorch uses Triton 3.10, make sure that its kernels keep the fused instructions.  Such an instruction
@@ -679,9 +687,9 @@ stage 5.
 - The times after each single change, and the times of the kernels in CUDA C++, are those of one scan size on one GPU.
 - All tests of multi-axis parallel beam use an elevation of 25 degrees.
 - The nightly's sinogram consists of random numbers.  With 128 subsets, VCD enlarges rounding differences for this
-  sinogram.  After seven such iterations, the volumes of the branch and of today's version differ by 0.5% in cone beam
-  and multi-axis parallel beam, and by 5.8% in ordinary parallel beam.  Two runs of today's version differ by about the
-  same amounts.  This test can therefore not show small errors.
+  sinogram.  After seven such iterations, the volumes of the branch and of today's version differ by 0.5% to 1.1% in
+  cone beam, by 0.5% in multi-axis parallel beam, and by 5.8% in ordinary parallel beam.  Two runs of today's version
+  differ by about the same amounts.  This test can therefore not show small errors.
 - The test kernels for back projection do not compute squared weights.
 - The changed kernels and the kernels in CUDA C++ compile for AMD GPUs, but they have not run on one.
 - In the reconstructions with the changed kernels, the GPU reached its power limit and lowered its clock at some

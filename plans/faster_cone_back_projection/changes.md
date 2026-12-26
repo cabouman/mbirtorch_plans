@@ -121,8 +121,13 @@ voxel.  It computes 3 addresses, one for each channel, and it reads the neighbor
 
 **Back change 3: 32-bit indices.**  Today, the kernel computes the positions of the views and the channels in memory
 with 64-bit integers, which need more instructions.  After the change, the kernels of cone beam and multi-axis parallel
-beam compute them with 32-bit integers.  These integers are large enough, because mbirtorch limits the arrays of one
-batch of views to 2 GiB.  A limit above 8 GiB would need 64-bit integers again.
+beam compute them with 32-bit integers.
+
+**The 32-bit integers are large enough for one batch of views.**  They can count the values of an array of 8 GiB, and
+mbirtorch limits the arrays of a batch to 2 GiB.  The constant `VIEW_BATCH_TRANSIENT_BUDGET_BYTES` in `projectors.py`
+holds this limit, and no other place sets it.  It can rise to 6.4 GiB, for example for GPUs with more memory.  It cannot
+rise to 8 GiB, because it does not count the rows of zeros in the output of a forward projection.  These rows can add up
+to 25%.  If a batch is too large, the launch functions raise an error (Section 2.5).
 
 **We removed back change 3 from ordinary parallel beam.**  A batch of views can cover more values there than a 32-bit
 integer can count, so the positions of the views need 64-bit integers.  Only the positions inside a view could use
@@ -196,10 +201,10 @@ first batch of views.  The geometry arrays of the first batch then need memory i
 twice.  Today, it holds the first projection while it computes the second one.  On the branch, it frees the first
 projection before it computes the second one.
 
-**Prepared weights need slightly more memory.**  The function `prepare_sino_for_devices` places the weights on the GPUs
-before the first reconstruction.  On the branch, it stores them in the kernel order, so that no reconstruction needs to
-copy them.  In cone beam, the rows of zeros add 3% to the weights for 1008 detector rows and 25% for 128 rows.  The part
-"Memory" in Section 8 of `plan_and_evidence.md` compares this choice with the usual order.
+**Prepared weights keep the usual order.**  The function `prepare_sino_for_devices` places the weights on the GPUs
+before the first reconstruction.  It stores them in the usual order, so they need the same memory as today.  Each
+reconstruction then copies them into the kernel order once.  If the GPUs have too little free memory for this copy, VCD
+keeps the usual order.  The part "Memory" in Section 8 of `plan_and_evidence.md` explains this choice.
 
 ## 2. Code changes
 
@@ -238,13 +243,20 @@ These commits remove the changes that saved too little time, and they correct wh
 | a2c325a | Ordinary parallel beam: 64-bit indices for the views again (Section 1.4) |
 | f7f5ed8 | VCD keeps the usual order for few detector rows or little memory (Sections 2.2 and 2.4) |
 | 1ec2a70 | VCD with the positivity constraint frees a projection earlier (Section 2.6) |
-| 3a6bc9d | VCD passes `kernel_order` only if it is not None, and prepared weights are copied to the host faster |
+| 3a6bc9d | VCD passes `kernel_order` only if it is not None |
 | ff0c7d6 | VCD keeps the usual order for a subclass without the parameter `kernel_order` (Section 2.4) |
 | e54eb29 | More tests, and a paragraph about the kernel order in the documentation |
 | 62cdead, c1c8f27 | Ordinary parallel beam: 32-bit indices inside a view, added and removed again (Section 1.4) |
 | 33a0a50 | VCD checks the memory for the kernel order more exactly, and it keeps the usual order for more kinds of subclasses (Sections 2.4 and 2.6) |
 | 3c0a19e | VCD keeps the usual order for two more kinds of replaced methods, and it runs again for a geometry that replaces both projection methods (Section 2.4) |
 | 7fe8ee0 | The check of the memory also finds the caller's arrays if the model uses one GPU (Section 2.6) |
+
+Two more commits follow from Greg's questions about the changes:
+
+| Commits | Content |
+|---|---|
+| ed32dcd | The launch functions of cone beam and multi-axis parallel beam check the size of each batch of views (Section 2.5) |
+| 80f6144 | Prepared weights keep the usual order (Section 2.4) |
 
 These files change:
 
@@ -257,6 +269,7 @@ These files change:
 | `mbirtorch/triton_parallel.py` | The back kernel and the launch functions of ordinary parallel beam |
 | `mbirtorch/_memory_estimate.py` | The estimate of the peak GPU memory (Section 2.6) |
 | `mbirtorch/_sharding.py` | A small function that applies another function to the array of each GPU |
+| `mbirtorch/_utils.py` | The check of the size of a batch of views |
 | `docs/source/dev_adding_geometry.rst` | A paragraph about the kernel order |
 | `tests/` | New tests (Section 2.7) |
 
@@ -490,16 +503,9 @@ so VCD needs no copy here:
 +            fwd = _sharding.on_each_tensor(kernel_order.usual_view, fwd)
 ```
 
-**The weights are copied once.**  The function `prepare_sino_for_devices` stores the weights in the kernel order and
-returns their tensor view with the usual shape.  MACE calls this function once and then calls `prox_map` many times.
-Each call of `prox_map` finds the weights behind the tensor view and makes no copy.
-
-```diff
--        return sino, self._shard_sinogram(weights)
-+        kernel_order = self._vcd_kernel_order(weights=weights)
-+        _, weights = self._sinogram_for_vcd(self._shard_sinogram(weights), kernel_order)
-+        return sino, weights
-```
+**Each reconstruction copies prepared weights once.**  The function `prepare_sino_for_devices` has the same code as
+today, so it places the weights on the GPUs in the usual order.  MACE calls this function once and then calls `prox_map`
+many times.  In each call, `_sinogram_for_vcd` copies the weights into the kernel order.
 
 ### 2.5 The kernels
 
@@ -561,6 +567,29 @@ output.  The output can hold the whole volume, and a volume of about 1400 x 1400
 32-bit integer can count.  The kernel computes this position once for each batch of views, so it costs almost no time.
 
 The back kernel of ordinary parallel beam keeps its 64-bit integers.
+
+**The launch functions check the size of each batch of views.**  The largest arrays of a batch are the sinogram and the
+geometry arrays.  A geometry array has one value for each view and pixel column.  The function `check_int32_indices`
+raises an error if one of these arrays has too many values for 32-bit integers:
+
+```python
+MAX_BATCH_VALUES = 2**31 - 1
+
+def check_int32_indices(num_views, num_pixels, view_values):
+    num_values = int(num_views) * max(int(num_pixels), int(view_values))
+    if num_values > MAX_BATCH_VALUES:
+        raise ValueError(
+...
+```
+
+The four launch functions of cone beam and multi-axis parallel beam call it before they start the kernel.  The first of
+these lines is in the back projection, and the second one is in the forward projection:
+
+```diff
++    check_int32_indices(num_views, num_pixels, num_channels * kernel_order.stored_rows)
+     ...
++    check_int32_indices(num_views, num_pixels, out_view_stride)
+```
 
 #### Back change 4: no reads for channels with zero weight
 
@@ -749,11 +778,13 @@ The branch adds tests to mbirtorch's test suite.
 
 - **The kernel order** (`tests/test_vcd_sinograms.py`).  The tests compare projections and reconstructions in both
   orders, for all three geometries and on one and two GPUs.  Other tests count the copies of the VCD loop.  The loop
-  makes none, and a restart from saved arrays makes none either.
+  makes none.  A restart does not copy the saved error sinogram, and it copies prepared weights once.
 - **The choice of the order** (the same file).  VCD keeps the usual order for few detector rows, for little memory on
   one of the GPUs, and if one of the six methods in Section 2.4 is replaced.  VCD also runs for a geometry without
-  projection kernels of its own.  Other tests change the free memory between the preparation of the weights and the
-  reconstruction.
+  projection kernels of its own.  Another test checks that prepared weights need no more memory than today.
+- **The 32-bit indices** (the same file).  One test fails if someone raises the limit of a batch above 6.4 GiB.  Another
+  test allows fewer values in a batch and expects an error from each of the four launch functions.  These tests need no
+  GPU.
 - **The back kernels** (`tests/test_triton_cone.py`, `tests/test_triton_multiaxis.py`, and
   `tests/test_triton_parallel.py`).  In the new tests, the volume extends past the detector rows or the detector
   channels at both ends.  One test uses a batch of views with more than 2^31 values.
