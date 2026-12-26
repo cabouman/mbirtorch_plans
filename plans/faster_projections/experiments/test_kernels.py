@@ -194,10 +194,10 @@ def use_rows_of_zeros(first_row, multiple):
 def use_add_instruction():
     """This function makes Triton compile an atomic addition to one instruction for an MI210 or an MI250X.
 
-    These GPUs have such an instruction, but it gives wrong results in memory that the GPU and the CPU can use at the same
-    time.  Triton does not know the kind of memory, so it uses a loop.  PyTorch stores the arrays in ordinary GPU memory,
-    where the instruction gives the right result.  This function therefore marks every atomic addition as valid.  Call it
-    before the first kernel is compiled.
+    These GPUs have such an instruction, but it gives wrong results in memory that the GPU and the CPU can use at the
+    same time.  Triton does not know the kind of memory, so it uses a loop.  PyTorch stores the arrays in ordinary GPU
+    memory, where the instruction gives the right result.  This function therefore marks every atomic addition as valid.
+    Call it before the first kernel is compiled.
     """
     from triton import knobs
     from triton.backends.amd.compiler import HIPBackend
