@@ -59,7 +59,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
-           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES)}}
+           **{name: '80f6144' for name in (*BACK_BLOCKS, *ADJACENT_SLICES)}, 'final_shared_memory': '80f6144'}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
@@ -145,6 +145,9 @@ EXPERIMENTS = {
                                    *((kernel, 'recon') for kernel in ('final', 'final_add_instruction'))],
     'final_cone_back_blocks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                                for kernel in ('final', *BACK_BLOCKS, *ADJACENT_SLICES, 'final')],
+    # In the version final_shared_memory, both kernels are the C++ kernels of test_kernels.KERNEL_PAIRS.
+    'final_cone_shared_memory': [(kernel, workload) for workload in ('iteration', 'recon', 'recon_unweighted')
+                                 for kernel in ('final', 'final_shared_memory')],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],

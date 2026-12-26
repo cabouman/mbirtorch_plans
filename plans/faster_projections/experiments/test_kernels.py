@@ -68,6 +68,8 @@ FORWARD_KERNELS = {
     'cuda_no_sums': {**SHARED_FORWARD, 'KEEP_SUMS': 0},
     'cuda_sorted': {**SHARED_FORWARD, 'SORTED': 1},
 }
+# Each entry gives a back kernel and a forward kernel that a reconstruction uses together.
+KERNEL_PAIRS = {'final_shared_memory': ('shared_8x128', 'cuda_sorted')}
 
 
 # These are the functions of mbirtorch that compute the geometry arrays, and the kernels in Triton.
@@ -162,15 +164,17 @@ def time_projections(model, timer):
 def use_kernel(model, name, timer):
     """This function makes ``model`` use the kernel ``name`` for every later projection.
 
-    ``name`` is a key of BACK_KERNELS or FORWARD_KERNELS.  These kernels are for cone beam only.  The projections in the
-    other direction use mbirtorch's own kernel.  For any other name, and for 'today', both directions use mbirtorch's
-    own kernels.  ``timer`` is a GpuTimer that measures the parts of a projection with a test kernel.
+    ``name`` is a key of BACK_KERNELS, FORWARD_KERNELS, or KERNEL_PAIRS.  These kernels are for cone beam only.  With a
+    key of the first two, the projections in the other direction use mbirtorch's own kernel.  For any other name, and
+    for 'today', both directions use mbirtorch's own kernels.  ``timer`` is a GpuTimer that measures the parts of a
+    projection with a test kernel.
     """
     forward_function, back_function = type(model)._view_batch_bodies(model)
-    if name != 'today' and name in BACK_KERNELS:
-        back_function = _back_function(name, timer)
-    if name != 'today' and name in FORWARD_KERNELS:
-        forward_function = _forward_function(name, timer)
+    back_name, forward_name = KERNEL_PAIRS.get(name, (name, name))
+    if back_name != 'today' and back_name in BACK_KERNELS:
+        back_function = _back_function(back_name, timer)
+    if forward_name != 'today' and forward_name in FORWARD_KERNELS:
+        forward_function = _forward_function(forward_name, timer)
     model._view_batch_bodies = lambda: (forward_function, back_function)
     model.create_projectors()
 
@@ -251,16 +255,23 @@ def use_add_instruction():
 def _back_function(name, timer):
     """This function returns a function that back projects one batch of views with the test kernel ``name``.
 
-    The returned function has the arguments and the output of ``_cone_back_view_batch_triton``.
+    The returned function has the arguments and the output of ``_cone_back_view_batch_triton``.  The test kernels do
+    not compute squared weights, so mbirtorch's own kernel computes them.
     """
     launch = {'short_formulas': _launch_short_formulas, 'buffer': _launch_buffer}.get(name, _launch_shared_memory_back)
 
     def back_view_batch(sino_batch, pixel_indices, view_params_batch, coeff_power=1, slice_start=0,
-                        band_slices=None, plan=None, accumulate_into=None, **a):
-        assert coeff_power == 1, 'The test kernels do not compute squared weights.'
+                        band_slices=None, plan=None, accumulate_into=None, kernel_order=None, **a):
+        if coeff_power != 1:
+            order = {} if kernel_order is None else {'kernel_order': kernel_order}
+            return triton_cone._cone_back_view_batch_triton(
+                sino_batch, pixel_indices, view_params_batch, coeff_power=coeff_power, slice_start=slice_start,
+                band_slices=band_slices, plan=plan, accumulate_into=accumulate_into, **order, **a)
+        assert kernel_order is None or name.startswith('shared'), 'This test kernel needs the usual order.'
         assert (a['det_channel_radius'], a['det_row_radius']) == (1, 1), 'The test kernels need tap radius 1.'
         band_len = int(a['num_slices'] if band_slices is None else band_slices)
         batch = _batch(pixel_indices, view_params_batch, band_len, slice_start, a, timer)
+        batch.kernel_order = kernel_order
         batch.sino, batch.out, batch.accumulate = sino_batch, accumulate_into, accumulate_into is not None
         if batch.out is None:
             batch.out = torch.empty((batch.num_pixels, batch.band_len), dtype=torch.float32, device=sino_batch.device)
@@ -277,12 +288,14 @@ def _forward_function(name, timer):
     """
     launch = _launch_shared_memory_forward if name.startswith('cuda') else _launch_short_index_forward
 
-    def forward_view_batch(values, pixel_indices, view_params_batch, slice_start=0, plan=None, **a):
+    def forward_view_batch(values, pixel_indices, view_params_batch, slice_start=0, plan=None, accumulate_into=None,
+                           kernel_order=None, **a):
+        assert kernel_order is None or name.startswith('cuda'), 'This test kernel needs the usual order.'
         assert (a['det_channel_radius'], a['vox_slice_radius']) == (1, 1), 'The test kernels need tap radius 1.'
         batch = _batch(pixel_indices, view_params_batch, values.shape[1], slice_start, a, timer)
-        batch.values = values.contiguous()
+        batch.values, batch.out, batch.kernel_order = values.contiguous(), accumulate_into, kernel_order
         out = launch(batch, FORWARD_KERNELS[name], timer)           # The shape is (views, channels, rows).
-        return out[:, :, :batch.num_rows].permute(0, 2, 1)
+        return out if kernel_order is not None else out[:, :, :batch.num_rows].permute(0, 2, 1)
 
     return _with_attributes_of(triton_cone._cone_forward_view_batch_triton, forward_view_batch)
 
@@ -292,7 +305,8 @@ def _with_attributes_of(today, function):
 
     mbirtorch then uses the same batches of views for the test kernel as for today's kernel.
     """
-    for attribute in ('_mbirtorch_no_compile', '_adds_into_output', '_view_batch_cost', '_view_peak_bytes'):
+    for attribute in ('_mbirtorch_no_compile', '_adds_into_output', '_kernel_order', '_view_batch_cost',
+                      '_view_peak_bytes'):
         if hasattr(today, attribute):
             setattr(function, attribute, getattr(today, attribute))
     return function
@@ -368,14 +382,20 @@ def _launch_buffer(b, tile, timer):
 
 
 def _launch_shared_memory_back(b, tile, timer):
-    row_stride = ROWS_PER_LOAD * _blocks(b.num_rows, ROWS_PER_LOAD)
-    with timer.part('copy'):
-        copy = _channels_first_copy(b.sino, row_stride)
+    if b.kernel_order is None:
+        row_stride = ROWS_PER_LOAD * _blocks(b.num_rows, ROWS_PER_LOAD)
+        with timer.part('copy'):
+            sino = _channels_first_copy(b.sino, row_stride)
+    else:
+        # The kernel handles every stored row like a detector row.  The fifth geometry array, m0, holds a row position,
+        # so the first detector row must be added to it.
+        sino, row_stride = b.sino, b.kernel_order.stored_rows
+        b.geometry[4] = b.geometry[4] + b.kernel_order.first_row
     kernel = compile_shared_memory_kernel('shared_memory_back', tuple(tile.items()))
     grid = (_blocks(b.num_pixels, tile['BLOCK_P']), _blocks(b.band_len, tile['BLOCK_L']), 1)
     with timer.part('kernel'):
         kernel(grid=grid, block=(tile['BLOCK_P'] * THREADS_PER_PIXEL, 1, 1),
-               args=[*b.geometry, copy, b.out, b.num_views, b.num_pixels, b.num_channels, row_stride, b.band_len,
+               args=[*b.geometry, sino, b.out, b.num_views, b.num_pixels, b.num_channels, row_stride, b.band_len,
                      b.slice_start, *b.scalars, int(b.accumulate)])
 
 
@@ -402,8 +422,12 @@ def _launch_shared_memory_forward(b, tile, timer):
     band_len = SLICES_PER_LOAD * _blocks(b.band_len, SLICES_PER_LOAD)
     values = torch.nn.functional.pad(b.values, (0, band_len - b.band_len)) if band_len > b.band_len else b.values
     grid = _forward_grid(b, tile, tile['BLOCK_R'])
-    row_stride = grid[1] * tile['BLOCK_R']
-    out = torch.zeros((b.num_views, b.num_channels, row_stride), dtype=torch.float32, device=values.device)
+    computed_rows = row_stride = grid[1] * tile['BLOCK_R']
+    if b.kernel_order is None:
+        out = torch.zeros((b.num_views, b.num_channels, row_stride), dtype=torch.float32, device=values.device)
+    else:
+        out, row_stride = b.out[:, :, b.kernel_order.first_row:], b.kernel_order.stored_rows
+        assert computed_rows <= out.shape[2], 'The kernel computes more rows than the kernel order stores.'
     order = centers = b.geometry[1]                         # The kernel ignores the order if SORTED is 0.
     if tile['SORTED']:
         with timer.part('order'):                           # 16-bit integers are faster to sort than 32-bit integers.
@@ -413,6 +437,8 @@ def _launch_shared_memory_forward(b, tile, timer):
         kernel(grid=grid, block=(tile['THREADS'], 1, 1),
                args=[*b.geometry, order, values, out, b.num_views, b.num_pixels, b.num_channels, row_stride, band_len,
                      b.slice_start, *b.scalars])
+    if b.kernel_order is not None:
+        out[:, :, b.num_rows:computed_rows] = 0             # These rows must hold zeros in the kernel order.
     return out
 
 
