@@ -291,9 +291,11 @@ def measure(experiment, kernel, workload_name, folder, label):
     first_gpu = torch.cuda.get_device_properties(0)
     if experiment in SIZES:
         use_size(*SIZES[experiment])
-    model, timer = nightly_model(GEOMETRIES.get(experiment, 'cone')), GpuTimer()
+    geometry, timer = GEOMETRIES.get(experiment, 'cone'), GpuTimer()
+    model = nightly_model(geometry)
     gpus = range(2 if workload_name.endswith(TWO_GPUS) else 1)
     model.configure_devices(num_devices=len(gpus))
+    check_triton_kernels(model, geometry)
     use_kernel(model, kernel, timer)
     if len(gpus) == 1:                          # The timer cannot separate the parts of work on two GPUs.
         time_projections(model, timer)
@@ -344,6 +346,20 @@ def measure(experiment, kernel, workload_name, folder, label):
               **clock.summary, **details}
     with open(os.path.join(folder, f'record_{label}.json'), 'w') as f:
         json.dump(record, f)
+
+
+def check_triton_kernels(model, geometry):
+    """This function raises an error if mbirtorch does not use its Triton kernels for ``model``.
+
+    mbirtorch checks each kernel before the first projection.  If a kernel does not compile, or if its values are
+    wrong, mbirtorch uses its slower torch code and gives no message.
+    """
+    from mbirtorch import kernel_availability
+    for direction in ('back', 'forward'):
+        check = getattr(kernel_availability, f'{geometry.removesuffix("_parallel")}_{direction}_kernel_usable')
+        usable, reason = check(model)
+        print(reason, flush=True)
+        assert usable, reason
 
 
 def on_amd_gpu():
