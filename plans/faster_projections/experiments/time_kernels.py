@@ -28,8 +28,8 @@ import time
 # multi-axis parallel beam.  Then follows the back kernel of ordinary parallel beam.  In its last two commits, the back
 # kernels of cone beam and of multi-axis parallel beam skip the channels with zero weight.  The commits after stage 6
 # undo these two changes and change 2 of the back kernel of ordinary parallel beam.  They also contain change 3 of this
-# kernel, which a later commit undoes, and the corrections from the reviews of the code.  The version final is the
-# last of them.  Two commits follow the tests on an MI210.  The first, adjacent_slices, changes the back kernels for cone
+# kernel, which a later commit undoes, and the corrections from the reviews of the code.  The version final is the last
+# of them.  Two commits follow the tests on an MI210.  The first, adjacent_slices, changes the back kernels for cone
 # beam and multi-axis parallel beam again.  The second, both_changes, changes all forward kernels for this GPU.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
