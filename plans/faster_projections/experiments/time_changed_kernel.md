@@ -103,5 +103,5 @@ from there.  The clone of mbirtorch must contain the branch, and its checked-out
 
 ```bash
 git -C mbirtorch fetch origin claude/project-thread-nmq2cq && git -C mbirtorch checkout 1fc1051
-sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh changed_kernel tests
+sbatch mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh changed_kernel tests
 ```

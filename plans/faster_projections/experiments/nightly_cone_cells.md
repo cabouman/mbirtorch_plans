@@ -80,6 +80,6 @@ from there.  The clone of mbirtorch must contain both commits.
 ```bash
 git clone https://github.com/cabouman/mbirtorch_metrics.git
 git -C mbirtorch fetch origin claude/project-thread-nmq2cq && git -C mbirtorch checkout 3a0cc02
-S=mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+S=mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh
 sbatch --gpus-per-node=2 --cpus-per-task=28 $S nightly_cone_cells:forward_with_stop
 ```

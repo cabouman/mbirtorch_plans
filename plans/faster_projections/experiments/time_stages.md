@@ -297,7 +297,7 @@ from there.  `time_parallel_beam.md` lists the job that measured the middle size
 ```bash
 git clone https://github.com/cabouman/mbirtorch_metrics.git
 git -C mbirtorch fetch origin claude/faster-projections
-S=mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+S=mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh
 sbatch $S stages
 sbatch $S tests:stage_1 tests:stage_2 tests:stage_3
 sbatch --gpus-per-node=2 --cpus-per-task=28 $S stages_on_two_gpus nightly_cone_cells:stage_3

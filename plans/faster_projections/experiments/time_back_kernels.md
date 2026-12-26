@@ -107,7 +107,7 @@ job.
 mkdir -p /scratch/gautschi/$USER/cone_back_kernels && cd /scratch/gautschi/$USER/cone_back_kernels
 git clone https://github.com/cabouman/mbirtorch.git && git -C mbirtorch checkout ae82c8f
 git clone --branch claude/project-thread-nmq2cq https://github.com/cabouman/mbirtorch_plans.git
-sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh test_kernels
+sbatch mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh test_kernels
 ```
 
 The log is `cone_kernels-<job>.log` in that folder.  It ends with the table of results.  The folder

@@ -279,7 +279,7 @@ commands in that folder.  Replace `<scan file>` by the path of a preprocessed sc
 Python environment with Triton 3.9.
 
 ```bash
-S=mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+S=mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh
 sbatch --time=01:30:00 $S final_parallel_back_kernel tests:final final_multiaxis_parallel final_cone final_parallel
 sbatch --time=01:30:00 $S few_rows_cone few_rows_multiaxis_parallel few_rows_parallel \
     "measured_cone_scan:<scan file>" "measured_parallel_scan:<scan file>"

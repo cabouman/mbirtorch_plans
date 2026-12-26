@@ -142,7 +142,7 @@ The first two commands of the last section of `time_back_kernels.md` create the 
 from there.
 
 ```bash
-sbatch mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh forward_kernels
+sbatch mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh forward_kernels
 ```
 
 ## Checks without a GPU

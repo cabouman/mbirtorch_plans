@@ -222,7 +222,7 @@ The last sections of `time_back_kernels.md` and `time_stages.md` show how to cre
 commands submit the jobs in that folder.
 
 ```bash
-S=mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+S=mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh
 sbatch --time=01:30:00 $S middle_size_back middle_size_forward stage_4_parallel stage_4_multiaxis_parallel tests:stage_4
 sbatch --time=01:30:00 --gpus-per-node=2 --cpus-per-task=28 $S nightly_parallel_cells:stage_4 \
     nightly_multiaxis_parallel_cells:stage_4 tests:stage_4

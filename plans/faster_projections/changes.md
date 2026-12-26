@@ -165,10 +165,11 @@ for all rows.  After the change, one program computes all detector rows in a loo
 geometry arrays once.
 
 **Forward change 4: programs of 4 views run at about the same time.**  The GPU starts the programs in the order of their
-numbers.  Today, successive programs compute different pixel columns of the same view.  When mbirtorch projects all
-pixels at once, the kernel therefore reads the whole volume from GPU memory for each view.  After the change, 4
-successive programs compute the same pixel columns in 4 different views.  They read nearly the same voxels, so the L2
-cache of the GPU can serve many of the reads.
+numbers.  Today, successive programs compute different pixel columns of the same view.  If the L2 cache of the GPU
+cannot hold the voxels of all these pixel columns, the kernel reads them from GPU memory again for each view.  In the
+nightly case, this happens for all pixels at once and for 4 subsets, for example.  After the change, 4 successive
+programs compute the same pixel columns in 4 different views.  They read nearly the same voxels, so the L2 cache can
+serve many of the reads.
 
 **Forward change 5: fewer slices in multi-axis parallel beam.**  In the nightly case, the kernel reads 5 slices for each
 detector row, although at most 3 of them have a nonzero weight.  The other 2 slices are a margin against rounding errors

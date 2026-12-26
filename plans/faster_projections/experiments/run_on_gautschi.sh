@@ -21,7 +21,7 @@
 
 ROOT=/scratch/gautschi/$USER/cone_back_kernels
 PLANS=${PLANS:-$ROOT/mbirtorch_plans}
-EXPERIMENTS=$PLANS/plans/faster_cone_back_projection/experiments
+EXPERIMENTS=$PLANS/plans/faster_projections/experiments
 OUT=$ROOT/results_$SLURM_JOB_ID
 
 source ~/load_conda_cuda.sh

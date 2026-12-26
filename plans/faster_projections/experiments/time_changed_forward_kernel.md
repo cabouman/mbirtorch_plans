@@ -108,10 +108,10 @@ additions.  The kernel time stays the same for `forward_all`, and it falls by 4%
 the number of atomic additions stays the same.  The kernel time falls by 20% for `forward_all` and by 18% for
 `forward_vcd`.
 
-**The order of the programs matters only when all pixels are projected at once.**  Change 4 then saves another 17% of
-the kernel time.  The GPU memory is busy 13% of the time instead of 35%, because the L2 cache serves more of the reads.
-For VCD subsets, change 4 makes the kernel 2% slower.  A subset has few pixel columns, and the L2 cache can already
-hold them.
+**The order of the programs matters if the L2 cache cannot hold the voxels that one projection reads.**  This is the case
+for `forward_all`, and change 4 then saves another 17% of the kernel time.  The GPU memory is busy 13% of the time
+instead of 35%, because the L2 cache serves more of the reads.  For `forward_vcd`, change 4 makes the kernel 2% slower.
+A subset has few pixel columns there, and the L2 cache can already hold them.
 
 **Groups of 4 views are a good choice.**  Groups of 8 views take almost the same time, and groups of 2 or 16 views are
 slower.
@@ -132,7 +132,7 @@ from there.  The clone of mbirtorch must contain the branch, and its checked-out
 
 ```bash
 git -C mbirtorch fetch origin claude/project-thread-nmq2cq && git -C mbirtorch checkout 3a0cc02
-S=mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh
+S=mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh
 sbatch $S changed_forward_kernel tests
 sbatch $S forward_programs_without_view tests
 sbatch --gpus-per-node=2 --cpus-per-task=28 $S tests/test_kernels_sharded.py
