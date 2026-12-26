@@ -7,9 +7,12 @@ Status: run on 2026-12-26 on H100s of gautschi.
 How much time and GPU memory do stages 4 and 6 of Section 10 of `plan_and_evidence.md` save in the two parallel beam
 geometries?
 
-After stage 4, VCD stores its sinograms in the order of the kernels.  This saves about 2 s in each iteration with 128
-subsets, in both geometries.  Stage 6 changes the kernels.  In multi-axis parallel beam, the nightly's VCD test then
-takes 25.0 s instead of 43.4 s on one H100.  In ordinary parallel beam, it takes 12.9 s instead of 14.9 s.
+- **Time after stage 4.**  VCD stores its sinograms in the kernel order.  This saves about 2 s in each iteration with
+  128 subsets, in both geometries.
+- **Time after stage 6.**  This stage changes the kernels.  In multi-axis parallel beam, the nightly's VCD test takes
+  25.0 s instead of 43.4 s on one H100.  In ordinary parallel beam, it takes 12.9 s instead of 14.9 s.
+- **Memory.**  On one H100, the peak GPU memory of this test falls by 0.3 GB in multi-axis parallel beam and by 0.7 GB
+  in ordinary parallel beam.  Without weights, it falls by 3.1 GB and by 3.5 GB.
 
 After stage 6, we removed some changes of the back kernels again, and a review of the code led to more corrections.
 `time_final_version.md` gives the times of the final version.
@@ -25,7 +28,7 @@ The table lists the versions.  `changes.md` explains the changes, and it uses th
 |---|---|---|
 | Today's version | `today` | ae82c8f |
 | Stage 5, which has today's kernels for parallel beam | `stage_5` | fa8992f |
-| Stage 4: VCD stores its sinograms in the order of the kernels | `stage_4` | 5d3ec9c |
+| Stage 4: VCD stores its sinograms in the kernel order | `stage_4` | 5d3ec9c |
 | Multi-axis parallel beam, back change 1 | `multiaxis_back_change_1` | 3e0acab |
 | back changes 1 and 2 | `multiaxis_back_changes_1_2` | 2f2e2c8 |
 | back changes 1 to 3 | `multiaxis_back_changes_1_to_3` | 8e61ef6 |
@@ -62,7 +65,7 @@ All jobs used torch 2.14.1+cu132 and Triton 3.8.0.  A GB is 10^9 bytes, and an M
 | Back projection | 5.49 | 4.44 | 2.30 | 1.24 |
 | Forward projection | 5.83 | 4.83 | 2.86 | 1.78 |
 | Everything else | 1.58 | 1.58 | 1.58 | 1.58 |
-| Total | 12.90 and 12.90 | 10.85 | 6.74 and 6.74 | 4.61 |
+| Total | 12.90 and 12.90 | 10.84 | 6.74 and 6.73 | 4.60 |
 
 **The nightly's VCD test, on one GPU.**  `recon` has weights, and `recon_unweighted` has none.
 
@@ -106,8 +109,8 @@ All jobs used torch 2.14.1+cu132 and Triton 3.8.0.  A GB is 10^9 bytes, and an M
 | Ordinary | 1024 x 1008 x 992 | 2 | 8.3 s | 7.2 s | 11,468 MB | 10,977 MB |
 
 - **The nightly's own comparison reports no change for both geometries.**
-- **The projections of all pixels do not change.**  The back projections are identical, and the sums of the forward
-  projections differ by at most 1.3e-7 of their value.
+- **The projections of all pixels change at most by rounding.**  The back projections are identical, and the sums of the
+  forward projections differ by at most 1.3e-7 of their value.
 
 ## Results of stage 6: the effect of each change
 
@@ -117,7 +120,7 @@ partition.  The version of stage 4 ran first and last.
 
 **Multi-axis parallel beam, back projection.**
 
-| Version | All pixels | Kernel | 128 subsets | Kernels |
+| Version | All pixels | All pixels, kernel only | 128 subsets | 128 subsets, kernels only |
 |---|---|---|---|---|
 | Stage 4 | 4.15 and 4.15 | 4.10 and 4.10 | 5.46 and 5.51 | 4.23 and 4.26 |
 | Back change 1 | 3.65 | 3.60 | 5.06 | 3.76 |
@@ -126,18 +129,18 @@ partition.  The version of stage 4 ran first and last.
 
 **Multi-axis parallel beam, forward projection.**
 
-| Version | All pixels | Kernel | 128 subsets | Kernels |
+| Version | All pixels | All pixels, kernel only | 128 subsets | 128 subsets, kernels only |
 |---|---|---|---|---|
 | Stage 4 | 4.82 and 4.83 | 4.77 and 4.78 | 5.84 and 5.84 | 4.36 and 4.36 |
 | Forward change 1 | 4.70 | 4.65 | 5.00 | 3.53 |
 | Forward changes 1 and 2 | 3.45 | 3.40 | 4.45 | 2.98 |
-| Forward changes 1 to 3 | 2.82 | 2.77 | 3.94 | 2.45 |
+| Forward changes 1 to 3 | 2.82 | 2.77 | 3.93 | 2.45 |
 | Forward changes 1 to 4 | 2.59 | 2.54 | 3.95 | 2.48 |
 | Forward changes 1 to 5 | 2.23 | 2.18 | 3.70 | 2.22 |
 
 **Ordinary parallel beam, back projection.**
 
-| Version | All pixels | Kernel | 128 subsets | Kernels |
+| Version | All pixels | All pixels, kernel only | 128 subsets | 128 subsets, kernels only |
 |---|---|---|---|---|
 | Stage 4 | 0.755 and 0.759 | 0.719 and 0.724 | 2.31 and 2.30 | 1.14 and 1.14 |
 | Back change 4 | 0.636 | 0.601 | 1.92 | 0.76 |
@@ -153,7 +156,7 @@ partition.  The version of stage 4 ran first and last.
 ## Changes that we removed
 
 Four more changes of the back kernels reduce the number of instructions, but they save no time or very little.  We
-removed them, and the code is now shorter.  The table gives the time of the whole projection in seconds, without and
+removed them, and the code became shorter.  The table gives the time of the whole projection in seconds, without and
 with each change.
 
 | Kernel | Change | All pixels, without | All pixels, with | 128 subsets, without | 128 subsets, with |
@@ -163,21 +166,22 @@ with each change.
 | Cone beam | Back change 4 | 2.94 and 2.92 | 2.98 | 4.64 and 4.66 | 4.86 |
 | Multi-axis parallel beam | Back change 4 | 2.61 | 2.46 | 4.51 | 4.56 |
 
-**The second and the last change help one test and harm the other.**  In multi-axis parallel beam, back change 4 would
-save about 0.8 s in the nightly's VCD test, whose first two iterations have large subsets.  Each later iteration would
-take 0.05 s longer.  A reconstruction with 15 iterations would therefore gain only about 0.2 s of about 119 s.  Without
-the change, the back kernels of cone beam and multi-axis parallel beam keep the same structure.
+**The second and the last change make one of the two projections faster and the other slower.**  In multi-axis parallel
+beam, back change 4 would save about 0.8 s in the nightly's VCD test, whose first two iterations have large subsets.
+Each later iteration would take 0.05 s longer.  A reconstruction with 15 iterations would therefore gain only about 0.2
+s of about 119 s.  Without the change, the back kernels of cone beam and multi-axis parallel beam keep the same
+structure.
 
 **The first change could also give a wrong result.**  In ordinary parallel beam, a batch of views can cover more values
 than a 32-bit integer can count.  By default, this happens only for a detector with more than 4096 x 4096 pixels on at
-least 5 GPUs.  A reviewer of the code found this error.
+least 5 GPUs.  A Claude agent that reviewed the code found this error.
 
 `count_parallel_kernels.md` explains why these changes did not help.
 
 ## Results of stage 6: reconstructions
 
-The times are in seconds.  The kernels are those of commit c34050b, which contains the three changes that we removed
-later.
+The times are in seconds.  The kernels are those of commit c34050b.  This commit contains three of the four changes that
+we removed later.
 
 **One iteration with 128 subsets, on one GPU.**
 
@@ -192,7 +196,7 @@ later.
 
 | Test | Multi-axis, today | Multi-axis, stage 4 | Multi-axis, stage 6 | Ordinary, today | Ordinary, stage 4 | Ordinary, stage 6 |
 |---|---|---|---|---|---|---|
-| `recon` | 43.44 | 42.11 | 25.05 | 14.91 | 13.29 | 12.86 |
+| `recon` | 43.44 | 42.11 | 25.05 | 14.90 | 13.29 | 12.86 |
 | `recon_unweighted` | 42.64 | not measured | 24.23 | 14.00 | not measured | 12.01 |
 
 **Peak GPU memory in GB, on one GPU.**
@@ -207,7 +211,6 @@ later.
   2.9e-5 in multi-axis parallel beam and 2.3e-6 in ordinary parallel beam.
 - **In multi-axis parallel beam, the changed kernels need rows of zeros.**  The peak is therefore 0.4 GB higher than
   after stage 4, but it is still lower than today's.
-
 - **mbirtorch's tests pass.**  On two GPUs, 389 tests passed with stage 6, and no test was skipped.
 
 **The nightly's VCD test on two GPUs** takes 13.4 s instead of 23.6 s in multi-axis parallel beam.  In ordinary parallel
@@ -215,8 +218,8 @@ beam, it takes 7.2 s instead of 8.2 s.  The files of job 21409897 contain the re
 
 ## How to run it
 
-The last section of `time_stages.md` lists the commands that create the folder.  These commands submit the jobs from
-there.
+The last sections of `time_back_kernels.md` and `time_stages.md` show how to create the folder on gautschi.  These
+commands submit the jobs in that folder.
 
 ```bash
 S=mbirtorch_plans/plans/faster_cone_back_projection/experiments/run_on_gautschi.sh

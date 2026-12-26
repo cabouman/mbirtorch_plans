@@ -10,15 +10,18 @@ numbers in this document refer to the branch.
 
 The changes rest on two ideas:
 
-- **VCD stores its sinograms in the order that the kernels need.**  The projections in the VCD loop then need no copies.
-- **The kernels do less work for the same result.**  They compute fewer memory indices, and most of them skip the
-  detector channels that have zero weight.
+- **VCD stores its sinograms in the order that the kernels need.**  We call it the kernel order.  The projections in the
+  VCD loop then need no copies.
+- **The kernels do less work for the same result.**  They compute fewer memory indices, and three of the six kernels
+  skip the detector channels that have zero weight.
 
-The two ideas support each other.  The stored sinograms have rows of zeros on both sides of the detector rows.  A back
-kernel can therefore read a row outside the detector, and it needs no test for such rows.
+**The two ideas support each other.**  In cone beam and multi-axis parallel beam, a sinogram in the kernel order has
+rows of zeros on both sides of the detector rows.  A back kernel can therefore read a row outside the detector, and it
+needs no test for such rows.  The changed kernels also work with a sinogram in the usual order.  The copy before the
+back projection then adds the rows of zeros.
 
-The projection model stays the same.  The changed kernels use the same footprints and weights as today, so the results
-change only by rounding.
+**The projection model stays the same.**  The changed kernels use the same footprints and weights as today, so the
+results change only by rounding.
 
 ### 1.1 Terms
 
@@ -28,9 +31,11 @@ change only by rounding.
   geometries: cone beam, multi-axis parallel beam, and ordinary parallel beam.  They are written in Triton.
 - A **launch function** is the Python function that prepares the arrays and starts a kernel.
 - A GPU divides the work of a kernel into **programs**.  Many programs run at the same time.
+- A **batch of views** contains the views that one start of a kernel handles.  It has at most 128 views.
 - A **pixel column** contains the voxels of one pixel in all slices.
 - The **footprint** of a voxel is the part of the detector to which the voxel projects.  In the nightly case, it covers
   at most 3 channels and 3 rows.  Each channel and each row of a footprint has a weight.
+- The **geometry arrays** describe where each pixel column projects on the detector in each view.
 - An **atomic addition** is correct even if several programs add to the same value at the same time.  It is slower than
   a normal addition.
 - VCD updates the volume in **subsets** of pixel columns.  Each subset needs one back projection and one forward
@@ -40,45 +45,46 @@ change only by rounding.
 
 | Change | Cone beam | Multi-axis parallel beam | Ordinary parallel beam |
 |---|---|---|---|
-| VCD stores its sinograms in the order of the kernels | yes | yes | yes |
+| VCD stores its sinograms in the kernel order | yes | yes | yes |
 | Back change 1: rows of zeros replace the tests of the rows | yes | yes | not needed |
 | Back change 2: one index for all rows of a footprint | yes | yes | not needed |
-| Back change 3: 32-bit indices | yes | yes | no gain |
-| Back change 4: no reads for channels with zero weight | no gain | no gain | yes |
+| Back change 3: 32-bit indices | yes | yes | removed |
+| Back change 4: no reads for channels with zero weight | removed | removed | yes |
 | Forward change 1: shorter formulas for the slices | yes | yes | not needed |
-| Forward change 2: no additions of zeros | yes | yes | no |
-| Forward change 3: all detector rows in one program | yes | yes | no |
-| Forward change 4: programs of 4 views run at about the same time | yes | yes | no |
+| Forward change 2: no additions of zeros | yes | yes | not tested |
+| Forward change 3: all detector rows in one program | yes | yes | not tested |
+| Forward change 4: programs of 4 views run at about the same time | yes | yes | not tested |
 | Forward change 5: fewer slices for each detector row | not needed | yes | not needed |
 
-"No gain" means that we tested the change and removed it again.  Section 1.4 gives the reason.
+"Removed" means that we tested the change and removed it again, because it saved too little time or none.  Section 1.4
+gives the details.
 
-In ordinary parallel beam, each detector row belongs to one slice.  Its kernels therefore have no row weights and no
-row indices.  Its forward kernel stays the same, because it already sorts the pixels by channel, and one program
-computes 16 views.
+In ordinary parallel beam, each detector row belongs to one slice.  Its kernels therefore have no row weights and no row
+indices.  Its forward kernel stays the same.  It already sorts the pixels by channel, and one program computes 16 views.
 
-### 1.3 The order of a sinogram in memory
+### 1.3 The kernel order
 
 **The kernels need another order than the rest of mbirtorch.**  A sinogram usually has the shape (views, rows,
-channels), so neighboring channels are adjacent in memory.  The kernels store it with the shape (views, channels, stored
-rows), so neighboring rows are adjacent.  This order suits the kernels, because a pixel column projects to many rows of
-only a few channels.
+channels), so neighboring channels are adjacent in memory.  We call this the usual order.  In the kernel order, a
+sinogram has the shape (views, channels, stored rows), so neighboring rows are adjacent.  This order suits the kernels,
+because a pixel column projects to many rows of only a few channels.
 
-**Today, each projection changes the order.**  A back projection first copies the sinogram into the order of the
-kernels.  A forward projection computes its result in this order and then copies it into the usual order.  VCD repeats
-both copies for each subset.
+**Today, each projection changes the order.**  A back projection first copies the sinogram into the kernel order.  A
+forward projection computes its result in the kernel order and then copies it into the usual order.  VCD repeats both
+copies for each subset.
 
-**After the change, the VCD loop works in the order of the kernels.**  The loop keeps four arrays in this order: the
-weights, the error sinogram, the product of these two, and the projection of the update.  Apart from the projections,
-the loop only multiplies and adds these arrays value by value, so their order does not matter there.
+**On the branch, the VCD loop works in the kernel order.**  The loop keeps four arrays in this order: the weights, the
+error sinogram, the product of these two, and the projection of the update.  Apart from the projections, the loop only
+multiplies and adds these arrays value by value, so their order does not matter there.  The projection functions have a
+new parameter, `kernel_order`, that states the order of their sinogram (Section 2.2).
 
-**All other code still uses the usual order.**  PyTorch can describe the same memory with another shape, without a copy.
-We call the result a tensor view.  The tensor view of a stored sinogram has the shape (views, rows, channels), and it
-leaves out the rows of zeros.  The steps outside the loop use these tensor views, and mbirtorch returns only sinograms
-with the usual shape.
+**All other code still works with the usual shape.**  PyTorch can describe the same memory with another shape, without a
+copy.  We call the result a tensor view.  The tensor view of a sinogram in the kernel order has the shape (views, rows,
+channels), and it leaves out the rows of zeros.  The steps outside the loop use these tensor views, and mbirtorch
+returns only sinograms with the usual shape.
 
-**A stored sinogram has rows of zeros before the first and after the last detector row.**  For example, a sinogram with
-1008 detector rows has 1040 stored rows in cone beam:
+**In cone beam and multi-axis parallel beam, rows of zeros surround the detector rows.**  For example, a sinogram with
+1008 detector rows has 1040 stored rows:
 
 | Stored rows | Content |
 |---|---|
@@ -87,18 +93,13 @@ with the usual shape.
 | 1024 to 1039 | zeros |
 
 These rows have two purposes.  First, a back kernel can read them where a voxel projects outside the detector.  Second,
-the first detector row and the number of stored rows are then multiples of 16.  The Triton compiler generates shorter
-code for the forward kernel in this case.
+the first detector row and the number of stored rows are then multiples of 16.  Triton compiles a special version of a
+kernel for arguments that are multiples of 16, and this version of the forward kernel has shorter code.
 
-**VCD keeps the usual order in three cases.**  The result is the same in both orders, and only the time differs.
-
-- **The detector has few rows.**  The rows of zeros would then need much memory and time.  For example, a detector with
-  16 rows would have 48 stored rows.  VCD uses the new order only if it adds at most 25% to the detector rows.
-- **The new order does not fit in the memory of the GPUs.**  mbirtorch chooses the number of GPUs with the estimate for
-  the usual order, as it does today.  VCD then uses the new order only if its estimated memory also fits on these GPUs.
-  Every reconstruction that fits in memory today therefore still runs.
-- **A subclass has its own projection methods.**  A user can write a subclass of a model that replaces a projection
-  method.  If this method does not have the new argument `kernel_order`, VCD keeps the usual order.
+**VCD keeps the usual order in three cases.**  The detector can have few rows, so that the rows of zeros would need much
+memory.  The GPUs can have too little memory for the kernel order.  A user's subclass can replace a method that VCD
+calls.  The result is the same in both orders, and only the time and the memory differ.  Section 8 of
+`plan_and_evidence.md` explains these cases, and Section 2.4 shows the code.
 
 ### 1.4 Back projection
 
@@ -110,7 +111,8 @@ shorten this part.
 **Back change 1: rows of zeros replace the tests of the rows.**  Today, the kernel tests for each row of a footprint
 whether the row is on the detector.  It also limits each row index to the detector, so that the read is valid.  After
 the change, the kernel reads the row without a test.  Outside the detector, it reads one of the rows of zeros, which
-adds nothing to the result.
+adds nothing to the result.  The kernel still limits the index of the center row, as it does today.  It therefore reads
+at most 3 rows beyond the detector for a footprint of 3 rows, and the sinogram has at least 3 rows of zeros there.
 
 **Back change 2: one index for all rows of a footprint.**  Today, the kernel computes an integer index for each of the 3
 rows and a memory address for each of the 9 reads.  However, the 3 rows are adjacent in memory.  After the change, the
@@ -122,21 +124,18 @@ with 64-bit integers, which need more instructions.  After the change, the kerne
 beam compute them with 32-bit integers.  These integers are large enough, because mbirtorch limits the arrays of one
 batch of views to 2 GiB.  A limit above 8 GiB would need 64-bit integers again.
 
-**Back change 3 gives no gain in ordinary parallel beam.**  The positions of the views need 64-bit integers there.  A
-back projection can compute a part of the slices, and it then uses only a part of the detector rows.  The limit of 2 GiB
-counts only these rows, but the stored sinogram has all of them.  A batch of views can therefore cover more values than
-a 32-bit integer can count.  Only the positions inside a view could use 32-bit integers.  The projections of 128 subsets
-then take 3% longer, so we removed this change again.
+**We removed back change 3 from ordinary parallel beam.**  A batch of views can cover more values there than a 32-bit
+integer can count, so the positions of the views need 64-bit integers.  Only the positions inside a view could use
+32-bit integers.  The projections of 128 subsets then take 3% longer.
 
 **Back change 4: no reads for channels with zero weight.**  The kernel computes 3 channels for each footprint, because
 the largest footprint covers 3 channels.  On average, only 1.9 of them have a nonzero weight in the nightly case.
 Today, the kernel reads all of them and multiplies some values by zero.  After the change, the kernel of ordinary
 parallel beam skips these reads.  The same test skips the channels outside the detector.
 
-**Back change 4 gives no gain in the other two geometries.**  These kernels read 9 values for each voxel and view
-instead of 3.  With the change, each group of 3 reads has its own condition.  The Triton compiler then lets the program
-wait for memory more often, and these waits cost as much time as the change saves.  We therefore removed the change from
-these kernels.  `experiments/time_parallel_beam.md` gives the measurements.
+**We removed back change 4 from the other two geometries.**  In cone beam, it saved no time.  In multi-axis parallel
+beam, a projection of all pixels took 6% less time, but the projections of 128 subsets took 1% longer.
+`experiments/time_parallel_beam.md` gives the measurements.
 
 ### 1.5 Forward projection
 
@@ -178,25 +177,29 @@ In ordinary parallel beam, each detector row belongs to one slice.  On several G
 some of the slices, so it needs only some of the detector rows.  Today, mbirtorch selects these rows before it copies
 the sinogram.
 
-After the change, there is no copy, and the launch function selects the rows in the stored sinogram.  The kernel always
-starts at a multiple of 16 rows, because Triton generates shorter code for such an address.  It can therefore compute up
-to 15 slices before the first slice that the projection needs.  The launch function leaves these slices out of its
-result.
+In the kernel order, there is no copy, and the launch function selects the rows in the stored sinogram.  The kernel
+always starts at a multiple of 16 rows, because Triton generates shorter code for such an address.  It can therefore
+compute up to 15 slices before the first slice that the projection needs.  The launch function leaves these slices out
+of its result.
 
 ### 1.7 Memory
 
 **VCD releases its array of ones.**  A reconstruction without weights makes an array of ones, which is as large as the
 sinogram.  It needs this array only for the diagonal of the Hessian.  Today, it keeps the array until the end of the VCD
-loop.  After the change, it releases the array before the loop starts.
+loop.  On the branch, it releases the array before the loop starts.
 
-**A forward projection uses batches of equal size.**  A forward projection handles at most 128 views at a time.  In the
-order of the kernels, the whole output exists before the first batch of views.  The geometry arrays of the first batch
-then need memory in addition to the whole output.  For 200 views, two batches of 100 views need less memory at the same
-time than batches of 128 and 72 views.
+**In the kernel order, a forward projection uses batches of equal size.**  The whole output exists there before the
+first batch of views.  The geometry arrays of the first batch then need memory in addition to the whole output.  For
+200 views, two batches of 100 views need less memory at the same time than batches of 128 and 72 views.
 
 **VCD with the positivity constraint frees a projection earlier.**  With this constraint, VCD projects each update
-twice.  Today, it holds the first projection while it computes the second one.  After the change, it frees the first
+twice.  Today, it holds the first projection while it computes the second one.  On the branch, it frees the first
 projection before it computes the second one.
+
+**Prepared weights need slightly more memory.**  The function `prepare_sino_for_devices` places the weights on the GPUs
+before the first reconstruction.  On the branch, it stores them in the kernel order, so that no reconstruction needs to
+copy them.  In cone beam, the rows of zeros add 3% to the weights for 1008 detector rows and 25% for 128 rows.  The part
+"Memory" in Section 8 of `plan_and_evidence.md` compares this choice with the usual order.
 
 ## 2. Code changes
 
@@ -206,13 +209,15 @@ commit.
 
 ### 2.1 Commits
 
-The stages are those of Section 10 of `plan_and_evidence.md`.  Each commit works without the later ones.
+The stages are those of Section 10 of `plan_and_evidence.md`, and the table lists the commits in the order in which they
+were made.  Two GPU tests fail from commit 68bf64e on, and commit be4c43c corrects them.  These tests counted every copy
+into the kernel order, but only the copies of VCD matter there.
 
 | Stage | Commits | Content |
 |---|---|---|
 | 1 | cc14468 | VCD releases its array of ones (Section 2.6) |
 | 2 | 25552b2 | The cone beam projections accept `kernel_order` (Sections 2.2 and 2.3) |
-| 3 | 33ce9c1 | VCD stores its sinograms in the order of the kernels (Section 2.4) |
+| 3 | 33ce9c1 | VCD stores its sinograms in the kernel order (Section 2.4) |
 | 3 | 0ae2da5 | Batches of equal size (Section 2.6) |
 | 5 | 68bf64e, 459e026, d8f6d76 | Cone beam: back changes 1 to 3 (Section 2.5) |
 | 5 | 7b9e222, d69d7d5, f1a0d20, 391223b, fa8992f | Cone beam: forward changes 1 to 4 (Section 2.5) |
@@ -224,17 +229,22 @@ The stages are those of Section 10 of `plan_and_evidence.md`.  Each commit works
 | 6 | df5f66f | Ordinary parallel beam: back change 4 |
 | 6 | 64d09a3, 36c4bbe, c34050b | Three changes of the back kernels that later commits remove again |
 
-Two reviewers then checked the code, and the tests on the H100s showed the times of stage 6.  These commits followed:
+Claude agents that had not written the code then reviewed it, and the tests on the H100s showed the times of stage 6.
+These commits remove the changes that saved too little time, and they correct what the reviewers found:
 
 | Commits | Content |
 |---|---|
 | 28ba4cb | Cone beam and multi-axis parallel beam: back change 4 removed again (Section 1.4) |
 | a2c325a | Ordinary parallel beam: 64-bit indices for the views again (Section 1.4) |
-| f7f5ed8 | VCD keeps the usual order for few detector rows or little memory (Section 2.4) |
+| f7f5ed8 | VCD keeps the usual order for few detector rows or little memory (Sections 2.2 and 2.4) |
 | 1ec2a70 | VCD with the positivity constraint frees a projection earlier (Section 2.6) |
-| 3a6bc9d, ff0c7d6 | VCD keeps the usual order for a subclass without `kernel_order` (Section 2.4) |
-| e54eb29 | More tests, and a paragraph about the order of the kernels in the documentation |
+| 3a6bc9d | VCD passes `kernel_order` only if it is not None, and prepared weights are copied to the host faster |
+| ff0c7d6 | VCD keeps the usual order for a subclass without the parameter `kernel_order` (Section 2.4) |
+| e54eb29 | More tests, and a paragraph about the kernel order in the documentation |
 | 62cdead, c1c8f27 | Ordinary parallel beam: 32-bit indices inside a view, added and removed again (Section 1.4) |
+| 33a0a50 | VCD checks the memory for the kernel order more exactly, and it keeps the usual order for more kinds of subclasses (Sections 2.4 and 2.6) |
+| 3c0a19e | VCD keeps the usual order for two more kinds of replaced methods, and it runs again for a geometry that replaces both projection methods (Section 2.4) |
+| 7fe8ee0 | The check of the memory also finds the caller's arrays if the model uses one GPU (Section 2.6) |
 
 These files change:
 
@@ -247,12 +257,12 @@ These files change:
 | `mbirtorch/triton_parallel.py` | The back kernel and the launch functions of ordinary parallel beam |
 | `mbirtorch/_memory_estimate.py` | The estimate of the peak GPU memory (Section 2.6) |
 | `mbirtorch/_sharding.py` | A small function that applies another function to the array of each GPU |
-| `docs/source/dev_adding_geometry.rst` | A paragraph about the order of the kernels |
+| `docs/source/dev_adding_geometry.rst` | A paragraph about the kernel order |
 | `tests/` | New tests (Section 2.7) |
 
-### 2.2 The class `KernelOrder` and the argument `kernel_order`
+### 2.2 The class `KernelOrder` and the parameter `kernel_order`
 
-**The class `KernelOrder` describes how the kernels store a sinogram.**  It holds the number of stored rows and the
+**The class `KernelOrder` describes the kernel order of a geometry.**  It holds the number of stored rows and the
 position of the first detector row.  The function `padded_kernel_width` already exists, and it rounds up to a multiple
 of 16.
 
@@ -267,8 +277,8 @@ class KernelOrder:
 
 The argument `row_margin` is the smallest number of rows of zeros on each side of the detector rows.  For cone beam and
 for multi-axis parallel beam, it is `2 * det_row_radius + 1`, which is 3 for a footprint of 3 rows.  The back kernel can
-read this many rows beyond the detector.  For ordinary parallel beam, it is 0, because the kernels never read other
-rows.  The table shows the result for 1008 detector rows.
+read this many rows beyond the detector.  For ordinary parallel beam, it is 0, because each slice projects only to its
+own detector row.  The table shows the result for 1008 detector rows.
 
 | Geometry | `row_margin` | `first_row` | `stored_rows` |
 |---|---|---|---|
@@ -279,18 +289,18 @@ The class has these methods:
 
 | Method | Result |
 |---|---|
-| `zeros(num_views, device)` | A stored sinogram of zeros |
-| `stored_copy(sinogram)` | A copy of a sinogram in the order of the kernels |
-| `usual_view(stored)` | A tensor view of a stored sinogram with the shape (views, rows, channels) |
-| `stored_behind(sinogram)` | The stored sinogram that belongs to such a tensor view, or None |
+| `zeros(num_views, device)` | A sinogram of zeros in the kernel order |
+| `stored_copy(sinogram)` | A copy of a sinogram in the kernel order |
+| `usual_view(stored)` | The tensor view of a sinogram in the kernel order with the shape (views, rows, channels) |
+| `stored_behind(sinogram)` | The sinogram in the kernel order that belongs to such a tensor view, or None |
 | `stored(sinogram)` | The result of `stored_behind`, or a copy if that result is None |
 | `rows_of_zeros(stored)` | Two tensor views of the rows before the first and after the last detector row |
 
-**Each launch function states its order.**  Its attribute `_kernel_order` is a function that returns a `KernelOrder`.
-The method `Projectors.kernel_order()` returns the order in which VCD should store its sinograms.  It returns None if a
+**Each launch function states its kernel order.**  Its attribute `_kernel_order` is a function that returns a
+`KernelOrder`.  The method `Projectors.kernel_order()` returns the kernel order of the model.  It returns None if a
 launch function of the geometry has no such attribute.  This is the case for translation geometry and for computers
-without Triton.  It also returns None if the order adds too many rows of zeros.  The constant `MAX_ADDED_ROWS` holds
-this limit, as a fraction of the detector rows.
+without Triton.  It also returns None if the kernel order adds too many rows of zeros.  The constant `MAX_ADDED_ROWS`
+holds this limit, as a fraction of the detector rows.
 
 ```python
 class Projectors:
@@ -306,20 +316,21 @@ class Projectors:
         return order if few_rows_added else None
 ```
 
-**The projection functions have a new optional argument `kernel_order`.**  Its default is None, and every existing call
+**The projection functions have a new optional parameter `kernel_order`.**  Its default is None, and every existing call
 keeps its meaning.
 
 | Value | Back projection | Forward projection |
 |---|---|---|
 | None | The sinogram has the usual order, and the launch function copies it | The result has the usual order |
-| A `KernelOrder` | The kernel reads a stored sinogram without a copy | The kernel adds its result to a stored sinogram |
+| A `KernelOrder` | The sinogram has the kernel order, and the kernel reads it without a copy | The result has the kernel order, and the kernel writes it without a copy |
 
-These functions have the argument:
+These functions have the parameter:
 
 - `sparse_forward_project`, `sparse_back_project`, and `_forward_project` of `TomographyModel`, and the functions that
   they call for several GPUs;
 - the projection functions of `Projectors`;
 - the six launch functions;
+- `_initial_error_state`, which passes it to the first forward projection of VCD;
 - `create_vcd_subset_updater`, which passes it to the projections of the VCD loop.
 
 ### 2.3 The launch functions
@@ -335,8 +346,8 @@ These functions have the argument:
 +        sino_t = sino_batch
 ```
 
-**A forward projection adds its result to the views of a stored sinogram.**  Before, it made a new array for each batch
-of views.  The argument `accumulate_into` holds the stored views of the batch:
+**In the kernel order, a forward projection adds its result to one array for all views.**  Today, it makes a new array
+for each batch of views.  The argument `accumulate_into` holds the views of the batch in this array:
 
 ```diff
 -    out = torch.zeros((num_views, num_channels, launch_rows), dtype=_F32,
@@ -349,7 +360,7 @@ of views.  The argument `accumulate_into` holds the stored views of the batch:
 +    out_view_stride, row_stride, _ = out.stride()
 ```
 
-The kernel computes a multiple of 16 rows, so it can add values to stored rows after the last detector row.  The launch
+The kernel computes a multiple of 16 rows, so it can add values to rows after the last detector row.  The launch
 function sets these rows to zero again:
 
 ```diff
@@ -360,7 +371,7 @@ function sets these rows to zero again:
 ```
 
 **The kernels get the distance between two channels as a separate argument.**  This argument is `row_stride`.  Today,
-the kernels use the number of detector rows for this distance, but the number of stored rows is now larger.
+the kernels use the number of detector rows for this distance, but the number of stored rows is larger.
 
 **The launch function of ordinary parallel beam selects the rows of a back projection.**  The code uses `slice_start`,
 the first slice that the projection needs.  The variable `rows_before` is the number of additional slices before it:
@@ -378,29 +389,45 @@ the first slice that the projection needs.  The variable `rows_before` is the nu
 ### 2.4 VCD
 
 **VCD chooses the order once, before it makes the first large array.**  The new method `_vcd_kernel_order` returns the
-order, or None for the usual order.  Its argument `call_arrays` contains the arrays that the caller supplies.  The
-estimate of the memory needs them.
+kernel order, or None for the usual order.  Its argument `call_arrays` contains the arrays that the caller supplies.
+The estimate of the memory needs them.
 
 ```python
 def _vcd_kernel_order(self, **call_arrays):
+    if not self._vcd_accepts_kernel_order():
+        return None
     kernel_order = self.projector_functions.kernel_order()
-    methods = (self.sparse_forward_project, self.sparse_back_project,
-               self.create_vcd_subset_updater)
-    if kernel_order is None or any('kernel_order' not in inspect.signature(method).parameters
-                                   for method in methods):
+    if kernel_order is None:
         return None
     estimate = self._estimate_memory(kernel_order=kernel_order, **call_arrays)
     fits, _rows = self._layout_capacity(self.sino_placement.devices, estimate, call_arrays,
                                         kernel_order)
     return kernel_order if fits else None
+
+def _vcd_accepts_kernel_order(self):
+    methods = (self._forward_project, self.sparse_forward_project, self.sparse_back_project,
+               self._initial_error_state, self.create_vcd_subset_updater)
+    iterator = inspect.unwrap(self.vcd_partition_iterator)
+    return (getattr(iterator, '__func__', iterator) is TomographyModel.vcd_partition_iterator
+            and all('kernel_order' in inspect.signature(method).parameters
+                    for method in methods))
 ```
 
-The method reads the names of the arguments of three projection methods.  If a method of a subclass has no argument
-`kernel_order`, the result is None.  The same holds for a wrapper function that only accepts `*args, **kwargs`.  Such a
-wrapper should use `functools.wraps`, which also passes on the names of the arguments.
+The method `_vcd_accepts_kernel_order` finds out whether a subclass or the model object replaces a method that VCD
+calls.
 
-**Another new method returns a stored sinogram and its tensor view with the usual shape.**  If VCD keeps the usual
-order, both are the sinogram itself.  The function `on_each_tensor` applies a function to the array of each GPU.
+- **Five methods get the parameter `kernel_order`.**  The code reads the names of their parameters.  If one of them has
+  no parameter `kernel_order`, VCD keeps the usual order.  The same holds for a wrapper function that only accepts
+  `*args, **kwargs`.  Such a wrapper should use `functools.wraps`, which also passes on the names of the parameters.
+- **The method `vcd_partition_iterator` has no such parameter.**  It runs one iteration, and it receives the error
+  sinogram.  VCD therefore keeps the usual order if this method is replaced.
+
+This check comes first.  A geometry can replace both projection methods and have no projection kernels of its own.  The
+method `kernel_order` of `Projectors` would raise an error for such a geometry.
+
+**The new method `_sinogram_for_vcd` returns a sinogram in the kernel order and its tensor view with the usual shape.**
+If VCD keeps the usual order, both are the sinogram itself.  The function `on_each_tensor` applies a function to the
+array of each GPU.
 
 ```python
 def _sinogram_for_vcd(sinogram, kernel_order):
@@ -410,11 +437,12 @@ def _sinogram_for_vcd(sinogram, kernel_order):
     return stored, _sharding.on_each_tensor(kernel_order.usual_view, stored)
 ```
 
-**Only the VCD loop uses the stored sinograms.**  The other steps of `vcd_recon` keep the variables `weights` and
-`error_sinogram`, which are now tensor views:
+**Only the VCD loop uses the sinograms in the kernel order.**  The other steps of `_vcd_recon` keep the variables
+`weights` and `error_sinogram`, which are tensor views on the branch:
 
 ```diff
 +        kernel_order = self._vcd_kernel_order(**call_arrays)
++        order = {} if kernel_order is None else {'kernel_order': kernel_order}
          ...
 -            weights = self._shard_sinogram(weights)
 +            stored_weights, weights = self._sinogram_for_vcd(self._shard_sinogram(weights),
@@ -424,7 +452,6 @@ def _sinogram_for_vcd(sinogram, kernel_order):
 +        stored_error, error_sinogram = self._sinogram_for_vcd(
 +            self._shard_sinogram(error_sinogram), kernel_order)
          ...
-+        order = {} if kernel_order is None else {'kernel_order': kernel_order}
          vcd_subset_updater = self.create_vcd_subset_updater(
 -            fm_hessian, weights=weights, prox_input=prox_input)
 +            fm_hessian, weights=stored_weights, prox_input=prox_input, **order)
@@ -436,8 +463,8 @@ def _sinogram_for_vcd(sinogram, kernel_order):
 +                    vcd_subset_updater, flat_recon, stored_error, partition,
 ```
 
-The function that updates one subset passes the order to its projections.  If VCD keeps the usual order, `order` is
-empty, and the calls are the same as today:
+The function that updates one subset passes the kernel order to its projections.  If VCD keeps the usual order, `order`
+is empty, and the calls are the same as today:
 
 ```diff
 +        order = {} if kernel_order is None else {'kernel_order': kernel_order}
@@ -452,19 +479,20 @@ empty, and the calls are the same as today:
 +                **order)
 ```
 
-**The first forward projection already writes a stored sinogram.**  Its result becomes the error sinogram, so VCD needs
-no copy here:
+**The first forward projection already writes its result in the kernel order.**  This result becomes the error sinogram,
+so VCD needs no copy here:
 
 ```diff
 -        fwd = self._forward_project(init_recon, output_sharded=True)
-+        fwd = self._forward_project(init_recon, output_sharded=True, kernel_order=kernel_order)
++        order = {} if kernel_order is None else {'kernel_order': kernel_order}
++        fwd = self._forward_project(init_recon, output_sharded=True, **order)
 +        if kernel_order is not None:
 +            fwd = _sharding.on_each_tensor(kernel_order.usual_view, fwd)
 ```
 
-**The weights are copied once.**  The function `prepare_sino_for_devices` stores the weights in the order of the kernels
-and returns their tensor view with the usual shape.  MACE calls this function once and then calls `prox_map` many times.
-Each call of `prox_map` finds the stored weights behind the tensor view and makes no copy.
+**The weights are copied once.**  The function `prepare_sino_for_devices` stores the weights in the kernel order and
+returns their tensor view with the usual shape.  MACE calls this function once and then calls `prox_map` many times.
+Each call of `prox_map` finds the weights behind the tensor view and makes no copy.
 
 ```diff
 -        return sino, self._shard_sinogram(weights)
@@ -587,8 +615,8 @@ The kernel computes only the index of the center slice, and one comparison tests
 +                       other=0.0)
 ```
 
-The cone angle factor of a slice depends on the tangent of its cone angle.  The kernel now computes the tangent at the
-center slice and adds the same step for each neighboring slice:
+The cone angle factor of a slice depends on the tangent of its cone angle.  On the branch, the kernel computes the
+tangent at the center slice and adds the same step for each neighboring slice:
 
 ```diff
 +    tan_step = (elevation_mag * inv_sdd * delta_voxel_slice)[:, None]
@@ -603,9 +631,9 @@ center slice and adds the same step for each neighboring slice:
 +        inv_cos_phi = _tl_sqrt(1.0 + tan_phi * tan_phi)
 ```
 
-The commit contains two smaller changes.  First, the kernel multiplies by the inverse of the row width instead of
-dividing each position by the row width.  Second, the positions of a view use 32-bit integers, as in the back kernels.
-One 64-bit integer stays, which the kernel uses for the position of a pixel column in the volume.
+Commit 7b9e222 also contains two smaller changes.  First, the kernel multiplies by the inverse of `slope`, the number of
+detector rows per slice, instead of dividing by it.  Second, the positions of a view use 32-bit integers, as in the back
+kernels.  One 64-bit integer stays, which the kernel uses for the position of a pixel column in the volume.
 
 ```diff
 -    k_m = (r_offs.to(tl.float32)[None, :] - m0[:, None]) / slope
@@ -681,7 +709,7 @@ multiple of 4, some programs have no view, and they stop at once.
 +            hess_weights = None
 ```
 
-**The loop of a forward projection makes batches of equal size:**
+**In the kernel order, the loop of a forward projection makes batches of equal size:**
 
 ```diff
 +            num_batches = max(1, math.ceil((v1 - v0) / vb_size))
@@ -699,19 +727,33 @@ multiple of 4, some programs have no view, and they stop at once.
 the VCD loop as an argument.  The estimate then counts the stored rows of the sinograms in the loop.  It counts the
 array of ones only for the Hessian diagonal.
 
-**The check of the memory follows the order too.**  The check subtracts the memory of the caller's arrays that are
-already on the GPUs.  If VCD must copy the caller's weights into the order of the kernels, this memory does not help the
-loop.  The check then does not subtract it.
+**The estimate for the usual order is slightly higher than today in cone beam and multi-axis parallel beam.**  On the
+branch, each copy of a batch of views also contains rows of zeros.  For a peak above 1 GiB, the estimate rises by less
+than 1%.  A reconstruction that runs today can therefore be refused only if its estimate is within 1% of the limit.
+
+**The estimate for the kernel order counts two more arrays without `torch.compile`.**  The line search of VCD then makes
+two temporary sinograms, or one in a reconstruction without weights.  Today's estimate leaves them out.  The estimate
+for the usual order still does, because a larger estimate could refuse reconstructions that run today.
+
+**The check for the kernel order subtracts only memory that the reconstruction uses again.**  The free memory of a GPU
+does not include the caller's arrays that are already there.  The check therefore subtracts these arrays from the
+estimate.  If VCD must copy an array, its memory does not help, and the check does not subtract it.  This concerns
+weights and an error sinogram in the usual order, and the initial volume of a new reconstruction.
+
+**The check finds the caller's arrays also on one GPU.**  A model for one GPU uses the device `cuda`, but its arrays
+report the device `cuda:0`.  Commit 7fe8ee0 therefore looks up the number of the current GPU.
 
 ### 2.7 Tests
 
 The branch adds tests to mbirtorch's test suite.
 
-- **The order of the kernels** (`tests/test_vcd_sinograms.py`).  The tests compare projections and reconstructions in
-  both orders, for all three geometries and on one and two GPUs.  Other tests count the copies of the VCD loop.  The
-  loop makes none, and a restart from saved arrays makes none either.
-- **The choice of the order** (the same file).  VCD keeps the usual order for few detector rows, for little memory, and
-  for a subclass without `kernel_order`.
+- **The kernel order** (`tests/test_vcd_sinograms.py`).  The tests compare projections and reconstructions in both
+  orders, for all three geometries and on one and two GPUs.  Other tests count the copies of the VCD loop.  The loop
+  makes none, and a restart from saved arrays makes none either.
+- **The choice of the order** (the same file).  VCD keeps the usual order for few detector rows, for little memory on
+  one of the GPUs, and if one of the six methods in Section 2.4 is replaced.  VCD also runs for a geometry without
+  projection kernels of its own.  Other tests change the free memory between the preparation of the weights and the
+  reconstruction.
 - **The back kernels** (`tests/test_triton_cone.py`, `tests/test_triton_multiaxis.py`, and
   `tests/test_triton_parallel.py`).  In the new tests, the volume extends past the detector rows or the detector
   channels at both ends.  One test uses a batch of views with more than 2^31 values.

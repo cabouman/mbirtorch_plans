@@ -24,8 +24,8 @@ size from the views of a forward projection.  It lowers the peak memory at the s
 |---|---|---|
 | Today's version | `today` | ae82c8f |
 | Stage 1: VCD releases its array of ones | `stage_1` | cc14468 |
-| Stage 2: the cone beam projections accept the new order | `stage_2` | 25552b2 |
-| Stage 3: VCD keeps its sinograms in the new order | `stage_3` | 33ce9c1 |
+| Stage 2: the cone beam projections accept a sinogram in the kernel order | `stage_2` | 25552b2 |
+| Stage 3: VCD keeps its sinograms in the kernel order | `stage_3` | 33ce9c1 |
 | Stage 3 with equal batches of views | `equal_batches` | 0ae2da5 |
 | Stage 5: the changed cone beam kernels, added to the equal batches | `stage_5` | fa8992f |
 
@@ -41,9 +41,9 @@ defines them.
 - **`recon`** is the nightly's VCD test.  It has three iterations and weights.
 - **`recon_unweighted`** is the same test without weights.  Only this test has an array of ones.
 
-For each stage, a second job repeats both reconstructions on two GPUs.  It also measures the stage at the nightly's
-sizes with `nightly_cells.py`, which `nightly_cone_cells.md` describes.  mbirtorch's test suite runs for each stage on
-one and on two GPUs.
+For each stage, a second job repeats both reconstructions on two GPUs.  From stage 3 on, a job also measures the
+nightly's other sizes with `nightly_cells.py`, which `nightly_cone_cells.md` describes.  mbirtorch's test suite runs for
+each stage on one and on two GPUs.
 
 ## Results of stages 1 to 3
 
@@ -115,8 +115,8 @@ memory of stage 3 is from job 21404063 (`results/h100_job_21404063_nightly_cone_
 
 - **The nightly's own comparison reports no change with the equal batches.**  For stage 3, it reported an error, because
   the memory at the smallest size rose by 11%.  Its limit is 8%.
-- **The projections of all pixels do not change.**  The back projections are identical, and the sums of the forward
-  projections differ by at most 4.7e-8 of their value.
+- **The projections of all pixels change at most by rounding.**  The back projections are identical, and the sums of the
+  forward projections differ by at most 4.7e-8 of their value.
 - **One difference in the times is probably a delay in the measurement.**  At 512 x 448 x 384 on two GPUs, the forward
   projection of all pixels took 94 ms with the equal batches and 89 ms with today's version.  Both versions run the same
   kernel on the same batches there.  In the first job, stage 3 needed 99 ms for this forward projection and 107 ms
@@ -229,7 +229,7 @@ other cases, the additional time is about 4.6 ms or a multiple of it.  We do not
 
 ## Rows of zeros
 
-The changed back kernel reads a few rows beyond the first and the last detector row.  The sinograms in the new order
+The changed back kernel reads a few rows beyond the first and the last detector row.  The sinograms in the kernel order
 therefore have rows of zeros on both sides of the detector rows.  A footprint of three rows needs three rows of zeros on
 each side.
 
@@ -284,7 +284,7 @@ regularization that mbirtorch chooses for the small case, the difference stays b
 therefore cannot show an error of the stages that is smaller than about 1%.  The two reconstructions and mbirtorch's
 tests are the better check.
 
-**Equal batches of views remove the memory increase at the smallest size.**  With the new order, the whole output of a
+**Equal batches of views remove the memory increase at the smallest size.**  In the kernel order, the whole output of a
 forward projection exists before the first batch of views.  Stage 3 projected 200 views in batches of 128 and 72 views.
 The geometry arrays of 128 views then existed together with the whole output.  Two batches of 100 views need less memory
 at the same time.
