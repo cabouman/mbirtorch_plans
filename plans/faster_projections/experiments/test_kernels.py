@@ -33,7 +33,10 @@ ROWS_PER_LOAD = 4
 SLICES_PER_LOAD = 4
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 # These options let the compiler use the short forms of the square root and the multiply-add, as Triton does.
+# HIP_OPTIONS are the options with the same meaning of the compiler for AMD GPUs.
 CUDA_OPTIONS = ('-std=c++17', '-ftz=true', '-prec-sqrt=false', '-prec-div=false', '-fmad=true')
+HIP_OPTIONS = ('-std=c++17', '-fgpu-flush-denormals-to-zero', '-fno-hip-fp32-correctly-rounded-divide-sqrt',
+               '-ffp-contract=fast')
 
 # Each entry gives the block size of one back kernel.  shared_memory_back.cu explains the numbers.  The entry 'today' is
 # mbirtorch's own kernel.
@@ -404,14 +407,18 @@ def compile_shared_memory_kernel(name, tile):
 
 
 def shared_memory_source(name, tile):
-    """This function returns the source of a CUDA C++ kernel and the compiler options for its settings."""
+    """This function returns the source of a CUDA C++ kernel and the compiler options for its settings.
+
+    The same source is HIP for AMD GPUs, but the compiler for them has other options.
+    """
     # PyTorch adds the header folder of a CUDA installation to the compile command, and it raises an error if it
     # finds no installation.  The kernels include no header of CUDA, so any folder satisfies PyTorch.
     if cpp_extension.CUDA_HOME is None:
         cpp_extension.CUDA_HOME = FOLDER
     with open(cuda_source_path(name)) as f:
         source = f.read()
-    return source, [*CUDA_OPTIONS, f'-I{FOLDER}', *(f'-D{key}={value}' for key, value in tile)]
+    options = CUDA_OPTIONS if torch.version.hip is None else HIP_OPTIONS
+    return source, [*options, f'-I{FOLDER}', *(f'-D{key}={value}' for key, value in tile)]
 
 
 def cuda_source_path(name):
