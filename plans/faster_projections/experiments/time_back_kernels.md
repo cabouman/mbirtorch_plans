@@ -106,7 +106,7 @@ job.
 ```bash
 mkdir -p /scratch/gautschi/$USER/cone_back_kernels && cd /scratch/gautschi/$USER/cone_back_kernels
 git clone https://github.com/cabouman/mbirtorch.git && git -C mbirtorch checkout ae82c8f
-git clone --branch claude/project-thread-nmq2cq https://github.com/cabouman/mbirtorch_plans.git
+git clone https://github.com/cabouman/mbirtorch_plans.git
 sbatch mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh test_kernels
 ```
 

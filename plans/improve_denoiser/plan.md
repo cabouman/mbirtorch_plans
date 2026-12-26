@@ -181,8 +181,7 @@ added one compiled version, in `denoise` and in `denoise_stack`.  On the branch
 and on `greg_dev`, the new noise levels added none.  On one H100, the branch reduced
 the time of a second call of `denoise` with new data from 10.6 s to 0.95 s.  That
 call denoised 512 by 512 by 512 voxels for 10 iterations.  Its record is
-`plans/limit_recompilation/experiments/time_new_scans.md`, on the branch
-`claude/project-thread-tj2wb3` of this repository.
+`plans/limit_recompilation/experiments/time_new_scans.md`.
 
 ### Stop on the gradient statistic: e29110c
 
