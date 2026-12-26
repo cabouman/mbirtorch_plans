@@ -93,6 +93,8 @@ def count_versions():
 
 def time_scans(case, folder, label):
     data = np.load(os.path.join(folder, f'{case}_data.npy'))
+    if torch.cuda.is_available():
+        torch.cuda.init()       # Torch cannot reset the memory statistics before this call.
     for number in range(NEW_SCANS + REPEATED_SCANS):
         scan = min(number, NEW_SCANS - 1)
         scan_data = data * np.float32(1.0 + 0.05 * scan)
