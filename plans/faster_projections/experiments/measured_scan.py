@@ -18,7 +18,7 @@ import numpy as np
 
 from time_kernels import MB, environment, source_folder
 
-RUNS = ('today', 'final', 'today')
+RUNS = ('today', 'branch', 'today')
 ITERATIONS = 15
 WARM_UP_ITERATIONS = 4          # The default partitions have 128 subsets from iteration 4 on.
 SEED = 7

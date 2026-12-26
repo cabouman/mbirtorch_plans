@@ -78,8 +78,12 @@ FORWARD_KERNELS = {
     'cuda_sorted_2_columns': {**SHARED_FORWARD, 'SORTED': 1, 'GROUP': 2},
     'cuda_sorted_512_rows': {**SHARED_FORWARD, 'SORTED': 1, 'BLOCK_R': 512, 'BLOCK_K': 592},
 }
-# Each entry gives a back kernel and a forward kernel that a reconstruction uses together.
-KERNEL_PAIRS = {'final_shared_memory': ('shared_8x128', 'cuda_sorted')}
+# Each entry gives a back kernel and a forward kernel that a reconstruction uses together.  The version
+# branch_shared_memory uses the fastest kernels on each GPU.
+FASTEST_ON_H100 = ('shared_8x128', 'cuda_sorted')
+FASTEST_ON_MI210 = ('shared_8x256_more_threads', 'cuda_sorted_more_threads')
+KERNEL_PAIRS = {'final_shared_memory': FASTEST_ON_H100,
+                'branch_shared_memory': FASTEST_ON_H100 if torch.version.hip is None else FASTEST_ON_MI210}
 
 
 # These are the functions of mbirtorch that compute the geometry arrays, and the kernels in Triton.
