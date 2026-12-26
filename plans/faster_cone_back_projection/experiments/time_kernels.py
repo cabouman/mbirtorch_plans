@@ -67,6 +67,9 @@ FINAL_RUNS = [(kernel, workload) for workload in ('iteration', 'recon', 'recon_u
 # With 16 detector rows, VCD keeps the usual order of the sinogram in cone beam and in multi-axis parallel beam.
 FEW_ROWS_RUNS = [(kernel, workload) for workload in ('back_all', 'forward_all', 'iteration', 'recon')
                  for kernel in ('today', 'final', 'today')]
+# These workloads are the workload recon with other rounding errors.  Their volumes are compared with the volume of
+# recon.
+RECONS_WITH_OTHER_ROUNDING = ('recon_of_next_float', 'recon_in_batches_of_13')
 # The commit forward_with_stop is the first version of the changed kernels.  In the nightly's own test, stage 5 was
 # slower at two middle sizes.  Each version runs in three processes there, because the time can change from process to
 # process.
@@ -126,6 +129,8 @@ EXPERIMENTS = {
     'few_rows_cone': FEW_ROWS_RUNS,
     'few_rows_parallel': FEW_ROWS_RUNS,
     'few_rows_multiaxis_parallel': FEW_ROWS_RUNS,
+    'few_rows_rounding': [*(('today', name) for name in ('recon', 'recon', *RECONS_WITH_OTHER_ROUNDING)),
+                          *(('final', name) for name in ('recon', *RECONS_WITH_OTHER_ROUNDING))],
 }
 # The other experiments use cone beam and the nightly's largest size.  A size gives the numbers of views, detector rows,
 # and detector channels.
@@ -137,7 +142,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
 SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385), 'few_rows_cone': FEW_ROWS,
-         'few_rows_parallel': FEW_ROWS, 'few_rows_multiaxis_parallel': FEW_ROWS}
+         'few_rows_parallel': FEW_ROWS, 'few_rows_multiaxis_parallel': FEW_ROWS, 'few_rows_rounding': FEW_ROWS}
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
@@ -261,7 +266,8 @@ def measure(experiment, kernel, workload_name, folder, label):
             runs.append((time.perf_counter() - start, timer.seconds()))
             new_blocks.append(torch.cuda.memory_stats()['num_device_alloc'] - blocks)
             peaks.extend(torch.cuda.max_memory_allocated(gpu) / MB for gpu in gpus)
-    difference = difference_from_first_run(output, os.path.join(folder, f'reference_{workload_name}.pt'))
+    reference_name = 'recon' if workload_name in RECONS_WITH_OTHER_ROUNDING else workload_name
+    difference = difference_from_first_run(output, os.path.join(folder, f'reference_{reference_name}.pt'))
     output = None
     details = {}
     if experiment in SIZES:

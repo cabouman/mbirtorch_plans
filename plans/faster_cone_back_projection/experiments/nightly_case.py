@@ -72,11 +72,15 @@ def workload(model, name):
         back_single, forward_single    one projection with every pixel column, in batches of one view
         recon                    the nightly's VCD test: three iterations with weights that are not constant
         recon_unweighted         the same test without weights
+        recon_of_next_float      recon, but each sinogram value is the next larger or the next smaller float32 number
+        recon_in_batches_of_13   recon, but each batch has at most 13 views, so the values are added in another order
         iteration                one VCD iteration with 128 subsets and with weights that are not constant
     The returned function returns the output of the last projection, or the reconstruction.
     """
+    if name == 'recon_in_batches_of_13':
+        model.view_batch_size = 13
     if name.startswith('recon'):
-        return _reconstruction(model, weighted=name == 'recon')
+        return _reconstruction(model, name != 'recon_unweighted', next_float=name == 'recon_of_next_float')
     if name == 'iteration':
         return _iteration(model)
     direction, pixel_set = name.split('_')
@@ -134,10 +138,13 @@ def _iteration(model):
     return run
 
 
-def _reconstruction(model, weighted):
+def _reconstruction(model, weighted, next_float):
     """This function returns a function that runs the nightly's VCD test, from arrays in host memory."""
     sino, weights = _sinogram_and_weights()
     weights = weights if weighted else None
+    if next_float:
+        direction = np.random.default_rng(1).choice([-np.inf, np.inf], size=sino.shape).astype(np.float32)
+        sino = np.nextafter(sino, direction)
     np.random.seed(VCD_SEED)
     partitions, sequence = model.initialize_recon(sino, weights=weights, max_iterations=VCD_ITERATIONS)[3:5]
 
