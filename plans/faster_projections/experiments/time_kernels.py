@@ -28,8 +28,8 @@ import time
 # multi-axis parallel beam.  Then follows the back kernel of ordinary parallel beam.  In its last two commits, the back
 # kernels of cone beam and of multi-axis parallel beam skip the channels with zero weight.  The commits after stage 6
 # undo these two changes and change 2 of the back kernel of ordinary parallel beam.  They also contain change 3 of this
-# kernel, which a later commit undoes, and the corrections from the reviews of the code.  The version final is the last
-# commit of the branch.
+# kernel, which a later commit undoes, and the corrections from the reviews of the code.  The version final is the
+# last of them.  The next commit, adjacent_slices, changes the back kernels again.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -68,12 +68,17 @@ ROWS_TOGETHER = {'rows_together_8x256_8_warps': (8, 256, 8), 'rows_together_8x25
 # These versions combine a back kernel of the two lists above with the add instruction in forward projection.
 COMBINATIONS = {f'{name}_add_instruction': (name, 'final_add_instruction')
                 for name in (*ADJACENT_SLICES, *ROWS_TOGETHER)}
+# In the version adjacent_slices, a program of the back kernels for cone beam and multi-axis parallel beam computes up
+# to 512 slices.  In these versions, it computes at most this many.  test_kernels.use_smaller_blocks explains this.
+SLICES_PER_BLOCK = {'adjacent_256_slices': 256, 'adjacent_128_slices': 128, 'adjacent_64_slices': 64,
+                    'adjacent_32_slices': 32}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
            **{name: '80f6144' for name in (*ADD_ASSEMBLY, *BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER,
-                                           *COMBINATIONS, 'final_shared_memory')}}
+                                           *COMBINATIONS, 'final_shared_memory')},
+           **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK)}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -170,6 +175,8 @@ EXPERIMENTS = {
         *((kernel, workload) for workload in ('iteration', 'recon')
           for kernel in ('final', FASTEST_BACK, f'{FASTEST_BACK}_add_instruction', 'final_shared_memory')),
         *((kernel, 'recon_unweighted') for kernel in (f'{FASTEST_BACK}_add_instruction', 'final_shared_memory'))],
+    'smaller_blocks_cone': [(kernel, workload) for workload in ('back_vcd', 'back_all')
+                            for kernel in ('final', 'adjacent_slices', *SLICES_PER_BLOCK)],
     'final_multiaxis_back_masks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                                    for kernel in ('final', 'final_no_masks', 'final')],
     'final_parallel': FINAL_RUNS,
@@ -362,7 +369,7 @@ def change_mbirtorch(version):
     """This function changes mbirtorch in the current process if ``version`` is a changed form of a commit."""
     import triton_kernels
     from test_kernels import (remove_load_masks, use_add_assembly, use_add_instruction, use_adjacent_slices,
-                              use_back_blocks, use_rows_of_zeros)
+                              use_back_blocks, use_rows_of_zeros, use_smaller_blocks)
     if version in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[version])
     if version in ADD_INSTRUCTION:
@@ -377,6 +384,8 @@ def change_mbirtorch(version):
         use_adjacent_slices(*ADJACENT_SLICES[version])
     if version in ROWS_TOGETHER:
         use_adjacent_slices(*ROWS_TOGETHER[version], rows_together=True)
+    if version in SLICES_PER_BLOCK:
+        use_smaller_blocks(SLICES_PER_BLOCK[version])
 
 
 def check_triton_kernels(model, geometry):

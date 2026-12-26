@@ -42,7 +42,7 @@ HIP_OPTIONS = ('-std=c++17', '-fgpu-flush-denormals-to-zero', '-fno-hip-fp32-cor
 # Each entry gives the block size of one back kernel.  shared_memory_back.cu explains the numbers.  The entry 'today' is
 # mbirtorch's own kernel.
 BACK_KERNELS = {
-    'today': dict(BLOCK_P=triton_cone.CONE_BACK_BLOCK_P, BLOCK_L=triton_cone.CONE_BACK_BLOCK_L),
+    'today': dict(BLOCK_P=16, BLOCK_L=64),
     'short_formulas': dict(BLOCK_P=16, BLOCK_L=64),
     'buffer': dict(BLOCK_P=16, BLOCK_L=64, BLOCK_W=128, ROW_ALIGN=32),
     'shared_16x64': dict(BLOCK_P=16, BLOCK_L=64, BLOCK_W=96, ROW_ALIGN=16),
@@ -227,6 +227,18 @@ def use_adjacent_slices(columns, slices, warps, rows_together=False):
 
     use_back_blocks(columns, slices, warps)
     triton_cone._cone_back_kernel = Launcher()
+
+
+def use_smaller_blocks(slices):
+    """This function limits the number of slices that one program of mbirtorch's back kernels computes.
+
+    The kernels for cone beam and multi-axis parallel beam then compute at most ``slices`` slices of a pixel column in
+    one program.  Each program computes more pixel columns instead.  The number of slices per thread stays the same.
+    The function needs the version adjacent_slices of time_kernels.py or a later one.
+    """
+    block_sizes = triton_cone._back_block_sizes
+    for module in (triton_cone, triton_multiaxis):
+        module._back_block_sizes = lambda num_slices, num_warps: block_sizes(min(num_slices, slices), num_warps)
 
 
 def remove_load_masks():
