@@ -23,7 +23,7 @@ COLUMNS = ('version', 'pixels', 'slices', 'groups', 'group_slices', 'ms', 'ms_ma
 
 
 def block_sizes(num_slices, threads_per_warp):
-    """This function returns the numbers of groups and of slices per group that the script tests for a range of slices."""
+    """This function returns the numbers of groups and of slices per group that the script tests for ``num_slices``."""
     block_slices = min(LARGEST_BLOCK, 1 << (num_slices - 1).bit_length())
     sizes, groups = [], MOST_SLICES_PER_THREAD
     while groups >= 1:

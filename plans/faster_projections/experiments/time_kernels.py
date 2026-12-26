@@ -29,7 +29,8 @@ import time
 # kernels of cone beam and of multi-axis parallel beam skip the channels with zero weight.  The commits after stage 6
 # undo these two changes and change 2 of the back kernel of ordinary parallel beam.  They also contain change 3 of this
 # kernel, which a later commit undoes, and the corrections from the reviews of the code.  The version final is the
-# last of them.  The next commit, adjacent_slices, changes the back kernels again.
+# last of them.  Two commits follow the tests on an MI210.  The first, adjacent_slices, changes the back kernels for cone
+# beam and multi-axis parallel beam again.  The second, both_changes, changes all forward kernels for this GPU.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -78,7 +79,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '80f6144', **ADD_INSTRUCTION,
            **{name: '80f6144' for name in (*ADD_ASSEMBLY, *BACK_BLOCKS, *ADJACENT_SLICES, *ROWS_TOGETHER,
                                            *COMBINATIONS, 'final_shared_memory')},
-           **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK)}}
+           **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK)}, 'both_changes': 'bf8740e'}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -101,6 +102,8 @@ STAGE_6_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
                 *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_6'))]
 FINAL_RUNS = [(kernel, workload) for workload in ('iteration', 'recon', 'recon_unweighted')
               for kernel in ('today', 'final')]
+BOTH_CHANGES_RUNS = [(kernel, workload) for workload in ('iteration', 'recon')
+                     for kernel in ('today', 'final', 'both_changes')]
 # With 16 detector rows, VCD keeps the usual order of the sinogram in cone beam and in multi-axis parallel beam.
 FEW_ROWS_RUNS = [(kernel, workload) for workload in ('back_all', 'forward_all', 'iteration', 'recon')
                  for kernel in ('today', 'final', 'today')]
@@ -187,6 +190,9 @@ EXPERIMENTS = {
                             for kernel in ('final', 'adjacent_slices', *SLICES_PER_BLOCK)],
     'final_multiaxis_back_masks': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                                    for kernel in ('final', 'final_no_masks', 'final')],
+    'both_changes_cone': BOTH_CHANGES_RUNS,
+    'both_changes_parallel': BOTH_CHANGES_RUNS,
+    'both_changes_multiaxis_parallel': BOTH_CHANGES_RUNS,
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -204,6 +210,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'stage_6_parallel_back_kernel': 'parallel', 'stage_6_multiaxis_kernels': 'multiaxis_parallel',
               'final_parallel': 'parallel', 'final_multiaxis_parallel': 'multiaxis_parallel',
               'final_multiaxis_back_masks': 'multiaxis_parallel',
+              'both_changes_parallel': 'parallel', 'both_changes_multiaxis_parallel': 'multiaxis_parallel',
               'final_parallel_back_kernel': 'parallel', 'few_rows_parallel': 'parallel',
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
