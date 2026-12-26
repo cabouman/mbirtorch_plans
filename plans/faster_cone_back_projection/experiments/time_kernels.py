@@ -47,7 +47,7 @@ PARALLEL_BACK_CHANGES_1_3 = {'parallel_back_changes_1_3': '62cdead'}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
-           'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': 'e54eb29'}
+           'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': 'ff0c7d6'}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')

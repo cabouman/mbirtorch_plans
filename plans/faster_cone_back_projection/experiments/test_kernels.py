@@ -105,6 +105,9 @@ class GpuTimer:
 
     def wrap(self, name, function):
         """This method returns a function that runs ``function`` as the part ``name``."""
+        # With wraps, the new function has the signature of ``function``.  mbirtorch reads the signatures of the
+        # projection methods, in order to find out whether they accept the order of the kernels.
+        @functools.wraps(function)
         def timed(*args, **kwargs):
             with self.part(name):
                 return function(*args, **kwargs)
