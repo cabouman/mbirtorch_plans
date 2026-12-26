@@ -20,18 +20,24 @@ import time
 # The kernels are the test kernels of test_kernels.py, or mbirtorch's own kernels at one of these commits.  The test
 # kernels run in the version that holds today's kernels, which is mbirtorch 0.2.1.  The commits that change the forward
 # kernel also contain the three changes of the back kernel.  In the commit forward_with_stop, the programs that have no
-# view stop at once.  The stages are commits of another branch, which also starts from 0.2.1.  They change VCD and keep
-# today's kernels.  The commit equal_batches follows stage 3 and reduces its memory at small sizes.
+# view stop at once.  The stages are commits of another branch, which also starts from 0.2.1.  Stages 1 to 3 change VCD
+# and keep today's kernels.  The commit equal_batches follows stage 3 and reduces its memory at small sizes.  Stage 5
+# follows equal_batches and has the changed kernels.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
 STAGES = {'stage_1': 'cc14468', 'stage_2': '25552b2', 'stage_3': '33ce9c1'}
+STAGE_5 = 'fa8992f'
+# Stage 5 stores rows of zeros on both sides of the detector rows.  These versions of stage 5 store another number of
+# them.  Each entry gives the arguments of test_kernels.use_rows_of_zeros.
+ROWS_OF_ZEROS = {'stage_5_3_rows': (3, 1), 'stage_5_8_rows': (8, 16), 'stage_5_32_rows': (32, 32)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
-           'equal_batches': '0ae2da5'}
+           'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS}}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
 VIEW_GROUP_KERNELS = ('triton_2_views', 'triton_4_views', 'triton_8_views', 'triton_16_views')
+VERSIONS_IN_VCD = ('today', 'equal_batches', 'stage_5')
 # A workload with this ending in its name runs on two GPUs.  Every other workload runs on one GPU.
 TWO_GPUS = '_on_two_gpus'
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
@@ -56,6 +62,12 @@ EXPERIMENTS = {
                *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_1', 'stage_3'))],
     'stages_on_two_gpus': [(kernel, workload + TWO_GPUS) for workload in ('recon', 'recon_unweighted')
                            for kernel in ('today', *STAGES)],
+    'changed_kernels_in_vcd': [*((kernel, 'iteration')
+                                 for kernel in (*VERSIONS_IN_VCD, *ROWS_OF_ZEROS, 'stage_5', 'today')),
+                               *((kernel, 'recon') for kernel in (*VERSIONS_IN_VCD, 'today')),
+                               *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_5'))],
+    'changed_kernels_in_vcd_on_two_gpus': [(kernel, workload + TWO_GPUS) for workload in ('recon', 'recon_unweighted')
+                                           for kernel in VERSIONS_IN_VCD],
 }
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
@@ -136,11 +148,13 @@ def measure(kernel, workload_name, folder, label):
     import torch
     import mbirtorch
     from nightly_case import nightly_model, workload
-    from test_kernels import GpuTimer, time_projections, use_kernel
+    from test_kernels import GpuTimer, time_projections, use_kernel, use_rows_of_zeros
 
     assert torch.cuda.is_available(), 'NOT ON GPU'
     assert mbirtorch.__file__.startswith(os.environ['PYTHONPATH']), f'wrong mbirtorch: {mbirtorch.__file__}'
     print('library under test:', mbirtorch.__file__, flush=True)
+    if kernel in ROWS_OF_ZEROS:
+        use_rows_of_zeros(*ROWS_OF_ZEROS[kernel])
     uuid = f'GPU-{torch.cuda.get_device_properties(0).uuid}'
     model, timer = nightly_model(), GpuTimer()
     gpus = range(2 if workload_name.endswith(TWO_GPUS) else 1)

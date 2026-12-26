@@ -150,6 +150,26 @@ def use_kernel(model, name, timer):
     model.create_projectors()
 
 
+def use_rows_of_zeros(first_row, multiple):
+    """This function changes the number of rows of zeros that mbirtorch stores around the detector rows of a sinogram.
+
+    Each channel then has ``first_row`` rows of zeros before the first detector row.  The number of rows that it stores
+    is a multiple of ``multiple``.  The function needs the version of mbirtorch with stage 5.
+    """
+    from mbirtorch.projectors import KernelOrder
+    from mbirtorch._utils import padded_kernel_width
+
+    class OtherOrder(KernelOrder):
+        def __init__(self, num_rows, num_channels, row_margin):
+            super().__init__(num_rows, num_channels, row_margin)
+            # The forward kernel computes a multiple of 16 rows.  The back kernel reads row_margin rows after the last
+            # detector row.
+            needed_rows = first_row + max(padded_kernel_width(num_rows), num_rows + row_margin)
+            self.first_row, self.stored_rows = first_row, -(-needed_rows // multiple) * multiple
+
+    triton_cone.KernelOrder = OtherOrder
+
+
 def _back_function(name, timer):
     """This function returns a function that back projects one batch of views with the test kernel ``name``.
 
