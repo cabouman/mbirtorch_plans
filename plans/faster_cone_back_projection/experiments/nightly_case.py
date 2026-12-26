@@ -4,6 +4,8 @@ It is the largest case of the nightly in the mbirtorch_metrics repository.  The 
 tooling/scaling_tests/performance_tracking.py uses there.  Most experiments use cone beam.  The two parallel beam
 geometries have a case of the same size.  Call ``use_size`` to use another size.
 """
+import functools
+
 import numpy as np
 import torch
 
@@ -115,6 +117,8 @@ def _iteration(model):
     sequence = np.array([model.get_params('granularity').index(VCD_SUBSETS)])
     iterate, arguments = model.vcd_partition_iterator, []
 
+    # mbirtorch then recognizes that this function calls the original method.
+    @functools.wraps(iterate)
     def recording_iterate(*args, **kwargs):
         arguments[:] = args, kwargs
         return iterate(*args, **kwargs)

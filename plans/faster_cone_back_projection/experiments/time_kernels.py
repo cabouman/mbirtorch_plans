@@ -27,9 +27,9 @@ import time
 # 6 follows stage 4 and changes the kernels of parallel beam.  It starts with the back kernel and the forward kernel of
 # multi-axis parallel beam.  Then follows the back kernel of ordinary parallel beam.  In its last two commits, the back
 # kernels of cone beam and of multi-axis parallel beam skip the channels with zero weight.  The commits after stage 6
-# undo these two changes and change 2 of the back kernel of ordinary parallel beam.  They also contain the corrections
-# from the review of the code, and change 3 of the last kernel, which the last commit undoes.  The version final is this
-# last commit.
+# undo these two changes and change 2 of the back kernel of ordinary parallel beam.  They also contain change 3 of this
+# kernel, which a later commit undoes, and the corrections from the reviews of the code.  The version final is the last
+# commit of the branch.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -49,7 +49,7 @@ PARALLEL_BACK_CHANGES_1_3 = {'parallel_back_changes_1_3': '62cdead'}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
-           'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '33a0a50'}
+           'stage_6': 'c34050b', **PARALLEL_BACK_CHANGES_1_3, 'final': '3c0a19e'}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')

@@ -9,6 +9,8 @@ relative to the largest value.
 mbirtorch chooses the regularization from the size of the case.  The script makes the check with the regularization of
 the small case, and then with the regularization of the nightly case.  time_stages.md describes the result.
 """
+import functools
+
 import numpy as np
 
 import mbirtorch
@@ -46,6 +48,8 @@ def volumes(size_of_regularization, change_sinogram):
 
     iterate, results = model.vcd_partition_iterator, []
 
+    # mbirtorch then recognizes that this function calls the original method.
+    @functools.wraps(iterate)
     def recording_iterate(*args, **kwargs):
         output = iterate(*args, **kwargs)
         results.append(output[0].tensors[0].numpy().copy())
