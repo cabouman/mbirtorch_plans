@@ -18,8 +18,8 @@ import mbirtorch.triton_multiaxis as triton_multiaxis
 import mbirtorch.triton_parallel as triton_parallel
 from mbirtorch.cone_beam import _cone_horizontal_data, _cone_vertical_affine
 
-from triton_kernels import (adjacent_slices_back_kernel, buffer_back_kernel, short_formulas_back_kernel,
-                            short_index_forward_kernel)
+from triton_kernels import (add_in_one_instruction, adjacent_slices_back_kernel, buffer_back_kernel,
+                            short_formulas_back_kernel, short_index_forward_kernel)
 
 # The test kernels in Triton use the same number of warps and pipeline stages as today's kernels.
 TRITON_OPTIONS = dict(num_warps=triton_cone.CONE_BACK_NUM_WARPS, num_stages=triton_cone.CONE_BACK_NUM_STAGES)
@@ -263,6 +263,18 @@ def use_add_instruction():
     # Triton stores the compiled kernels on disk under a key.  It does not notice this change, so the marked kernels
     # need another key.
     HIPBackend.hash = lambda backend: f'{key(backend)}, add instruction'
+
+
+def use_add_assembly():
+    """This function makes mbirtorch's forward kernels use ``add_in_one_instruction`` for their atomic additions.
+
+    The kernels then use the same instruction as with ``use_add_instruction``.  This function changes only mbirtorch's
+    kernels, and it does not change Triton.  Call it before the first projection.
+    """
+    for module, names in KERNELS.items():
+        module.add_in_one_instruction = add_in_one_instruction
+        for kernel in (getattr(module, name) for name in names if 'forward' in name):
+            kernel._unsafe_update_src(kernel.src.replace('tl.atomic_add(', 'add_in_one_instruction('))
 
 
 def _back_function(name, timer):

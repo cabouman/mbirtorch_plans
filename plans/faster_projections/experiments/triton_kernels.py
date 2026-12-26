@@ -338,3 +338,21 @@ def short_index_forward_kernel(n_p_ptr, centers_ptr, w_p_c_ptr, weight_scale_ptr
             used = (n_tap >= 0) & (n_tap < num_channels) & (w_chan > 0.0)
             tl.atomic_add((view_ptr + n_chan * num_rows)[:, None] + r_offs[None, :], w_chan[:, None] * row_values,
                           mask=tile_mask & used[:, None], sem='relaxed')
+
+
+@triton.jit
+def add_in_one_instruction(pointers, values, sem: tl.constexpr, mask):
+    """This function replaces ``tl.atomic_add`` for float32 numbers on an MI210 or an MI250X.
+
+    Triton compiles ``tl.atomic_add`` to a loop for these GPUs.  This function names the GPU's own instruction for an
+    atomic addition, ``global_atomic_add_f32``.  test_kernels.use_add_instruction explains when this instruction gives
+    the right result.  The other three lines of assembly turn off the threads whose ``mask`` is False and turn them on
+    again after the addition.  The additions have no order, so ``sem`` must be 'relaxed'.
+    """
+    tl.inline_asm_elementwise(
+        asm="v_cmp_ne_u32_e32 vcc, 0, $3\n"
+            "s_and_saveexec_b64 $0, vcc\n"
+            "global_atomic_add_f32 $1, $2, off\n"
+            "s_mov_b64 exec, $0",
+        constraints="=&s,v,v,v,~{vcc},~{scc},~{memory}",
+        args=[pointers.to(tl.int64), values, mask.to(tl.int32)], dtype=tl.int64, is_pure=False, pack=1)
