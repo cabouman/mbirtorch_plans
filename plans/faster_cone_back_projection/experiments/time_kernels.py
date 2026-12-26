@@ -23,6 +23,9 @@ import time
 # view stop at once.  The stages are commits of another branch, which also starts from 0.2.1.  Stages 1 to 3 change VCD
 # and keep today's kernels.  The commit equal_batches follows stage 3 and reduces its memory at small sizes.  Stage 5
 # follows equal_batches and has the changed kernels.  Stage 4 follows stage 5 and changes VCD for parallel beam.
+# Stage 6 follows stage 4 and changes the kernels of parallel beam.  It starts with the back kernel and the forward
+# kernel of multi-axis parallel beam.  Then follows the back kernel of ordinary parallel beam.  In its last two
+# commits, the back kernels of cone beam and of multi-axis parallel beam skip the channels with zero weight.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -31,9 +34,17 @@ STAGE_5 = 'fa8992f'
 # Stage 5 stores rows of zeros on both sides of the detector rows.  These versions of stage 5 store another number of
 # them.  Each entry gives the arguments of test_kernels.use_rows_of_zeros.
 ROWS_OF_ZEROS = {'stage_5_3_rows': (3, 1), 'stage_5_8_rows': (8, 16), 'stage_5_32_rows': (32, 32)}
+MULTIAXIS_BACK_CHANGES = {'multiaxis_back_change_1': '3e0acab', 'multiaxis_back_changes_1_2': '2f2e2c8',
+                          'multiaxis_back_changes_1_to_3': '8e61ef6'}
+MULTIAXIS_FORWARD_CHANGES = {'multiaxis_forward_change_1': 'e4af896', 'multiaxis_forward_changes_1_2': '5ce772d',
+                             'multiaxis_forward_changes_1_to_3': '778d8f3',
+                             'multiaxis_forward_changes_1_to_4': 'b9c14fb',
+                             'multiaxis_forward_changes_1_to_5': 'b6c47bb'}
+PARALLEL_BACK_CHANGES = {'parallel_back_change_1': 'df5f66f', 'parallel_back_changes_1_2': '64d09a3'}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
-           'stage_4': '5d3ec9c'}
+           'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
+           'stage_6': 'c34050b'}
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
 FORWARD_TEST_KERNELS = ('triton_128_rows', 'triton_all_rows', 'triton_4_views', 'cuda', 'cuda_512_rows', 'cuda_1_view',
                         'cuda_no_sums', 'cuda_sorted')
@@ -43,6 +54,9 @@ VERSIONS_IN_VCD = ('today', 'equal_batches', 'stage_5')
 STAGE_4_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
                   for kernel in ('today', 'stage_5', 'stage_4', 'today')),
                 *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_4'))]
+STAGE_6_RUNS = [*((kernel, workload) for workload in ('iteration', 'recon')
+                  for kernel in ('today', 'stage_4', 'stage_6')),
+                *((kernel, 'recon_unweighted') for kernel in ('today', 'stage_6'))]
 # The commit forward_with_stop is the first version of the changed kernels.  In the nightly's own test, stage 5 was
 # slower at two middle sizes.  Each version runs in three processes there, because the time can change from process to
 # process.
@@ -79,12 +93,26 @@ EXPERIMENTS = {
                                            for kernel in VERSIONS_IN_VCD],
     'stage_4_parallel': STAGE_4_RUNS,
     'stage_4_multiaxis_parallel': STAGE_4_RUNS,
+    'stage_6_multiaxis_kernels': [
+        *((kernel, workload) for workload in ('back_all', 'back_vcd')
+          for kernel in ('stage_4', *MULTIAXIS_BACK_CHANGES, 'stage_6', 'stage_4')),
+        *((kernel, workload) for workload in ('forward_all', 'forward_vcd')
+          for kernel in ('stage_4', *MULTIAXIS_FORWARD_CHANGES, 'stage_4'))],
+    'stage_6_parallel_back_kernel': [(kernel, workload) for workload in ('back_all', 'back_vcd')
+                                     for kernel in ('stage_4', *PARALLEL_BACK_CHANGES, 'stage_4')],
+    'stage_6_cone_back_kernel': [(kernel, workload) for workload in ('back_all', 'back_vcd')
+                                 for kernel in ('stage_5', 'stage_6', 'stage_5')],
+    'stage_6_parallel': STAGE_6_RUNS,
+    'stage_6_multiaxis_parallel': STAGE_6_RUNS,
+    'stage_6_cone': [(kernel, workload) for workload in ('iteration', 'recon') for kernel in ('stage_5', 'stage_6')],
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
     'middle_size_forward': [(kernel, 'forward_all') for kernel in MIDDLE_SIZE_RUNS],
 }
 # The other experiments use cone beam and the nightly's largest size.  A size gives the numbers of views, detector rows,
 # and detector channels.
-GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'multiaxis_parallel'}
+GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'multiaxis_parallel',
+              'stage_6_parallel': 'parallel', 'stage_6_multiaxis_parallel': 'multiaxis_parallel',
+              'stage_6_parallel_back_kernel': 'parallel', 'stage_6_multiaxis_kernels': 'multiaxis_parallel'}
 SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385)}
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
