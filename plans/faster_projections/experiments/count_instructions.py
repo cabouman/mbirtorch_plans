@@ -44,6 +44,8 @@ ARITHMETIC = ('FFMA', 'FMUL', 'FADD')   # These instructions multiply, add, or d
 OTHER_LAUNCHES = ((1, 1), (1, 2), (2, 1), (3, 1))
 FORWARD_RADII = (1, 2, 3)
 STAGE_5 = hasattr(triton_cone, '_cone_kernel_order')        # True if mbirtorch has the kernels of stage 5.
+# This is True if a program of mbirtorch's back kernel computes groups of adjacent slices (commit d8ed270 and later).
+ADJACENT_SLICES = hasattr(triton_cone, 'CONE_BACK_MAX_GROUPS')
 INSTRUCTION = re.compile(r'\s*/\*[0-9a-f]+\*/\s+(@!?U?P\w+\s+)?([A-Z][A-Z0-9_\.]*)(.*);')
 LABEL = re.compile(r'^\s*(\.L_x_\d+):\s*$')
 
@@ -69,13 +71,14 @@ def back_launches(radius=1, power=1):
     if STAGE_5:                                 # So does the back kernel of stage 5.
         order = triton_cone._cone_kernel_order(ROWS, CHANNELS, radius)
         today_constants['FIRST_ROW'], today_stride = order.first_row, order.stored_rows
+    first_slice = [0] if ADJACENT_SLICES else []        # This argument is the first slice that a launch computes.
     margin_stride = ROWS + 2 * ROW_MARGIN
     align = BACK_KERNELS['buffer']['ROW_ALIGN']
     buffer_stride = align * math.ceil(ROWS / align)
     return {
         'today': (triton_cone._cone_back_kernel,
-                  [*geometry, floats, floats, *counts, today_stride, SLICES, 0, CHANNELS * today_stride, *scalars,
-                   float(ROWS)],
+                  [*geometry, floats, floats, *counts, today_stride, SLICES, 0, *first_slice, CHANNELS * today_stride,
+                   *scalars, float(ROWS)],
                   today_constants),
         'short_formulas': (short_formulas_back_kernel,
                            [*geometry, floats, floats, *counts, float(ROWS), margin_stride, SLICES, 0,
@@ -86,6 +89,16 @@ def back_launches(radius=1, power=1):
                     CHANNELS * buffer_stride, *scalars],
                    {}),
     }
+
+
+def back_tile(name):
+    """This function returns the block size of a back kernel, as compile-time constants, and its number of slices."""
+    if name != 'today' or not ADJACENT_SLICES:
+        return BACK_KERNELS[name], BACK_KERNELS[name]['BLOCK_L']
+    # Each warp computes one pixel.  Its threads compute adjacent slices, which form one group.
+    groups = min(triton_cone.CONE_BACK_MAX_GROUPS, triton_cone.BACK_BLOCK_SLICES // THREADS_PER_WARP)
+    return (dict(BLOCK_P=TRITON_OPTIONS['num_warps'], GROUPS=groups, GROUP_SLICES=THREADS_PER_WARP),
+            groups * THREADS_PER_WARP)
 
 
 def forward_launches(radius=1, order=None):
@@ -105,6 +118,8 @@ def forward_launches(radius=1, order=None):
         first_row, stride = (0, ROWS) if order is None else (order.first_row, order.stored_rows)
         today = today[0], [*geometry, floats, floats[first_row:], *counts, ROWS, stride, SLICES, 0, CHANNELS * stride,
                            *scalars, *limits], today[2]
+    if hasattr(triton_cone, '_use_add_assembly'):           # Only the MI200 series of AMD uses this assembly code.
+        today = today[0], today[1], {**today[2], 'ADD_ASSEMBLY': False}
     return {name: today if name == 'today' else test_kernel for name in FORWARD_KERNELS if not name.startswith('cuda')}
 
 
@@ -171,28 +186,29 @@ def print_back_kernels():
     pixels = len(all_pixels())
     print('| Kernel | Instructions per warp and view | Per voxel and view | Share that adds or multiplies '
           '| Time for all instructions |\n|---|---|---|---|---|')
-    for name, tile in BACK_KERNELS.items():
+    for name in BACK_KERNELS:
+        tile, slices = back_tile(name)
         if name in launches:
             kernel, args, constants = launches[name]
             cubin = compile_triton_kernel(kernel, args, dict(ACCUMULATE=True, **constants, **tile))
             warps = TRITON_OPTIONS['num_warps']
         else:
             cubin = compile_shared_memory_kernel(tile)
-            warps = tile['BLOCK_P'] * THREADS_PER_PIXEL // THREADS_PER_WARP
+            warps = tile['BLOCK_P'] * tile.get('THREADS_PER_PIXEL', THREADS_PER_PIXEL) // THREADS_PER_WARP
         loop = instructions(cubin)[1]
         kinds = collections.Counter(instruction.split('.')[0] for instruction in loop)
         share = sum(kinds[kind] for kind in ARITHMETIC) / len(loop)
-        per_voxel = len(loop) * warps * THREADS_PER_WARP / (tile['BLOCK_P'] * tile['BLOCK_L'])
-        blocks = math.ceil(pixels / tile['BLOCK_P']) * math.ceil(SLICES / tile['BLOCK_L'])
+        per_voxel = len(loop) * warps * THREADS_PER_WARP / (tile['BLOCK_P'] * slices)
+        blocks = math.ceil(pixels / tile['BLOCK_P']) * math.ceil(SLICES / slices)
         print(f'| `{name}` | {len(loop)} | {per_voxel:.1f} | {share:.0%} | {seconds(blocks, warps, len(loop)):.2f} s |',
               flush=True)
 
     print("\nmbirtorch's own kernel:\n\n| Footprint | Weights | Instructions per voxel and view |\n|---|---|---|")
-    tile = BACK_KERNELS['today']
+    tile, slices = back_tile('today')
     for radius, power in OTHER_LAUNCHES:
         kernel, args, constants = back_launches(radius, power)['today']
         loop = instructions(compile_triton_kernel(kernel, args, dict(ACCUMULATE=True, **constants, **tile)))[1]
-        per_voxel = len(loop) * TRITON_OPTIONS['num_warps'] * THREADS_PER_WARP / (tile['BLOCK_P'] * tile['BLOCK_L'])
+        per_voxel = len(loop) * TRITON_OPTIONS['num_warps'] * THREADS_PER_WARP / (tile['BLOCK_P'] * slices)
         taps = 2 * radius + 1
         print(f'| {taps} channels x {taps} rows | {"squared" if power == 2 else "not squared"} | {per_voxel:.1f} |',
               flush=True)
