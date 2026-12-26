@@ -348,6 +348,9 @@ def add_in_one_instruction(pointers, values, sem: tl.constexpr, mask):
     atomic addition, ``global_atomic_add_f32``.  test_kernels.use_add_instruction explains when this instruction gives
     the right result.  The other three lines of assembly turn off the threads whose ``mask`` is False and turn them on
     again after the addition.  The additions have no order, so ``sem`` must be 'relaxed'.
+
+    Every thread adds its values, also if another thread of the program holds the same values.  The arrays must
+    therefore have at least as many values as the program has threads (test_kernels.use_add_assembly).
     """
     tl.inline_asm_elementwise(
         asm="v_cmp_ne_u32_e32 vcc, 0, $3\n"

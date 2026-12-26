@@ -270,9 +270,14 @@ def use_add_assembly():
 
     The kernels then use the same instruction as with ``use_add_instruction``.  This function changes only mbirtorch's
     kernels, and it does not change Triton.  Call it before the first projection.
+
+    With this instruction, every thread of a program adds its value to the output.  mbirtorch uses small blocks for a
+    small detector.  Such a block has fewer values than threads, so several threads would add the same value.  This
+    function therefore gives every program the full block.  The kernels skip the rows outside the detector.
     """
     for module, names in KERNELS.items():
         module.add_in_one_instruction = add_in_one_instruction
+        module._tile_size = lambda block, length, smallest: block
         for kernel in (getattr(module, name) for name in names if 'forward' in name):
             kernel._unsafe_update_src(kernel.src.replace('tl.atomic_add(', 'add_in_one_instruction('))
 
