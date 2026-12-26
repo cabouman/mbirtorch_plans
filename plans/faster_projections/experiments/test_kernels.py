@@ -251,9 +251,8 @@ def use_add_instruction():
     memory, where the instruction gives the right result.  This function therefore marks every atomic addition as valid.
     Call it before the first kernel is compiled.
     """
-    from triton import knobs
     from triton.backends.amd.compiler import HIPBackend
-    make_assembly = HIPBackend.make_amdgcn
+    make_assembly, key = HIPBackend.make_amdgcn, HIPBackend.hash
 
     def make_assembly_with_marks(source, metadata, options):
         marks = r', !amdgpu.no.fine.grained.memory !99999, !amdgpu.ignore.denormal.mode !99999'
@@ -261,9 +260,9 @@ def use_add_instruction():
         return make_assembly(source + '\n!99999 = !{}\n', metadata, options)
 
     HIPBackend.make_amdgcn = staticmethod(make_assembly_with_marks)
-    # Triton keeps the compiled kernels in a folder.  It does not notice this change, so the marked kernels need
-    # another folder.
-    knobs.cache.dir = os.path.join(knobs.cache.dir, 'add_instruction')
+    # Triton stores the compiled kernels on disk under a key.  It does not notice this change, so the marked kernels
+    # need another key.
+    HIPBackend.hash = lambda backend: f'{key(backend)}, add instruction'
 
 
 def _back_function(name, timer):
