@@ -56,9 +56,9 @@ def all_pixels():
     return mbirtorch.gen_full_indices(RECON_SHAPE, use_ror_mask=True)
 
 
-def vcd_subsets(device=None):
+def vcd_subsets(device=None, num_subsets=VCD_SUBSETS):
     """This function returns one partition of the pixel columns, as VCD makes it, with one subset in each row."""
-    partition = mbirtorch.gen_pixel_partition(RECON_SHAPE, VCD_SUBSETS, rng=np.random.default_rng(SEED))
+    partition = mbirtorch.gen_pixel_partition(RECON_SHAPE, num_subsets, rng=np.random.default_rng(SEED))
     return torch.as_tensor(partition, dtype=torch.int64, device=device)
 
 
@@ -69,6 +69,7 @@ def workload(model, name):
         back_all, forward_all    one projection with every pixel column, as in the nightly
         back_vcd, forward_vcd    128 projections, one for each subset of a VCD partition; together the subsets
                                  contain every pixel column
+        back_16, forward_16      the same with a partition of 16 subsets; the name can hold any number of subsets
         back_single, forward_single    one projection with every pixel column, in batches of one view
         recon                    the nightly's VCD test: three iterations with weights that are not constant
         recon_unweighted         the same test without weights
@@ -84,7 +85,10 @@ def workload(model, name):
     if name == 'iteration':
         return _iteration(model)
     direction, pixel_set = name.split('_')
-    pixel_lists = list(vcd_subsets('cuda')) if pixel_set == 'vcd' else [all_pixels()]
+    if pixel_set in ('all', 'single'):
+        pixel_lists = [all_pixels()]
+    else:
+        pixel_lists = list(vcd_subsets('cuda', VCD_SUBSETS if pixel_set == 'vcd' else int(pixel_set)))
     if pixel_set == 'single':
         model.view_batch_size = 1
     generator = torch.Generator('cuda').manual_seed(SEED)

@@ -112,6 +112,11 @@ PARALLEL_FORWARD_KERNELS = {
     'stores_triton_128_rows': {**STORES_TRITON, 'BLOCK_R': 128},
     'stores_triton_512_rows': {**STORES_TRITON, 'BLOCK_R': 512},
     'stores_triton_1024_rows': {**STORES_TRITON, 'BLOCK_R': 1024, 'WARPS': 2},
+    # These entries use the first kernel for projections with at most MOST_COLUMNS pixel columns, and the second kernel
+    # for projections with more pixel columns.  Of the partitions with 4, 16, 64, and 128 subsets, the last two have at
+    # most 20,000 pixel columns in each subset in the nightly case.
+    'stores_or_sums_triton': dict(MOST_COLUMNS=20000, KERNELS=('stores_triton', 'sums_triton_2_views')),
+    'stores_or_sums_cuda': dict(MOST_COLUMNS=20000, KERNELS=('stores_triton', 'sums_cuda_4_views')),
 }
 CHANNELS_CUDA = dict(VIEWS=4, BLOCK_P=64, THREADS=128)
 PARALLEL_BACK_KERNELS = {
@@ -704,9 +709,14 @@ def _parallel_forward_function(name, timer):
         if out is None:
             shape = len(view_params_batch), a['num_channels'], num_rows
             out = torch.zeros(shape, dtype=torch.float32, device=values.device)
-        launch = functools.partial(_launch_parallel, 'forward') if 'VIEWS' in tile else _launch_stores
-        launch(_parallel_geometry(pixel_indices, view_params_batch, a), values, out, num_rows, a['num_channels'], tile,
-               timer)
+        settings = tile
+        if 'KERNELS' in tile:
+            settings = PARALLEL_FORWARD_KERNELS[tile['KERNELS'][len(values) > tile['MOST_COLUMNS']]]
+            if 'VIEWS' in settings:
+                out[:, :, :num_rows].zero_()    # use_kernel removes the zeros that mbirtorch writes.
+        launch = functools.partial(_launch_parallel, 'forward') if 'VIEWS' in settings else _launch_stores
+        launch(_parallel_geometry(pixel_indices, view_params_batch, a), values, out, num_rows, a['num_channels'],
+               settings, timer)
         return out.permute(0, 2, 1) if accumulate_into is None else out
 
     return _with_attributes_of(triton_parallel._parallel_forward_view_batch_triton, forward_view_batch)

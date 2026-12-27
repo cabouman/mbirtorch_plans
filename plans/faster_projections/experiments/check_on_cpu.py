@@ -234,8 +234,11 @@ def main():
     parallel = [*PARALLEL_BACK_KERNELS, *PARALLEL_FORWARD_KERNELS]
     check_parallel((5, 100, 96), [name for name in parallel if '_cuda_' in name])
     check_parallel((5, 270, 128), [name for name in parallel if '_cuda_' in name])
+    # In this check, the smaller projection uses the first kernel of these two entries, and the larger one the second.
+    for name in ('stores_or_sums_triton', 'stores_or_sums_cuda'):
+        PARALLEL_FORWARD_KERNELS[name]['MOST_COLUMNS'] = 100
     # The number of warps makes no difference in the interpreter.
-    check_parallel((5, 24, 16), [name for name in parallel if '_triton' in name and not name.endswith('warps')])
+    check_parallel((5, 24, 16), [name for name in parallel if '_cuda_' not in name and not name.endswith('warps')])
     # The interpreter is slow for the last two kernels, which differ from triton_4_views only in the number of views.
     left_out = ('today', 'triton_8_views', 'triton_16_views')
     back, forward = ([name for name in kernels if name not in left_out] for kernels in (BACK_KERNELS, FORWARD_KERNELS))
