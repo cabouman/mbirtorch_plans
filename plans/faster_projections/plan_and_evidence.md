@@ -914,6 +914,9 @@ results.
 The branch is merged into `greg_dev`, which is the branch that the nightly runs (commit c96c619, 2026-12-26).  It is not
 merged into `prerelease` or `main`.
 
+The nightly of 2026-12-27 measured this commit.  All 522 GPU tests passed.  The VCD test for cone beam at the largest
+size took 24.8 s on one H100, 13.5 s on two, and 9.1 s on four.  The first two times agree with those of Section 4.
+
 ### Work before the stages
 
 The first version of the changed cone beam kernels is on the branch `claude/project-thread-nmq2cq`.  Greg approved both
@@ -937,7 +940,8 @@ use that name.
 
 ## 11. Limits of the results
 
-- The tests ran on two GPU models, the H100 and the MI210.  They used at most two GPUs.
+- The tests ran on two GPU models, the H100 and the MI210.  They used at most two GPUs.  Only the nightly has run the
+  branch on four GPUs (Section 10).
 - On the MI210, we timed the reconstructions at one size of the sinogram.
 - The times after each single change, and the times of the kernels in C++, are those of one scan size on one GPU.
 - All tests of multi-axis parallel beam use an elevation of 25 degrees.
