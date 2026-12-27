@@ -34,7 +34,8 @@ import time
 # third corrects the block sizes of the first.  The fourth, branch, undoes the second in ordinary parallel beam.
 # Three more commits follow the tests of other kernels on both GPUs.  They contain a new forward kernel for ordinary
 # parallel beam and smaller changes of the back kernels for multi-axis parallel beam and cone beam.  The version
-# new_kernels is the last of them.
+# new_kernels is the last of them.  The commit last_kernels follows it.  It changes the new forward kernel for detectors
+# with few rows.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -123,6 +124,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
            'both_changes': 'bf8740e',
            **{name: '05c5302' for name in ('new_kernels', *WITHOUT_SORTING, *PIXELS_PER_STEP)},
+           'last_kernels': 'f68c32a',
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
@@ -313,7 +315,7 @@ SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 
          'few_rows_parallel': FEW_ROWS, 'few_rows_multiaxis_parallel': FEW_ROWS, 'few_rows_rounding': FEW_ROWS}
 # These experiments compare the version new_kernels with the two versions before it.  With the names that end in
 # "projections", the first run of a workload uses the version branch.  The column difference_from_today then shows what
-# the last three commits change.
+# the three commits after this version change.
 NEW_KERNELS = ('today', 'branch', 'new_kernels')
 OTHER_SIZES = {'512_views': (512, 448, 384), '200_views': (200, 208, 160), '16_rows': FEW_ROWS}
 for geometry in ('cone', 'multiaxis_parallel', 'parallel'):
@@ -339,6 +341,16 @@ for rows in (16, 32, 64, 128, 256):
                 *(version for version, pixels in PIXELS_PER_STEP.items() if pixels * rows <= VALUES_PER_STEP))
     EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon') for kernel in versions]
     GEOMETRIES[name], SIZES[name] = 'parallel', (1024, rows, 992)
+# In the version last_kernels, the forward kernel for ordinary parallel beam reads 16 pixel columns at once if the
+# detector has at most 64 rows.  These experiments compare this version with the version before it and with today's.
+LAST_KERNELS = ('today', 'new_kernels', 'last_kernels')
+for rows in (1008, 64, 32, 16):
+    name = f'last_kernels_{rows}_rows'
+    works = ('iteration', 'recon') if rows == 1008 else ('forward_all', 'iteration', 'recon')
+    EXPERIMENTS[name] = [(kernel, workload) for workload in works for kernel in LAST_KERNELS]
+    GEOMETRIES[name] = 'parallel'
+    if rows != 1008:
+        SIZES[name] = (1024, rows, 992)
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
