@@ -140,7 +140,7 @@ extern "C" __global__ void shared_memory_forward(
         columns[j] = describe_column(a, v, blockIdx.x / VIEW_GROUP * BLOCK_P + j, (float)first_row, (float)slice_start);
     float *first = out + ((long long)v * num_channels * row_stride + first_row + j);
     float rows[ROWS_PER_THREAD];
-    Sums sums;
+    ThreeChannels sums;
     clear(sums);
     __syncthreads();                      // Every thread reads the values of every pixel column.
 #pragma unroll 1
@@ -175,12 +175,12 @@ extern "C" void shared_memory_forward_cpu(
                       (float)(delta_voxel_slice * inv_sdd), (float)inv_sdd, (float)slice_center};
     std::vector<float4> storage(PITCH / 4 + 4);
     float *products = (float *)&storage[2];
-    std::vector<Sums> sums(THREADS);
+    std::vector<ThreeChannels> sums(THREADS);
     for (int v = 0; v < num_views; ++v)
         for (int first_row = 0; first_row < row_stride; first_row += BLOCK_R)
             for (int first_q = 0; first_q < num_pixels; first_q += BLOCK_P) {
                 float *first = out + ((long long)v * num_channels * row_stride + first_row);
-                for (Sums &s : sums) clear(s);
+                for (ThreeChannels &s : sums) clear(s);
                 for (int b = 0; b < BLOCK_P; ++b) {
                     const ColumnView c = describe_column(a, v, first_q + b, (float)first_row, (float)slice_start);
                     // A read outside the stored slices gives NaN, even if its weight is zero.
