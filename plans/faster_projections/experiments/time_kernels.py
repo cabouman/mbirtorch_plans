@@ -88,6 +88,13 @@ CHANNELS_WITH_WEIGHT = {'branch_center_channels': False, 'branch_skipped_channel
 # run on a SIMD unit at the same time.  test_kernels.use_more_registers explains it.
 MORE_REGISTERS = {'branch_more_registers': 1, 'branch_center_channels_more_registers': 1,
                   **{f'branch_center_channels_{warps}_warps': warps for warps in (2, 3, 4)}}
+# These forward kernels for ordinary parallel beam run in the version branch.  test_kernels.PARALLEL_FORWARD_KERNELS
+# gives their settings.
+SUMS_CUDA_KERNELS = ('sums_cuda_1_view', 'sums_cuda_2_views', 'sums_cuda_4_views', 'sums_cuda_2_views_32_columns',
+                     'sums_cuda_2_views_128_columns', 'sums_cuda_2_views_read_ahead', 'sums_cuda_2_views_more_threads',
+                     'sums_cuda_4_views_more_threads')
+SUMS_TRITON_KERNELS = ('sums_triton_1_view', 'sums_triton_2_views', 'sums_triton_4_views',
+                       'sums_triton_2_views_4_warps', 'sums_triton_4_views_4_warps')
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -97,7 +104,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
            'both_changes': 'bf8740e',
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
-                                           *MORE_REGISTERS)}}
+                                           *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS)}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -226,6 +233,11 @@ EXPERIMENTS = {
     'vcd_weighted_channels_multiaxis_parallel': [(kernel, workload) for workload in ('iteration', 'recon')
                                                  for kernel in ('branch', 'branch_center_channels',
                                                                 'branch_skipped_channels')],
+    'parallel_forward_kernels': [(kernel, workload) for workload in ('forward_vcd', 'forward_all')
+                                 for kernel in ('branch', *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS)],
+    'parallel_forward_kernels_in_vcd': [(kernel, workload) for workload in ('iteration', 'recon')
+                                        for kernel in ('branch', 'sums_cuda_2_views', 'sums_cuda_4_views',
+                                                       'sums_triton_2_views', 'sums_triton_4_views')],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -245,7 +257,8 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'final_multiaxis_back_masks': 'multiaxis_parallel', 'final_multiaxis_projections': 'multiaxis_parallel',
               'both_changes_parallel': 'parallel', 'both_changes_multiaxis_parallel': 'multiaxis_parallel',
               'vcd_weighted_channels_multiaxis_parallel': 'multiaxis_parallel',
-              'final_parallel_back_kernel': 'parallel', 'few_rows_parallel': 'parallel',
+              'final_parallel_back_kernel': 'parallel', 'parallel_forward_kernels': 'parallel',
+              'parallel_forward_kernels_in_vcd': 'parallel', 'few_rows_parallel': 'parallel',
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
 SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385), 'few_rows_cone': FEW_ROWS,

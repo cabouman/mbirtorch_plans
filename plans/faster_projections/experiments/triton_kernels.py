@@ -1,10 +1,11 @@
-"""This module holds the Triton test kernels for cone beam projection: three back kernels and one forward kernel.
+"""This module holds the Triton test kernels.  Three back kernels and one forward kernel are for cone beam, and one
+forward kernel, ``parallel_sums_kernel``, is for ordinary parallel beam.
 
 The back kernels compute the same sums as today's kernel, ``_cone_back_kernel`` in mbirtorch/triton_cone.py of the
 mbirtorch repository.  Two of them handle footprints of at most 3 channels and 3 rows, which is a tap radius of 1.  The
-third one, ``adjacent_slices_back_kernel``, handles every footprint size.  The forward kernel computes the same sums as
-``_cone_forward_kernel`` there, and it handles every footprint size.  The geometry arrays and most argument names are
-the same as in today's kernels.
+third one, ``adjacent_slices_back_kernel``, handles every footprint size.  The forward kernel for cone beam computes the
+same sums as ``_cone_forward_kernel`` there, and it handles every footprint size.  The geometry arrays and most argument
+names are the same as in today's kernels.
 """
 import triton
 import triton.language as tl
@@ -374,3 +375,92 @@ def add_or_skip(pointers, values, sem: tl.constexpr, mask):
             "s_mov_b64 exec, $0",
         constraints="=&s,v,v,v,~{vcc},~{scc},~{memory}",
         args=[pointers.to(tl.int64), values, mask.to(tl.int32)], dtype=tl.int64, is_pure=False, pack=1)
+
+
+@triton.jit
+def _add(pointers, values, mask, ADD_ASSEMBLY: tl.constexpr):
+    """This function adds ``values`` to the numbers at ``pointers`` where ``mask`` is True."""
+    if ADD_ASSEMBLY:
+        add_in_one_instruction(pointers, values, sem='relaxed', mask=mask)
+    else:
+        tl.atomic_add(pointers, values, sem='relaxed', mask=mask)
+
+
+@triton.jit
+def _add_to_channel(sums, held, channel, weight, voxels, row_ptrs, row_stride, r_mask, ADD_ASSEMBLY: tl.constexpr):
+    """This function adds ``weight * voxels`` to the sums of a channel.
+
+    ``sums`` belongs to the channel ``held``.  If ``channel`` is another channel, the function first adds ``sums`` to
+    the sinogram.  It returns the new sums and their channel.  A pixel column with zero weight changes nothing.
+    """
+    new_sums, new_held = sums, held
+    if weight > 0.0:
+        if channel == held:
+            new_sums = sums + weight * voxels
+        else:
+            _add(row_ptrs + held * row_stride, sums, r_mask & (held >= 0), ADD_ASSEMBLY)
+            new_sums, new_held = weight * voxels, channel
+    return new_sums, new_held
+
+
+@triton.jit
+def parallel_sums_kernel(n_p_ptr, w_p_c_ptr, weight_scale_ptr, order_ptr, values_ptr, out_ptr,
+                         num_views, num_pixels, num_channels, num_rows, row_stride,
+                         VIEWS: tl.constexpr, BLOCK_P: tl.constexpr, BLOCK_R: tl.constexpr,
+                         ADD_ASSEMBLY: tl.constexpr):
+    """This forward kernel for ordinary parallel beam uses the method of shared_memory_parallel_forward.cu.
+
+    One program projects ``BLOCK_P`` pixel columns onto ``BLOCK_R`` detector rows of ``VIEWS`` neighboring views.  It
+    reads each voxel once for all these views.  It keeps the sums of three channels for each view, and it adds a sum to
+    the sinogram only when a pixel column projects to another channel.
+
+    ``order_ptr`` points to one order of the pixel columns for each group of ``VIEWS`` views.  The output has the shape
+    (views, channels, ``row_stride``).  Every program computes ``BLOCK_R`` rows, so ``ADD_ASSEMBLY`` can be True if
+    ``BLOCK_R`` is at least the number of threads (see ``add_in_one_instruction``).
+    """
+    r_offs = tl.program_id(1) * BLOCK_R + tl.arange(0, BLOCK_R)
+    r_mask = r_offs < num_rows
+    first = tl.program_id(0) * BLOCK_P
+    last = tl.minimum(first + BLOCK_P, num_pixels)
+    first_view = tl.program_id(2) * VIEWS
+    order = order_ptr + tl.program_id(2).to(tl.int64) * num_pixels
+    # Entry 3 * i + slot of both tuples belongs to view i of the group and to a channel with channel % 3 = slot.  The
+    # channels of one footprint are therefore in different entries.  The channel -1 means that there are no sums yet.
+    zeros = tl.zeros((BLOCK_R,), dtype=tl.float32)
+    sums, held = (), ()
+    for _ in tl.static_range(3 * VIEWS):
+        sums, held = sums + (zeros,), held + (-1,)
+
+    for position in range(first, last):
+        p = tl.load(order + position)
+        voxels = tl.load(values_ptr + p.to(tl.int64) * num_rows + r_offs, mask=r_mask, other=0.0)
+        new_sums, new_held = (), ()
+        for i in tl.static_range(VIEWS):
+            # The last group can have fewer views.  Its other views get zero weights.
+            v = tl.minimum(first_view + i, num_views - 1)
+            weight_scale = tl.where(first_view + i < num_views, tl.load(weight_scale_ptr + v), 0.0)
+            w_p_c = tl.load(w_p_c_ptr + v)
+            n_p = tl.load(n_p_ptr + v.to(tl.int64) * num_pixels + p)
+            n_center = tl.floor(n_p + 0.5)
+            center = n_center.to(tl.int32)
+            # These are the weights of the channels center + 1, center - 1, and center.  Their sum is w_p_c.
+            half, d = 0.5 * (w_p_c - 1.0), n_p - n_center
+            w_up, w_down = tl.maximum(half + d, 0.0), tl.maximum(half - d, 0.0)
+            w_center = w_p_c - w_up - w_down
+            row_ptrs = out_ptr + v.to(tl.int64) * num_channels * row_stride + r_offs
+            for slot in tl.static_range(3):
+                is_center = (center + 3) % 3 == slot
+                is_up = (center + 1 + 3) % 3 == slot
+                channel = center + tl.where(is_center, 0, tl.where(is_up, 1, -1))
+                weight = tl.where(is_center, w_center, tl.where(is_up, w_up, w_down)) * weight_scale
+                weight = tl.where((channel >= 0) & (channel < num_channels), weight, 0.0)
+                slot_sums, slot_held = _add_to_channel(sums[3 * i + slot], held[3 * i + slot], channel, weight, voxels,
+                                                       row_ptrs, row_stride, r_mask, ADD_ASSEMBLY)
+                new_sums, new_held = new_sums + (slot_sums,), new_held + (slot_held,)
+        sums, held = new_sums, new_held
+
+    for i in tl.static_range(VIEWS):
+        row_ptrs = out_ptr + (first_view + i).to(tl.int64) * num_channels * row_stride + r_offs
+        for slot in tl.static_range(3):
+            channel = held[3 * i + slot]
+            _add(row_ptrs + channel * row_stride, sums[3 * i + slot], r_mask & (channel >= 0), ADD_ASSEMBLY)

@@ -19,8 +19,9 @@ import torch
 import mbirtorch
 import test_kernels
 from mbirtorch.cone_beam import _cone_back_view_batch, _cone_forward_view_batch
+from mbirtorch.parallel_beam import _parallel_forward_view_batch
 from nightly_case import CHANNELS, ROWS, SLICES, nightly_model, vcd_subsets
-from test_kernels import BACK_KERNELS, FOLDER, FORWARD_KERNELS, GpuTimer, use_kernel
+from test_kernels import BACK_KERNELS, FOLDER, FORWARD_KERNELS, GpuTimer, PARALLEL_FORWARD_KERNELS, use_kernel
 
 # The torch back projection itself differs from a float64 evaluation by up to 1.2e-5 for scans with 270 rows.
 TOLERANCE = 3e-5
@@ -88,6 +89,40 @@ def check(shape, names):
                 use_kernel(model, name, GpuTimer())
                 result = (model.sparse_back_project if back else model.sparse_forward_project)(values, p)
                 worst[name] = max(worst[name], relative_difference(result, reference))
+    for name, value in worst.items():
+        report(f'{name}, scans of size {shape}', value)
+
+
+def check_parallel(shape, names):
+    """This function prints the largest difference of each forward kernel in ``names`` for ordinary parallel beam.
+
+    The scans have two sizes of a voxel and two positions of the detector.  Each kernel first projects a third of the
+    pixels.  It then adds the projection of all pixels to a sinogram that is not zero.  This sinogram has more rows than
+    the detector, as in VCD, and these additional rows must not change.
+    """
+    views, rows, channels = shape
+    worst = {name: 0.0 for name in names}
+    generator = torch.Generator().manual_seed(0)
+    for delta_voxel, offset in itertools.product((1.0, 1.25), (0.0, 0.3 * channels)):
+        model = mbirtorch.ParallelBeamModel(shape, np.linspace(0, np.pi, views, endpoint=False) + 0.3,
+                                            compile_mode='off')
+        model.set_params(no_warning=True, verbose=0, delta_voxel=delta_voxel, det_channel_offset=offset)
+        model.configure_devices(devices=['cpu'])
+        angles = torch.as_tensor(model.get_params('angles'), dtype=torch.float32)
+        a = model._view_batch_args()
+        pixels = torch.as_tensor(mbirtorch.gen_full_indices(model.get_params('recon_shape')), dtype=torch.int64)
+        subset = pixels[torch.randperm(len(pixels), generator=generator)[:len(pixels) // 3]]
+        values, start = torch.rand((len(pixels), rows), generator=generator), torch.rand((views, channels, rows + 5))
+        for name in names:
+            use_kernel(model, name, GpuTimer())
+            result = model.sparse_forward_project(values[:len(subset)], subset)
+            reference = _parallel_forward_view_batch(values[:len(subset)], subset, angles, **a)
+            function, out = model._view_batch_bodies()[0], start.clone()
+            function(values, pixels, angles, accumulate_into=out, **a)
+            all_pixels = start.clone()
+            all_pixels[:, :, :rows] += _parallel_forward_view_batch(values, pixels, angles, **a).permute(0, 2, 1)
+            assert torch.equal(out[:, :, rows:], start[:, :, rows:]), 'The kernel changed rows outside the detector.'
+            worst[name] = max(worst[name], relative_difference(result, reference), relative_difference(out, all_pixels))
     for name, value in worst.items():
         report(f'{name}, scans of size {shape}', value)
 
@@ -182,6 +217,12 @@ def check_rounding(back, functions):
 
 def main():
     test_kernels.compile_shared_memory_kernel = build_for_cpu
+    in_cuda = [name for name in PARALLEL_FORWARD_KERNELS if name.startswith('sums_cuda')]
+    # The number of warps makes no difference in the interpreter.
+    in_triton = [name for name in PARALLEL_FORWARD_KERNELS if name not in in_cuda and not name.endswith('warps')]
+    check_parallel((5, 100, 96), in_cuda)
+    check_parallel((5, 270, 128), in_cuda)
+    check_parallel((5, 24, 16), in_triton)
     # The interpreter is slow for the last two kernels, which differ from triton_4_views only in the number of views.
     left_out = ('today', 'triton_8_views', 'triton_16_views')
     back, forward = ([name for name in kernels if name not in left_out] for kernels in (BACK_KERNELS, FORWARD_KERNELS))

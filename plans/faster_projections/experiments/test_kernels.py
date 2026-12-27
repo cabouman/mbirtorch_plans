@@ -1,4 +1,6 @@
-"""This module makes mbirtorch run a test kernel in place of one of its own cone beam kernels.
+"""This module makes mbirtorch run a test kernel in place of one of its own kernels.
+
+Most test kernels are for cone beam.  The kernels in PARALLEL_FORWARD_KERNELS are for ordinary parallel beam.
 
 Every kernel runs inside mbirtorch's own projection.  All kernels of one direction therefore use the same geometry
 arrays and the same batches of views.  Call ``use_kernel`` to choose the kernel of a model.
@@ -19,8 +21,8 @@ import mbirtorch.triton_multiaxis as triton_multiaxis
 import mbirtorch.triton_parallel as triton_parallel
 from mbirtorch.cone_beam import _cone_horizontal_data, _cone_vertical_affine
 
-from triton_kernels import (adjacent_slices_back_kernel, buffer_back_kernel, short_formulas_back_kernel,
-                            short_index_forward_kernel)
+from triton_kernels import (adjacent_slices_back_kernel, buffer_back_kernel, parallel_sums_kernel,
+                            short_formulas_back_kernel, short_index_forward_kernel)
 
 # The test kernels in Triton use the same number of warps and pipeline stages as today's kernels.
 TRITON_OPTIONS = dict(num_warps=triton_cone.CONE_BACK_NUM_WARPS, num_stages=triton_cone.CONE_BACK_NUM_STAGES)
@@ -78,6 +80,33 @@ FORWARD_KERNELS = {
     'cuda_sorted_2_columns': {**SHARED_FORWARD, 'SORTED': 1, 'GROUP': 2},
     'cuda_sorted_512_rows': {**SHARED_FORWARD, 'SORTED': 1, 'BLOCK_R': 512, 'BLOCK_K': 592},
 }
+# Each entry gives the settings of one forward kernel for ordinary parallel beam.  shared_memory_parallel_forward.cu
+# explains the settings of the kernels in C++, and it explains their method.  The kernels in Triton use the same method.
+# VIEWS is the number of views that share one order of the pixel columns.  WARPS is the number of warps of a program.
+SUMS_CUDA = dict(VIEWS=2, BLOCK_P=64, THREADS=128, COLUMNS=1, KEEP_SUMS=1)
+SUMS_TRITON = dict(VIEWS=2, BLOCK_P=64, WARPS=2)
+PARALLEL_FORWARD_KERNELS = {
+    'sums_cuda_1_view': {**SUMS_CUDA, 'VIEWS': 1},
+    'sums_cuda_2_views': SUMS_CUDA,
+    'sums_cuda_4_views': {**SUMS_CUDA, 'VIEWS': 4},
+    'sums_cuda_2_views_32_columns': {**SUMS_CUDA, 'BLOCK_P': 32},
+    'sums_cuda_2_views_128_columns': {**SUMS_CUDA, 'BLOCK_P': 128},
+    'sums_cuda_2_views_read_ahead': {**SUMS_CUDA, 'COLUMNS': 2},
+    'sums_cuda_2_views_more_threads': {**SUMS_CUDA, 'THREADS': 256},
+    'sums_cuda_4_views_more_threads': {**SUMS_CUDA, 'VIEWS': 4, 'THREADS': 256},
+    'sums_triton_1_view': {**SUMS_TRITON, 'VIEWS': 1},
+    'sums_triton_2_views': SUMS_TRITON,
+    'sums_triton_4_views': {**SUMS_TRITON, 'VIEWS': 4},
+    'sums_triton_2_views_4_warps': {**SUMS_TRITON, 'WARPS': 4},
+    'sums_triton_4_views_4_warps': {**SUMS_TRITON, 'VIEWS': 4, 'WARPS': 4},
+}
+# One block of these kernels computes at most this many detector rows.
+PARALLEL_BLOCK_ROWS = 1024
+# The sort key of a pixel column is a 16-bit integer, because such integers are the fastest to sort.
+SORT_KEYS = 2**16
+# Two pixel columns with the same channel are sorted by the shift from the first to the last view of the group.  Shifts
+# that differ by less than one channel divided by this number count as equal.
+SHIFT_STEPS = 8
 # Each entry gives a back kernel and a forward kernel that a reconstruction uses together.  The version
 # branch_shared_memory uses the fastest kernels on each GPU.
 FASTEST_ON_H100 = ('shared_8x128', 'cuda_sorted')
@@ -178,10 +207,10 @@ def time_projections(model, timer):
 def use_kernel(model, name, timer):
     """This function makes ``model`` use the kernel ``name`` for every later projection.
 
-    ``name`` is a key of BACK_KERNELS, FORWARD_KERNELS, or KERNEL_PAIRS.  These kernels are for cone beam only.  With a
-    key of the first two, the projections in the other direction use mbirtorch's own kernel.  For any other name, and
-    for 'today', both directions use mbirtorch's own kernels.  ``timer`` is a GpuTimer that measures the parts of a
-    projection with a test kernel.
+    ``name`` is a key of BACK_KERNELS, FORWARD_KERNELS, KERNEL_PAIRS, or PARALLEL_FORWARD_KERNELS.  The last ones are
+    for ordinary parallel beam, and all others are for cone beam.  Except with a key of KERNEL_PAIRS, the projections in
+    the other direction use mbirtorch's own kernel.  For any other name, and for 'today', both directions use
+    mbirtorch's own kernels.  ``timer`` is a GpuTimer that measures the parts of a projection with a test kernel.
     """
     forward_function, back_function = type(model)._view_batch_bodies(model)
     back_name, forward_name = KERNEL_PAIRS.get(name, (name, name))
@@ -189,6 +218,8 @@ def use_kernel(model, name, timer):
         back_function = _back_function(back_name, timer)
     if forward_name != 'today' and forward_name in FORWARD_KERNELS:
         forward_function = _forward_function(forward_name, timer)
+    if name in PARALLEL_FORWARD_KERNELS:
+        forward_function = _parallel_forward_function(name, timer)
     model._view_batch_bodies = lambda: (forward_function, back_function)
     model.create_projectors()
 
@@ -587,12 +618,81 @@ def _launch_shared_memory_forward(b, tile, timer):
     return out
 
 
+def _parallel_forward_function(name, timer):
+    """This function returns a function that forward projects one batch of views of ordinary parallel beam.
+
+    ``name`` is a key of PARALLEL_FORWARD_KERNELS.  The returned function has the arguments and the output of
+    ``_parallel_forward_view_batch_triton``.
+    """
+    launch = _launch_sums_cuda if name.startswith('sums_cuda') else _launch_sums_triton
+    tile = PARALLEL_FORWARD_KERNELS[name]
+
+    def forward_view_batch(values, pixel_indices, view_params_batch, slice_start=0, plan=None, accumulate_into=None,
+                           kernel_order=None, **a):
+        assert a['det_channel_radius'] == 1, 'The test kernels need tap radius 1.'
+        n_p, centers, w_p_c, weight_scale = (t.contiguous() for t in triton_parallel._parallel_hfan_math(
+            pixel_indices, view_params_batch, *(a[key] for key in (
+                'num_rows', 'num_cols', 'num_channels', 'delta_det_channel', 'det_channel_offset', 'delta_voxel',
+                'delta_voxel_row'))))
+        out = accumulate_into                                       # The shape is (views, channels, stored rows).
+        if out is None:
+            out = torch.zeros((len(n_p), a['num_channels'], values.shape[1]), dtype=torch.float32, device=n_p.device)
+        with timer.part('order'):
+            order = pixel_orders(n_p, tile['VIEWS'], a['num_channels'])
+        launch(n_p, centers, w_p_c, weight_scale, order, values.contiguous(), out, tile, timer)
+        return out.permute(0, 2, 1) if accumulate_into is None else out
+
+    return _with_attributes_of(triton_parallel._parallel_forward_view_batch_triton, forward_view_batch)
+
+
+def pixel_orders(n_p, views, num_channels):
+    """This function returns one order of the pixel columns for each group of ``views`` neighboring views.
+
+    ``n_p`` has the shape (views, pixel columns), and it holds the position of each pixel column in units of channels.
+    The result has the shape (groups, pixel columns).  Pixel columns with the same channel in the middle of the group
+    follow each other.  They are sorted by the shift of n_p from the first to the last view of the group.  This shift is
+    proportional to the position of the pixel column along the ray.  Successive pixel columns therefore project to the
+    same channels or to neighboring ones in every view of the group.
+    """
+    last_views = torch.arange(views - 1, len(n_p) + views - 1, views, device=n_p.device).clamp_(max=len(n_p) - 1)
+    first, last = n_p[::views], n_p[last_views]
+    channel = torch.round((first + last) / 2)
+    keys_per_channel = SORT_KEYS // num_channels
+    # The shifts increase in the even channels and decrease in the odd channels.  The pixel columns at the end of one
+    # channel and at the start of the next channel then have nearly the same shift.
+    shift = SHIFT_STEPS * (last - first) * (1 - 2 * torch.remainder(channel, 2))
+    limit = (keys_per_channel - 1) // 2
+    key = channel * keys_per_channel + shift.clamp_(-limit, limit) + (keys_per_channel - SORT_KEYS) // 2
+    return torch.argsort(key.short(), dim=1).int()
+
+
+def _launch_sums_cuda(n_p, centers, w_p_c, weight_scale, order, values, out, tile, timer):
+    threads, (num_pixels, num_rows) = tile['THREADS'], values.shape
+    assert num_rows <= PARALLEL_BLOCK_ROWS, 'The kernel computes all detector rows in one block.'
+    tile = {**tile, 'BLOCK_R': threads * _blocks(num_rows, threads)}
+    kernel = compile_shared_memory_kernel('shared_memory_parallel_forward', tuple(tile.items()))
+    with timer.part('kernel'):
+        kernel(grid=(_blocks(num_pixels, tile['BLOCK_P']), 1, len(order)), block=(threads, 1, 1),
+               args=[n_p, centers, w_p_c, weight_scale, order, values, out, len(n_p), num_pixels, out.shape[1],
+                     num_rows, num_rows, out.shape[2]])
+
+
+def _launch_sums_triton(n_p, centers, w_p_c, weight_scale, order, values, out, tile, timer):
+    num_pixels, num_rows = values.shape
+    grid = _blocks(num_pixels, tile['BLOCK_P']), _blocks(num_rows, PARALLEL_BLOCK_ROWS), len(order)
+    with timer.part('kernel'):
+        parallel_sums_kernel[grid](
+            n_p, w_p_c, weight_scale, order, values, out, len(n_p), num_pixels, out.shape[1], num_rows, out.shape[2],
+            VIEWS=tile['VIEWS'], BLOCK_P=tile['BLOCK_P'], BLOCK_R=PARALLEL_BLOCK_ROWS,
+            ADD_ASSEMBLY=torch.version.hip is not None, num_warps=tile['WARPS'], num_stages=1)
+
+
 @functools.lru_cache(maxsize=None)
 def compile_shared_memory_kernel(name, tile):
     """This function compiles a CUDA C++ kernel for the current GPU with the compiler inside PyTorch.
 
     ``name`` is the name of the kernel, which is also the name of its source file.  ``tile`` holds the (name, value)
-    pairs of one entry of BACK_KERNELS or FORWARD_KERNELS.  The result launches the kernel.
+    pairs of the numbers that the compile command sets.  The result launches the kernel.
     """
     source, options = shared_memory_source(name, tile)
     return torch.cuda._compile_kernel(source, name, nvcc_options=options)
