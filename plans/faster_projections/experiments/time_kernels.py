@@ -86,7 +86,7 @@ CHANNELS_WITH_WEIGHT = {'branch_center_channels': False, 'branch_skipped_channel
                         **{f'branch_center_channels_{warps}_warps': False for warps in (2, 3, 4)}}
 # In these versions, the compiler for an AMD GPU can use more registers.  Each entry gives the number of warps that can
 # run on a SIMD unit at the same time.  test_kernels.use_more_registers explains it.
-MORE_REGISTERS = {'branch_more_registers': 1, 'branch_center_channels_more_registers': 1,
+MORE_REGISTERS = {'branch_more_registers': 1, 'branch_center_channels_more_registers': 1, 'branch_3_warps': 3,
                   **{f'branch_center_channels_{warps}_warps': warps for warps in (2, 3, 4)}}
 # These kernels for ordinary parallel beam run in the version branch.  test_kernels.PARALLEL_FORWARD_KERNELS and
 # test_kernels.PARALLEL_BACK_KERNELS give their settings.
@@ -233,6 +233,7 @@ EXPERIMENTS = {
                                           for kernel in ('branch', 'branch_center_channels',
                                                          'branch_center_channels_64_bit_views',
                                                          'branch_center_channels_3_warps')],
+    'vcd_three_warps_cone_on_amd': [('branch_3_warps', workload) for workload in ('iteration', 'recon')],
     'vcd_weighted_channels_multiaxis_parallel': [(kernel, workload) for workload in ('iteration', 'recon')
                                                  for kernel in ('branch', 'branch_center_channels',
                                                                 'branch_skipped_channels')],
