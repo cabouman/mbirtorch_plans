@@ -327,18 +327,19 @@ class _KernelWithOptions:
         return functools.partial(self.kernel[grid], **self.options)
 
 
-def use_more_registers():
+def use_more_registers(warps):
     """This function lets the compiler for an AMD GPU use more registers in the back kernels.
 
-    The compiler tries to use few registers, because the GPU can then run more threads at the same time.  Some kernels
-    therefore wait for almost every value that they load.  With the option waves_per_eu=1, the compiler does not save
-    registers, and it can start all loads of a view before the kernel waits.  The function changes the back kernels for
-    cone beam and multi-axis parallel beam.  Triton does not accept the option for an NVIDIA GPU.  Call this function
-    after all functions that change the source of these kernels.
+    A compute unit of the GPU has four SIMD units.  The warps that run on a SIMD unit at the same time share its
+    registers, so the compiler tries to use few registers.  Some kernels therefore wait for almost every value that they
+    load.  This function limits the number of these warps to ``warps``.  The compiler can then use more registers, and
+    it can start more loads before the kernel waits.  The function changes the back kernels for cone beam and multi-axis
+    parallel beam.  Triton does not accept this limit for an NVIDIA GPU.  Call this function after all functions that
+    change the source of these kernels.
     """
-    triton_cone._cone_back_kernel = _KernelWithOptions(triton_cone._cone_back_kernel, waves_per_eu=1)
+    triton_cone._cone_back_kernel = _KernelWithOptions(triton_cone._cone_back_kernel, waves_per_eu=warps)
     triton_multiaxis._multiaxis_back_kernel = _KernelWithOptions(triton_multiaxis._multiaxis_back_kernel,
-                                                                 waves_per_eu=1)
+                                                                 waves_per_eu=warps)
 
 
 def remove_load_masks():

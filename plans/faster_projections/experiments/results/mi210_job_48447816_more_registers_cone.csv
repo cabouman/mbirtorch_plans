@@ -1,0 +1,85 @@
+version,stored_views,pixels,slices,groups,group_slices,ms,ms_max,checksum
+branch,128,one subset,16,,,0.3232,0.3578,199056
+branch,1024,one subset,16,,,0.3147,0.3362,228204
+branch,128,one subset,32,,,0.4723,0.5106,71410
+branch,1024,one subset,32,,,0.3934,0.4139,130122
+branch,128,one subset,64,,,0.7294,0.792,843764
+branch,1024,one subset,64,,,0.6438,0.6941,959704
+branch,128,one subset,128,,,1.2821,1.3362,518936
+branch,1024,one subset,128,,,1.2062,1.2176,751496
+branch,128,one subset,256,,,2.4605,2.5331,659416
+branch,1024,one subset,256,,,2.4357,2.4952,126385
+branch,128,one subset,512,,,4.604,4.6823,360497
+branch,1024,one subset,512,,,4.8627,4.9296,290107
+branch,128,one subset,1008,,,9.0058,12.2658,528010
+branch,1024,one subset,1008,,,9.7584,9.802,860604
+branch,128,all,16,,,61.0072,65.0721,114696
+branch,1024,all,16,,,52.2382,52.498,657506
+branch,128,all,32,,,80.9197,81.9385,88386
+branch,1024,all,32,,,73.7751,75.9853,171839
+branch,128,all,64,,,99.4584,100.8886,472492
+branch,1024,all,64,,,88.7524,92.4681,623260
+branch,128,all,128,,,145.4884,145.9426,771241
+branch,1024,all,128,,,137.2101,137.5245,75060
+branch,128,all,256,,,284.0328,286.9848,238559
+branch,1024,all,256,,,273.5355,275.8227,868159
+branch,128,all,512,,,585.2054,586.3583,532420
+branch,1024,all,512,,,558.669,562.3152,825527
+branch,128,all,1008,,,1147.9989,1156.9565,413581
+branch,1024,all,1008,,,957.8655,961.0744,769545
+branch_more_registers,128,one subset,16,,,0.5267,0.552,199056
+branch_more_registers,1024,one subset,16,,,0.5294,0.5506,228204
+branch_more_registers,128,one subset,32,,,0.6494,0.671,71410
+branch_more_registers,1024,one subset,32,,,0.6178,0.896,130122
+branch_more_registers,128,one subset,64,,,0.951,0.9781,843764
+branch_more_registers,1024,one subset,64,,,0.8629,0.891,959704
+branch_more_registers,128,one subset,128,,,1.7696,1.8291,518936
+branch_more_registers,1024,one subset,128,,,1.3882,1.4469,751496
+branch_more_registers,128,one subset,256,,,3.4543,3.4909,659416
+branch_more_registers,1024,one subset,256,,,2.7728,2.8672,126385
+branch_more_registers,128,one subset,512,,,6.5186,6.5751,360497
+branch_more_registers,1024,one subset,512,,,5.3357,5.4424,290107
+branch_more_registers,128,one subset,1008,,,12.5995,12.6681,528010
+branch_more_registers,1024,one subset,1008,,,10.6319,10.6878,860604
+branch_more_registers,128,all,16,,,55.2754,58.8439,114696
+branch_more_registers,1024,all,16,,,55.123,55.2158,657506
+branch_more_registers,128,all,32,,,71.1377,71.1956,88386
+branch_more_registers,1024,all,32,,,66.0281,66.1638,171839
+branch_more_registers,128,all,64,,,102.4593,102.5953,472492
+branch_more_registers,1024,all,64,,,90.9133,91.0409,623260
+branch_more_registers,128,all,128,,,182.7611,183.0508,771241
+branch_more_registers,1024,all,128,,,156.822,157.8114,75060
+branch_more_registers,128,all,256,,,369.0302,369.1828,238559
+branch_more_registers,1024,all,256,,,315.6166,319.1406,868159
+branch_more_registers,128,all,512,,,746.6454,750.1631,532420
+branch_more_registers,1024,all,512,,,624.8855,625.1854,825527
+branch_more_registers,128,all,1008,,,1471.6837,1475.6088,413581
+branch_more_registers,1024,all,1008,,,1232.3527,1235.2428,769545
+branch_center_channels_more_registers,128,one subset,16,,,0.5632,0.6347,199056
+branch_center_channels_more_registers,1024,one subset,16,,,0.5782,0.6093,228204
+branch_center_channels_more_registers,128,one subset,32,,,0.6299,0.6638,71410
+branch_center_channels_more_registers,1024,one subset,32,,,0.6366,0.6622,130122
+branch_center_channels_more_registers,128,one subset,64,,,0.8061,0.8389,843764
+branch_center_channels_more_registers,1024,one subset,64,,,0.8526,0.8838,959704
+branch_center_channels_more_registers,128,one subset,128,,,1.3155,1.3536,518936
+branch_center_channels_more_registers,1024,one subset,128,,,1.3386,1.3776,751496
+branch_center_channels_more_registers,128,one subset,256,,,2.5917,2.6759,659416
+branch_center_channels_more_registers,1024,one subset,256,,,2.6584,2.6904,126385
+branch_center_channels_more_registers,128,one subset,512,,,4.9527,5.0607,360497
+branch_center_channels_more_registers,1024,one subset,512,,,5.022,5.1036,290107
+branch_center_channels_more_registers,128,one subset,1008,,,9.7732,9.8254,528010
+branch_center_channels_more_registers,1024,one subset,1008,,,9.9006,9.9945,860604
+branch_center_channels_more_registers,128,all,16,,,61.1634,61.3026,114696
+branch_center_channels_more_registers,1024,all,16,,,63.0386,63.1807,657506
+branch_center_channels_more_registers,128,all,32,,,68.6368,68.7587,88386
+branch_center_channels_more_registers,1024,all,32,,,68.3369,68.4718,171839
+branch_center_channels_more_registers,128,all,64,,,86.4985,89.9398,472492
+branch_center_channels_more_registers,1024,all,64,,,90.667,90.8587,623260
+branch_center_channels_more_registers,128,all,128,,,152.7549,153.4642,771241
+branch_center_channels_more_registers,1024,all,128,,,160.2663,161.0297,75060
+branch_center_channels_more_registers,128,all,256,,,306.6903,318.873,238559
+branch_center_channels_more_registers,1024,all,256,,,319.1891,322.8129,868159
+branch_center_channels_more_registers,128,all,512,,,605.0327,608.4433,532420
+branch_center_channels_more_registers,1024,all,512,,,624.572,624.8668,825527
+branch_center_channels_more_registers,128,all,1008,,,1227.8113,1231.3992,413581
+branch_center_channels_more_registers,1024,all,1008,,,1284.9755,1288.019,769545

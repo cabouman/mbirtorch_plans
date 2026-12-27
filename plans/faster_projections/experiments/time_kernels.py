@@ -82,9 +82,12 @@ VIEWS_64_BIT = ('branch_64_bit_views', 'branch_center_channels_64_bit_views')
 # In these versions, the back kernels do not load the channels with zero weight.  Each entry gives the argument of
 # test_kernels.avoid_channels_without_weight.
 CHANNELS_WITH_WEIGHT = {'branch_center_channels': False, 'branch_skipped_channels': True,
-                        'branch_center_channels_64_bit_views': False, 'branch_center_channels_more_registers': False}
-# In these versions, the compiler for an AMD GPU can use more registers.  test_kernels.use_more_registers explains it.
-MORE_REGISTERS = ('branch_more_registers', 'branch_center_channels_more_registers')
+                        'branch_center_channels_64_bit_views': False, 'branch_center_channels_more_registers': False,
+                        **{f'branch_center_channels_{warps}_warps': False for warps in (2, 3, 4)}}
+# In these versions, the compiler for an AMD GPU can use more registers.  Each entry gives the number of warps that can
+# run on a SIMD unit at the same time.  test_kernels.use_more_registers explains it.
+MORE_REGISTERS = {'branch_more_registers': 1, 'branch_center_channels_more_registers': 1,
+                  **{f'branch_center_channels_{warps}_warps': warps for warps in (2, 3, 4)}}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -119,8 +122,6 @@ FINAL_RUNS = [(kernel, workload) for workload in ('iteration', 'recon', 'recon_u
               for kernel in ('today', 'final', 'branch')]
 BOTH_CHANGES_RUNS = [(kernel, workload) for workload in ('iteration', 'recon')
                      for kernel in ('today', 'final', 'both_changes')]
-MORE_REGISTERS_RUNS = [(kernel, workload) for workload in ('iteration', 'recon')
-                       for kernel in ('branch', *MORE_REGISTERS)]
 # With 16 detector rows, VCD keeps the usual order of the sinogram in cone beam and in multi-axis parallel beam.
 FEW_ROWS_RUNS = [(kernel, workload) for workload in ('back_all', 'forward_all', 'iteration', 'recon')
                  for kernel in ('today', 'branch', 'today')]
@@ -216,8 +217,15 @@ EXPERIMENTS = {
     'both_changes_cone': BOTH_CHANGES_RUNS,
     'both_changes_parallel': BOTH_CHANGES_RUNS,
     'both_changes_multiaxis_parallel': BOTH_CHANGES_RUNS,
-    'vcd_more_registers_cone': MORE_REGISTERS_RUNS,
-    'vcd_more_registers_multiaxis_parallel': MORE_REGISTERS_RUNS,
+    'vcd_weighted_channels_cone': [(kernel, workload) for workload in ('iteration', 'recon')
+                                   for kernel in ('branch', 'branch_center_channels')],
+    'vcd_weighted_channels_cone_on_amd': [(kernel, workload) for workload in ('iteration', 'recon')
+                                          for kernel in ('branch', 'branch_center_channels',
+                                                         'branch_center_channels_64_bit_views',
+                                                         'branch_center_channels_3_warps')],
+    'vcd_weighted_channels_multiaxis_parallel': [(kernel, workload) for workload in ('iteration', 'recon')
+                                                 for kernel in ('branch', 'branch_center_channels',
+                                                                'branch_skipped_channels')],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -236,7 +244,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'final_parallel': 'parallel', 'final_multiaxis_parallel': 'multiaxis_parallel',
               'final_multiaxis_back_masks': 'multiaxis_parallel', 'final_multiaxis_projections': 'multiaxis_parallel',
               'both_changes_parallel': 'parallel', 'both_changes_multiaxis_parallel': 'multiaxis_parallel',
-              'vcd_more_registers_multiaxis_parallel': 'multiaxis_parallel',
+              'vcd_weighted_channels_multiaxis_parallel': 'multiaxis_parallel',
               'final_parallel_back_kernel': 'parallel', 'few_rows_parallel': 'parallel',
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
@@ -435,7 +443,7 @@ def change_mbirtorch(version):
     if version in VIEWS_64_BIT:
         use_64_bit_view_offsets()
     if version in MORE_REGISTERS:
-        use_more_registers()
+        use_more_registers(MORE_REGISTERS[version])
 
 
 def check_triton_kernels(model, geometry):
