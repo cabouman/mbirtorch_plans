@@ -2,7 +2,7 @@
 
 Status: ACTIVE
 Updated: 2026-12-27
-Code: mbirtorch branch claude/faster-projections (on main ae82c8f, in greg_dev up to 83730f1, not in prerelease)
+Code: mbirtorch branch claude/faster-projections (on main ae82c8f, merged into greg_dev, not into prerelease)
 Next step: Greg reviews the branch claude/faster-projections and decides the open points at the end of Section 1.
 
 ## 1. Summary
@@ -934,10 +934,11 @@ The branch contains all these changes.  With the last commit, all 527 tests pass
 commit 05c5302, all tests also passed on one GPU of both models, except the 31 tests that need two GPUs.
 `experiments/time_final_version.md` and `experiments/time_on_amd.md` give the results.
 
-Everything up to commit 83730f1 is merged into `greg_dev`, which is the branch that the nightly runs (commit c96c619,
-2026-12-26).  The branch is not merged into `prerelease` or `main`.
+The whole branch is merged into `greg_dev`, which is the branch that the nightly runs (commit 5826e4b, 2026-12-27).  It
+is not merged into `prerelease` or `main`.
 
-The nightly of 2026-12-27 measured commit c96c619.  All 522 GPU tests passed.  The VCD test for cone beam at the largest
+The nightly of 2026-12-27 measured an earlier merge (commit c96c619), which contains the branch up to commit 83730f1.
+All 522 GPU tests passed.  The VCD test for cone beam at the largest
 size took 24.8 s on one H100, 13.5 s on two, and 9.1 s on four.  The first two times agree with those of Section 4.
 
 ### Work before the stages
