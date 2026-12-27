@@ -1,13 +1,28 @@
 """This script looks for the cause of a crash on an MI210.
 
-Usage: python find_crash_on_amd.py <mbirtorch commit folder> [<part>]
+Usage: python find_crash_on_amd.py <mbirtorch commit folder> <single_parts, combinations, or the name of one part>
 
 The test kernels for ordinary parallel beam crash there if they project subsets of 6026 pixel columns.  The errors are
 in host memory, and they differ from run to run.  The same kernels finish if they project all pixels at once.  This
 script repeats each part of a projection many times.  Every part runs in its own process, so a crash ends only this
 part.  The script then runs a part that crashed again in the debugger rocgdb, which prints the functions that each
 thread was running.
+
+In the first job (48448562), each part finished when it ran alone.  Only a kernel together with the sorting crashed.
+The parts in COMBINATIONS therefore change one thing in this combination:
+    triton_with_sort                 the combination that crashed
+    without_events                   the same without the CUDA events that measure the time
+    float_order                      it sorts 32-bit floats, as mbirtorch's own forward kernel does
+    channel_order                    it sorts the 16-bit channels, as the C++ kernels for cone beam do
+    keys_without_sort                it computes the keys, but it does not sort them
+    sort_of_fixed_keys               it sorts keys that were computed before
+    order_stays_in_memory            the program keeps the last eight orders, so PyTorch does not reuse their memory
+    matrix_product                   a matrix product replaces the kernel
+    launches_wait                    HIP waits for each kernel (the variable HIP_LAUNCH_BLOCKING)
+    without_profiler                 the profiler library of ROCm does not load (ROCPROFILER_REGISTER_ENABLED)
 """
+import collections
+import contextlib
 import os
 import subprocess
 import sys
@@ -15,9 +30,12 @@ import time
 
 REPETITIONS = 2000
 DEBUGGER = '/opt/rocm/bin/rocgdb'
-PARTS = ('geometry', 'sort_floats', 'sort_channels_128', 'sort_channels_64', 'sort_channels_32', 'arange', 'index',
-         'remainder', 'keys', 'orders_1', 'orders_2', 'orders_4', 'orders_2_without_events', 'triton_fixed_order',
-         'cuda_fixed_order', 'triton_with_sort')
+SINGLE_PARTS = ('geometry', 'sort_floats', 'sort_channels_128', 'sort_channels_64', 'sort_channels_32', 'arange',
+                'index', 'remainder', 'keys', 'orders_1', 'orders_2', 'orders_4', 'orders_2_without_events',
+                'triton_fixed_order', 'cuda_fixed_order')
+COMBINATIONS = ('triton_with_sort', 'without_events', 'float_order', 'channel_order', 'keys_without_sort',
+                'sort_of_fixed_keys', 'order_stays_in_memory', 'matrix_product', 'launches_wait', 'without_profiler')
+VARIABLES = {'launches_wait': {'HIP_LAUNCH_BLOCKING': '1'}, 'without_profiler': {'ROCPROFILER_REGISTER_ENABLED': '0'}}
 
 
 def functions():
@@ -50,6 +68,42 @@ def functions():
             t.pixel_orders = lambda *args: order
         return lambda: t._launch_parallel('forward', geometry, values, out, rows, channels, tile, timer)
 
+    def combination(name):
+        fixed_order, orders = pixel_orders(n_p.cpu(), 2, channels).to('cuda'), collections.deque(maxlen=8)
+        saved_keys = []
+        torch.argsort = lambda key, dim: saved_keys.append(key) or argsort(key, dim=dim)
+        pixel_orders(n_p, 2, channels)
+        torch.argsort = argsort
+
+        def before_fixed_order(function):
+            def order(*args):
+                function()
+                return fixed_order
+            return order
+
+        def order_that_stays(*args):
+            orders.append(pixel_orders(*args))
+            return orders[-1]
+
+        def product():
+            with timer.part('order'):
+                pixel_orders(n_p, 2, channels)
+            with timer.part('kernel'):
+                matrix @ matrix
+
+        if name == 'without_events':
+            timer.part = lambda name: contextlib.nullcontext()
+        if name == 'matrix_product':
+            matrix = torch.rand((3072, 3072), device='cuda')
+            return product
+        other_orders = {'float_order': lambda *args: argsort(n_p[::2], dim=1).int(),
+                        'channel_order': lambda *args: argsort(centers[::2].short(), dim=1).int(),
+                        'keys_without_sort': before_fixed_order(keys),
+                        'sort_of_fixed_keys': before_fixed_order(lambda: argsort(saved_keys[0], dim=1).int()),
+                        'order_stays_in_memory': order_that_stays}
+        t.pixel_orders = other_orders.get(name, pixel_orders)
+        return launch('sums_triton_2_views', False)
+
     parts = {'geometry': lambda: t._parallel_geometry(pixels, angles, a),
              'sort_floats': lambda: argsort(n_p, dim=1),
              **{f'sort_channels_{128 // step}': lambda step=step: argsort(centers[::step].short(), dim=1)
@@ -60,9 +114,10 @@ def functions():
              'keys': keys,
              **{f'orders_{views}': lambda views=views: pixel_orders(n_p, views, channels) for views in (1, 2, 4)},
              'orders_2_without_events': lambda: pixel_orders(n_p, 2, channels)}
-    kernels = {'triton_fixed_order': ('sums_triton_2_views', True), 'cuda_fixed_order': ('sums_cuda_2_views', True),
-               'triton_with_sort': ('sums_triton_2_views', False)}
-    return parts, {name: lambda arguments=arguments: launch(*arguments) for name, arguments in kernels.items()}, timer
+    kernels = {'triton_fixed_order': lambda: launch('sums_triton_2_views', True),
+               'cuda_fixed_order': lambda: launch('sums_cuda_2_views', True),
+               **{name: lambda name=name: combination(name) for name in COMBINATIONS}}
+    return parts, kernels, timer
 
 
 def run(part):
@@ -83,21 +138,22 @@ def run(part):
     print(f'{part}: finished after {time.perf_counter() - start:.2f} s, GPU time {seconds}', flush=True)
 
 
-def main(folder):
+def main(folder, names):
     """This function runs each part in its own process, and it runs the parts that crash again in the debugger."""
     # UCX is a library that PyTorch loads.  It handles errors itself unless this variable is 'none'.  With the last
     # variable, the C library stops the process as soon as it finds an error in its memory.
     environment = {**os.environ, 'PYTHONPATH': folder, 'UCX_HANDLE_ERRORS': 'none', 'PYTHONFAULTHANDLER': '1'}
     crashed = []
-    for part in PARTS:
+    for part in names:
         command = [sys.executable, os.path.abspath(__file__), folder, part]
-        result = subprocess.run(command, env=environment, capture_output=True, text=True)
+        result = subprocess.run(command, env={**environment, **VARIABLES.get(part, {})}, capture_output=True, text=True)
         lines = (result.stdout + result.stderr).splitlines()
-        print(f'=== {part}: exit code {result.returncode}', *lines[-25:], sep='\n', flush=True)
+        lines = [line for line in lines if not line.startswith(('(null)', 'Extension modules'))]
+        print(f'=== {part}: exit code {result.returncode}', *lines[-12:], sep='\n', flush=True)
         if result.returncode != 0:
             crashed.append(part)
     print('crashed:', *(crashed or ['none']), flush=True)
-    for part in crashed[:3]:
+    for part in crashed[:1]:
         command = [DEBUGGER, '-batch', '-ex', 'run', '-ex', 'thread apply all backtrace 30', '--args', sys.executable,
                    os.path.abspath(__file__), folder, part]
         result = subprocess.run(command, env={**environment, 'MALLOC_CHECK_': '3'}, capture_output=True, text=True)
@@ -106,7 +162,7 @@ def main(folder):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3:
-        run(sys.argv[2])
+    if sys.argv[2:] in (['single_parts'], ['combinations']):
+        main(sys.argv[1], SINGLE_PARTS if sys.argv[2] == 'single_parts' else 2 * COMBINATIONS)
     else:
-        main(sys.argv[1])
+        run(sys.argv[2])
