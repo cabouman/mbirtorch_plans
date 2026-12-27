@@ -3,7 +3,7 @@
 Usage: python time_block_sizes.py <test> <geometry> <mbirtorch clone> <output folder>
 
 The script measures the back projection of one batch of views of the nightly case onto one VCD subset, or onto all pixel
-columns.  There are eight tests:
+columns.  There are nine tests:
 
 - block_sizes compares block sizes.  In the version adjacent_slices of time_kernels.py, a program of the kernel computes
   GROUPS groups of GROUP_SLICES adjacent slices for BLOCK_P pixel columns.  Each thread computes GROUPS slices of one
@@ -24,9 +24,13 @@ columns.  There are eight tests:
 - pixel_counts projects fewer pixel columns than one VCD subset of the nightly case has, as in smaller scans.  mbirtorch
   launches the kernel for a large part of the slices first, and then for the rest.  The version one_launch computes all
   slices in one launch instead, and the test runs all possible sizes of its programs.
+- program_sizes compares the sizes of the programs for the voxels of the test voxel_sizes.  It uses the version
+  one_launch and all slices of the volume.  On an AMD GPU, the version one_launch_3_warps also gives the compiler more
+  registers.  The GPU stores all 1024 views.
 
-The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  The test
-pixel_counts has many rows, so the script also writes table.csv, which has the times of all versions in one row.
+The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  The tests
+pixel_counts and program_sizes have many rows, so the script also writes table.csv, which has the times of all versions
+in one row.
 """
 import csv
 import os
@@ -47,7 +51,11 @@ TESTS = {'block_sizes': (('final', 'adjacent_slices', 'adjacent_rows_together'),
                           'branch_center_channels_2_warps'), POWERS_OF_TWO),
          'voxel_sizes': (('final', 'last_kernels', 'last_kernels_no_limit', 'last_kernels_256_slices',
                           'last_kernels_256_slices_no_limit'), None),
-         'pixel_counts': (('final', 'corrected', 'one_launch'), (112, 208, 336, 448, 720, 1008))}
+         'pixel_counts': (('final', 'corrected', 'one_launch'), (112, 208, 336, 448, 720, 1008)),
+         'program_sizes': (('final', 'corrected', 'one_launch', 'one_launch_3_warps'), None)}
+TESTS_WITH_A_TABLE = ('pixel_counts', 'program_sizes')
+VERSIONS_IN_ONE_LAUNCH = ('one_launch', 'one_launch_3_warps')
+VERSIONS_FOR_AMD = ('one_launch_3_warps',)
 PIXEL_COUNTS = (400, 900, 1800, 3600)
 BLOCKS_IN_ONE_LAUNCH = (32, 64, 128, 256, 512)
 SMALLEST_GROUP = 16             # In the version one_launch, the threads of a warp compute at least this many slices.
@@ -59,6 +67,7 @@ SMALLEST_BLOCK = 128            # All 1008 slices are also measured with smaller
 MOST_SLICES_PER_THREAD = 16     # The number of registers limits this number.
 VIEWS_IN_BATCH = 128
 REPEATS = 10                    # The number of timed back projections, after one that compiles the kernel.
+FEW_REPEATS = 3                 # The test program_sizes uses this number for all pixel columns.
 MS_DIGITS = 4                   # results.csv has this many digits after the decimal point of a time in milliseconds.
 CHECKSUMS = 10**6               # A checksum is smaller than this number, which keeps results.csv short.
 COLUMNS = ('version', 'voxel_size', 'slice_thickness', 'channel_radius', 'row_radius', 'stored_views', 'pixels',
@@ -80,10 +89,13 @@ def block_sizes(num_slices, threads_per_warp):
     return sizes
 
 
-def sizes_in_one_launch(threads_per_warp):
-    """This function returns the numbers of groups and of slices per group that the version one_launch runs."""
+def sizes_in_one_launch(smallest_group, threads_per_warp):
+    """This function returns the numbers of groups and of slices per group that the version one_launch runs.
+
+    A group has at least ``smallest_group`` slices.
+    """
     return [(groups, block_slices // groups) for block_slices in BLOCKS_IN_ONE_LAUNCH for groups in (16, 8, 4, 2, 1)
-            if SMALLEST_GROUP <= block_slices // groups <= threads_per_warp]
+            if smallest_group <= block_slices // groups <= threads_per_warp]
 
 
 def one_launch(groups, group_slices):
@@ -105,7 +117,7 @@ def measure(test, version, geometry, path):
     change_mbirtorch(version)
     timer, rows = GpuTimer(), []
     time_projections(nightly_model(geometry), timer)            # The timer then measures the kernels for every model.
-    for voxels in {'voxel_sizes': VOXELS, 'pixel_counts': VOXELS[:2]}.get(test, VOXELS[:1]):
+    for voxels in {'voxel_sizes': VOXELS, 'pixel_counts': VOXELS[:2], 'program_sizes': VOXELS}.get(test, VOXELS[:1]):
         rows += measure_voxels(test, version, geometry, voxels, timer)
     with open(path, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
@@ -139,27 +151,32 @@ def measure_voxels(test, version, geometry, voxels, timer):
     batch = kernel_order.stored_copy(torch.rand((VIEWS_IN_BATCH, ROWS, CHANNELS), device='cuda',
                                                 generator=torch.Generator('cuda').manual_seed(SEED)))
     sinograms = {VIEWS_IN_BATCH: batch}
-    if test in TESTS_WITH_TWO_SINOGRAMS:
+    if test in TESTS_WITH_TWO_SINOGRAMS or test == 'program_sizes':
         all_views = torch.zeros((VIEWS, *batch.shape[1:]), device='cuda')
         all_views[:VIEWS_IN_BATCH] = batch
         sinograms[VIEWS] = all_views[:VIEWS_IN_BATCH]
+    if test == 'program_sizes':
+        del sinograms[VIEWS_IN_BATCH]
     threads_per_warp = 32 if torch.version.hip is None else 64
     pixel_sets = {'one subset': vcd_subsets('cuda')[0], 'all': torch.as_tensor(all_pixels(), device='cuda')}
     if test == 'pixel_counts':
         # The pixel columns of a set are far apart in the volume, like those of a VCD subset.
-        pixel_sets = {count: pixel_sets['all'][::len(pixel_sets['all']) // count][:count] for count in PIXEL_COUNTS}
+        pixels = pixel_sets['all']
+        pixel_sets = {count: pixels[::len(pixels) // count][:count] for count in PIXEL_COUNTS}
     rows = []
     for name, pixels in pixel_sets.items():
+        repeats = FEW_REPEATS if test == 'program_sizes' and name == 'all' else REPEATS
         for slices in TESTS[test][1] or (nightly_case.SLICES,):
             if slices > nightly_case.SLICES:
                 continue
             chosen_sizes = [(None, None)]                       # mbirtorch chooses the sizes.
             if test == 'block_sizes' and version != 'final':
                 chosen_sizes = block_sizes(slices, threads_per_warp)
-            elif version == 'one_launch':
-                chosen_sizes = sizes_in_one_launch(threads_per_warp)
+            elif version in VERSIONS_IN_ONE_LAUNCH:
+                smallest_group = SMALLEST_GROUP if test == 'pixel_counts' else threads_per_warp
+                chosen_sizes = sizes_in_one_launch(smallest_group, threads_per_warp)
             for groups, group_slices in chosen_sizes:
-                if version == 'one_launch':
+                if version in VERSIONS_IN_ONE_LAUNCH:
                     module._back_slice_ranges = one_launch(groups, group_slices)
                 elif groups:
                     sizes = warps * threads_per_warp // group_slices, groups, group_slices
@@ -167,7 +184,7 @@ def measure_voxels(test, version, geometry, voxels, timer):
                 out = torch.zeros((len(pixels), slices), dtype=torch.float32, device='cuda')
                 for stored_views, sino in sinograms.items():
                     times = []
-                    for _ in range(REPEATS + 1):
+                    for _ in range(repeats + 1):
                         back(sino, pixels, view_params, **arguments,
                              slice_start=(nightly_case.SLICES - slices) // 2, band_slices=slices, accumulate_into=out,
                              kernel_order=kernel_order)
@@ -181,12 +198,14 @@ def measure_voxels(test, version, geometry, voxels, timer):
 
 
 def write_table(rows, path):
-    """This function writes one row for each input to ``path``.  Each version and each size has a column with its time."""
-    names = ('voxel_size', 'channel_radius', 'row_radius', 'pixels', 'slices')
+    """This function writes one row for each input to ``path``.  Each version and size has a column with its time."""
+    names = ('voxel_size', 'slice_thickness', 'channel_radius', 'row_radius', 'pixels', 'slices')
     table, checksums = {}, {}
     for row in rows:
         key = tuple(row[name] for name in names)
-        column = f"{row['groups']}x{row['group_slices']}" if row['groups'] else row['version']
+        column = row['version']
+        if row['groups']:
+            column = f"{row['groups']}x{row['group_slices']}" + column.removeprefix('one_launch')
         table.setdefault(key, dict(zip(names, key)))[column] = f"{float(row['ms']):.3f}"
         checksums.setdefault(key, set()).add(row['checksum'])
     for key, row in table.items():
@@ -198,13 +217,15 @@ def write_table(rows, path):
 
 
 def main(test, geometry, clone, folder):
-    from time_kernels import environment, source_folder
+    from time_kernels import environment, on_amd_gpu, source_folder
     folder = os.path.abspath(folder)
     os.makedirs(folder)
     with open(os.path.join(folder, 'environment.txt'), 'w') as f:
         f.write(environment(clone))
     rows = []
     for version in TESTS[test][0]:
+        if version in VERSIONS_FOR_AMD and not on_amd_gpu():
+            continue
         path = os.path.join(folder, f'{version}.csv')
         command = [sys.executable, '-u', os.path.abspath(__file__), test, version, geometry, path, 'measure']
         subprocess.run(command, env={**os.environ, 'PYTHONPATH': source_folder(version, clone, folder)}, check=True)
@@ -214,7 +235,7 @@ def main(test, geometry, clone, folder):
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
-    if test == 'pixel_counts':
+    if test in TESTS_WITH_A_TABLE:
         write_table(rows, os.path.join(folder, 'table.csv'))
 
 

@@ -3,8 +3,8 @@
 # Each argument is one of these:
 # - an experiment of time_kernels.py
 # - "<test>_<geometry>" for a test of time_block_sizes.py, for example "block_sizes_cone".  The tests are block_sizes,
-#   slice_counts, sinogram_sizes, weighted_channels, more_registers, warp_limits, voxel_sizes, and pixel_counts.  The
-#   geometry is cone or multiaxis_parallel.
+#   slice_counts, sinogram_sizes, weighted_channels, more_registers, warp_limits, voxel_sizes, pixel_counts, and
+#   program_sizes.  The geometry is cone or multiaxis_parallel.
 # - "nightly_<geometry>_cells:<version>", which runs nightly_cells.py for one geometry of the nightly, for example cone
 # - a path in mbirtorch that starts with "tests", which pytest runs in the clone in ROOT
 # - "<path>:<version>", which runs the same tests in another version of mbirtorch
@@ -18,7 +18,7 @@ PLANS=${PLANS:-$ROOT/mbirtorch_plans}
 EXPERIMENTS=$PLANS/plans/faster_projections/experiments
 OUT=$ROOT/results_$SLURM_JOB_ID
 BLOCK_TESTS="block_sizes|slice_counts|sinogram_sizes|weighted_channels|more_registers|warp_limits|voxel_sizes"
-BLOCK_TESTS="$BLOCK_TESTS|pixel_counts"
+BLOCK_TESTS="$BLOCK_TESTS|pixel_counts|program_sizes"
 export PYTHONDONTWRITEBYTECODE=1            # The job writes nothing into the Python environment.
 
 echo "mbirtorch commit: $(git -C "$ROOT/mbirtorch" rev-parse HEAD)"

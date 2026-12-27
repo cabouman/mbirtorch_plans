@@ -93,7 +93,7 @@ CHANNELS_WITH_WEIGHT = {'branch_center_channels': False, 'branch_skipped_channel
 # In these versions, the compiler for an AMD GPU can use more registers.  Each entry gives the number of warps that can
 # run on a SIMD unit at the same time.  test_kernels.use_more_registers explains it.
 MORE_REGISTERS = {'branch_more_registers': 1, 'branch_center_channels_more_registers': 1, 'branch_3_warps': 3,
-                  **{f'branch_center_channels_{warps}_warps': warps for warps in (2, 3, 4)}}
+                  **{f'branch_center_channels_{warps}_warps': warps for warps in (2, 3, 4)}, 'one_launch_3_warps': 3}
 # These kernels for ordinary parallel beam run in the version branch.  test_kernels.PARALLEL_FORWARD_KERNELS and
 # test_kernels.PARALLEL_BACK_KERNELS give their settings.
 SUMS_CUDA_KERNELS = ('sums_cuda_1_view', 'sums_cuda_2_views', 'sums_cuda_4_views', 'sums_cuda_2_views_32_columns',
@@ -131,11 +131,11 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            'both_changes': 'bf8740e',
            **{name: '05c5302' for name in ('new_kernels', *WITHOUT_SORTING, *PIXELS_PER_STEP)},
            'smaller_programs': 'd18f4a7', **{name: '862ba8c' for name in ('last_kernels', *BACK_PROGRAMS)},
-           'corrected': 'ec4f780', 'one_launch': 'ec4f780',
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
-                                           *BOTH_KERNELS, *BOTH_STORES_OR_SUMS_KERNELS)}}
+                                           *BOTH_KERNELS, *BOTH_STORES_OR_SUMS_KERNELS)},
+           **{name: 'ec4f780' for name in ('corrected', 'one_launch', 'one_launch_3_warps')}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
