@@ -938,8 +938,8 @@ The whole branch is merged into `greg_dev`, which is the branch that the nightly
 is not merged into `prerelease` or `main`.
 
 The nightly of 2026-12-27 measured an earlier merge (commit c96c619), which contains the branch up to commit 83730f1.
-All 522 GPU tests passed.  The VCD test for cone beam at the largest
-size took 24.8 s on one H100, 13.5 s on two, and 9.1 s on four.  The first two times agree with those of Section 4.
+All 522 GPU tests passed.  The VCD test for cone beam at the largest size took 24.8 s on one H100, 13.5 s on two, and
+9.1 s on four.  The first two times agree with those of Section 4.
 
 ### Work before the stages
 
