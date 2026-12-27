@@ -12,6 +12,10 @@ default on a Mac.
 A built-in operation of torch, `embedding_bag`, removes the cost.  On the Mac's CPU, the parallel back projection with this
 operation takes 20% to 46% of the time of 0.2.1.  It needs no compilation.
 
+**Decision (Greg, 2026-12-27).**  On a CPU, mbirtorch uses `embedding_bag` for the parallel back projection.  MPS keeps the
+compiled function with tensors.  The change is on the mbirtorch branch `claude/project-thread-21wsix` (36dca87), and
+greg_dev contains it since 9c4a9a9.
+
 **Method.**  `time_projections_on_mac.py` compares four variants:
 
 - "0.2.1" is mbirtorch at commit ae82c8f.
@@ -139,7 +143,7 @@ memory.
 
 **The copy and the stored weights need more memory.**  On Linux, one back projection of a 256 x 256 x 256 sinogram added up to
 284 MiB to the memory of the process with `embedding_bag`.  It added 214 MiB with the tensors and 230 MiB with 0.2.1.
-These numbers come from a separate measurement of the code that is proposed for mbirtorch.
+These numbers come from a separate measurement of the code on the mbirtorch branch.
 
 ## Limits
 
