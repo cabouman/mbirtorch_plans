@@ -400,6 +400,7 @@ for geometry in ('cone', 'multiaxis_parallel', 'parallel'):
     name = f'best_sizes_{geometry}'
     EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon', 'recon_unweighted')
                          for kernel in ('today', 'best_sizes')]
+    EXPERIMENTS[f'{name}_on_two_gpus'] = [(kernel, 'recon' + TWO_GPUS) for kernel in ('today', 'best_sizes')]
     for rows in (64, 32, 16):
         EXPERIMENTS[f'{name}_{rows}_rows'] = [(kernel, workload)
                                               for workload in ('back_all', 'forward_all', 'iteration', 'recon')

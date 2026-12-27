@@ -123,9 +123,11 @@ def forward_launches(radius=1, order=None):
     return {name: today if name == 'today' else test_kernel for name in FORWARD_KERNELS if not name.startswith('cuda')}
 
 
-def compile_triton_kernel(kernel, args, constants, options=TRITON_OPTIONS):
-    """This function compiles a Triton kernel as a launch with these arguments would.  It returns the cubin file."""
-    target = GPUTarget('cuda', ARCHITECTURE, THREADS_PER_WARP)
+def compile_kernel(kernel, args, constants, options, target):
+    """This function compiles a Triton kernel for the GPU ``target`` as a launch with these arguments would.
+
+    It returns a dictionary with the results of the compiler.
+    """
     backend = make_backend(target)
     bound, specialization, _ = create_function_from_signature(kernel.signature, kernel.params, backend)(
         *args, **constants)
@@ -137,7 +139,13 @@ def compile_triton_kernel(kernel, args, constants, options=TRITON_OPTIONS):
          for path in find_paths_if(kinds, lambda _, kind: kind == 'constexpr')},
         {path: backend.parse_attr(get_iterable_path(hints, path))
          for path in find_paths_if(hints, lambda _, hint: isinstance(hint, str))})
-    return triton_compile(source, target=target, options=options).asm['cubin']
+    return triton_compile(source, target=target, options=options).asm
+
+
+def compile_triton_kernel(kernel, args, constants, options=TRITON_OPTIONS):
+    """This function compiles a Triton kernel for an H100.  It returns the cubin file."""
+    target = GPUTarget('cuda', ARCHITECTURE, THREADS_PER_WARP)
+    return compile_kernel(kernel, args, constants, options, target)['cubin']
 
 
 def compile_shared_memory_kernel(tile):

@@ -1,4 +1,4 @@
-"""This script reconstructs a measured scan with today's version of mbirtorch and with the last versions of the branch.
+"""This script reconstructs a measured scan with today's version of mbirtorch and with the last version of the branch.
 
 Usage: python measured_scan.py <geometry> <mbirtorch clone> <scan file> <output folder>
 
@@ -18,7 +18,7 @@ import numpy as np
 
 from time_kernels import MB, environment, source_folder
 
-RUNS = ('today', 'branch', 'new_kernels', 'today')
+RUNS = ('today', 'best_sizes', 'today')
 ITERATIONS = 15
 WARM_UP_ITERATIONS = 4          # The default partitions have 128 subsets from iteration 4 on.
 SEED = 7
