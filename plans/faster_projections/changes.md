@@ -3,21 +3,24 @@
 This document describes the changes to mbirtorch on the branch `claude/faster-projections`.  Section 1 explains the
 ideas, and Section 2 shows the code.  `plan_and_evidence.md` gives the measured times, the decisions, and the steps.
 
-The branch starts from mbirtorch main ae82c8f, and it is not merged.  "Today" means this version of main.  All commit
-numbers in this document refer to the branch.
+The branch starts from mbirtorch main ae82c8f.  It is merged into `greg_dev`, but not into `prerelease` or `main`.
+"Today" means this version of main.  All commit numbers in this document refer to the branch.
 
 ## 1. Concepts
 
-The changes rest on two ideas:
+The changes rest on three ideas:
 
 - **VCD stores its sinograms in the order that the kernels need.**  We call it the kernel order.  The projections in the
   VCD loop then need no copies.
 - **The kernels do less work for the same result.**  They compute fewer memory indices, and three of the six kernels
   skip the detector channels that have zero weight.
+- **The kernels use the memory of the GPU better.**  In two of the three back kernels, the threads that run together now
+  read adjacent values.  On an AMD GPU, two of the three forward kernels now add to the sinogram with one instruction
+  instead of a loop.
 
-**The two ideas support each other.**  In cone beam and multi-axis parallel beam, a sinogram in the kernel order has
-rows of zeros on both sides of the detector rows.  A back kernel can therefore read a row outside the detector, and it
-needs no test for such rows.  The changed kernels also work with a sinogram in the usual order.  The copy before the
+**The first two ideas support each other.**  In cone beam and multi-axis parallel beam, a sinogram in the kernel order
+has rows of zeros on both sides of the detector rows.  A back kernel can therefore read a row outside the detector, and
+it needs no test for such rows.  The changed kernels also work with a sinogram in the usual order.  The copy before the
 back projection then adds the rows of zeros.
 
 **The projection model stays the same.**  The changed kernels use the same footprints and weights as today, so the
@@ -31,6 +34,9 @@ results change only by rounding.
   geometries: cone beam, multi-axis parallel beam, and ordinary parallel beam.  They are written in Triton.
 - A **launch function** is the Python function that prepares the arrays and starts a kernel.
 - A GPU divides the work of a kernel into **programs**.  Many programs run at the same time.
+- A **warp** is a group of threads of a program that execute each instruction together.  It has 32 threads on an H100
+  and 64 threads on an MI210.  The **MI210** is a GPU of AMD.
+- A **cache line** is the smallest block of memory that a GPU copies into its caches.
 - A **batch of views** contains the views that one start of a kernel handles.  It has at most 128 views.
 - A **pixel column** contains the voxels of one pixel in all slices.
 - The **footprint** of a voxel is the part of the detector to which the voxel projects.  In the nightly case, it covers
@@ -50,17 +56,20 @@ results change only by rounding.
 | Back change 2: one index for all rows of a footprint | yes | yes | not needed |
 | Back change 3: 32-bit indices | yes | yes | removed |
 | Back change 4: no reads for channels with zero weight | removed | removed | yes |
+| Back change 5: the threads of a warp compute adjacent slices | yes | yes | not needed |
 | Forward change 1: shorter formulas for the slices | yes | yes | not needed |
 | Forward change 2: no additions of zeros | yes | yes | not tested |
 | Forward change 3: all detector rows in one program | yes | yes | not tested |
 | Forward change 4: programs of 4 views run at about the same time | yes | yes | not tested |
 | Forward change 5: fewer slices for each detector row | not needed | yes | not needed |
+| Forward change 6: one instruction for an atomic addition on AMD GPUs | yes | yes | removed |
 
-"Removed" means that we tested the change and removed it again, because it saved too little time or none.  Section 1.4
-gives the details.
+"Removed" means that we tested the change and removed it again, because it saved too little time or none.  Sections 1.4
+and 1.5 give the details.
 
 In ordinary parallel beam, each detector row belongs to one slice.  Its kernels therefore have no row weights and no row
-indices.  Its forward kernel stays the same.  It already sorts the pixels by channel, and one program computes 16 views.
+indices.  Each thread of its back kernel already reads 4 adjacent rows with one instruction.  Its forward kernel stays
+the same.  It already sorts the pixels by channel, and one program computes 16 views.
 
 ### 1.3 The kernel order
 
@@ -142,6 +151,27 @@ parallel beam skips these reads.  The same test skips the channels outside the d
 beam, a projection of all pixels took 6% less time, but the projections of 128 subsets took 1% longer.
 `experiments/time_parallel_beam.md` gives the measurements.
 
+**Back change 5: the threads of a warp compute adjacent slices.**  Tests on an MI210 led to this change, and it applies
+to cone beam and multi-axis parallel beam.  Without the change, each thread computes 4 adjacent slices, so the threads
+of a warp compute slices that are far apart.  Their detector rows are far apart too.  One read of a warp then needs
+about 20 cache lines on an MI210, and the memory limits the kernel.  With the change, the threads of a warp compute
+adjacent slices.  They read adjacent detector rows, and one read needs about 5 cache lines.
+
+The change has three more parts:
+
+- **One program computes more slices of fewer pixel columns.**  The kernel computes the channels and their weights once
+  for each pixel column.  With more slices, more voxels share this work.  Without the change, a program computes 64
+  slices of 16 pixel columns.  With it, a program computes up to 512 slices of 4 pixel columns.  Each thread then
+  computes several slices that are far apart, for example every 32nd slice on an H100.
+- **The last slices get smaller programs.**  A program always computes all its slices, also those beyond the last slice
+  of the volume.  For example, 1040 slices would need 3 programs with 512 slices each, which is 48% more work.  The
+  launch function therefore starts the kernel once for the first 1024 slices, and once for the last 16 slices with small
+  programs.  Triton compiles the kernel once for each size of the programs.  This takes about 2 s for the largest size
+  and less than 0.5 s for each smaller one.
+- **The kernel reads the sinogram without a mask.**  Without the change, the kernel does not read values for slices
+  beyond the last slice.  This test is not necessary, because the kernel limits the position of every read to the stored
+  sinogram.
+
 ### 1.5 Forward projection
 
 For each pixel column, detector row, and view, a forward kernel reads the voxels of the slices that project to this row.
@@ -176,6 +206,22 @@ detector row, although at most 3 of them have a nonzero weight.  The other 2 sli
 in the position of the center slice.  This margin is not needed.  A rounding error can change the center slice only if
 the row projects to the middle between two slices.  The slice that the kernel then misses has a weight of zero, or a
 weight as small as the rounding error.
+
+**Forward change 6: one instruction for an atomic addition on AMD GPUs.**  This change concerns the MI210, the MI250,
+and the MI250X, and it applies to cone beam and multi-axis parallel beam.  Triton compiles an atomic addition to a loop
+for these GPUs.  The loop reads the value, adds to it, and writes the sum only if no other program has changed the
+value.  The GPUs also have an instruction that adds in one step.  Triton does not use it, because it gives wrong results
+in memory that the GPU and the CPU can use at the same time.  PyTorch stores its tensors in the GPU's own memory, and
+the instruction gives the right result there.
+
+With the change, the kernels contain this instruction as assembly code.  Triton has a documented function for this
+purpose.  Every thread then adds its value, also if several threads hold the same value.  This would happen in a small
+program, which has fewer values than threads.  On these GPUs, the launch functions therefore use large programs also for
+small detectors.
+
+**We removed forward change 6 from ordinary parallel beam.**  The forward kernel of this geometry needs only few atomic
+additions, because it sorts the pixels by channel.  On an MI210, the projections of 128 subsets took 6% longer with the
+change, and a projection of all pixels took about the same time.
 
 ### 1.6 Rows of ordinary parallel beam on several GPUs
 
@@ -258,6 +304,16 @@ Two more commits follow from Greg's questions about the changes:
 |---|---|
 | ed32dcd | The launch functions of cone beam and multi-axis parallel beam check the size of each batch of views (Section 2.5) |
 | 80f6144 | Prepared weights keep the usual order (Section 2.4) |
+
+Four more commits follow from the tests on an AMD GPU.  Commit d8ed270 also adds tests of the back kernels, and two of
+them fail on the MI210 until commit ee71f89.  They allowed too little rounding (`experiments/time_on_amd.md`).
+
+| Commits | Content |
+|---|---|
+| d8ed270 | Cone beam and multi-axis parallel beam: back change 5 (Section 2.5) |
+| bf8740e | All geometries: forward change 6 (Section 2.5) |
+| ee71f89 | Cone beam and multi-axis parallel beam: back change 5 chooses the size of a program for each geometry and number of slices (Section 2.5) |
+| 83730f1 | Ordinary parallel beam: forward change 6 removed again (Section 1.5) |
 
 These files change:
 
@@ -624,6 +680,75 @@ for each channel:
 +            w_chan = tl.maximum((w_p_c + 1.0) / 2.0 - _tl_abs(n_dist - tc), 0.0)
 ```
 
+#### Back change 5: the threads of a warp compute adjacent slices
+
+**The arrays of a program get one more dimension.**  Today, a program computes `BLOCK_P` pixel columns and `BLOCK_L`
+adjacent slices.  On the branch, it computes `BLOCK_P` pixel columns and `GROUPS` groups of `GROUP_SLICES` adjacent
+slices.  Triton gives neighboring values of the last dimension to neighboring threads.  Each thread then computes one
+slice of every group.
+
+```diff
+-    l_offs = tl.program_id(1) * BLOCK_L + tl.arange(0, BLOCK_L)     # (BLOCK_L,)
++    groups = tl.program_id(1) * GROUPS + tl.arange(0, GROUPS)       # (GROUPS,)
++    l_offs = (first_slice + groups[:, None] * GROUP_SLICES
++              + tl.arange(0, GROUP_SLICES)[None, :])[:, None, :]    # (GROUPS, 1, GROUP_SLICES)
+     ...
+-    acc = tl.zeros((BLOCK_P, BLOCK_L), dtype=tl.float32)
++    acc = tl.zeros((GROUPS, BLOCK_P, GROUP_SLICES), dtype=tl.float32)
+```
+
+**The reads of the sinogram have no mask.**  Back change 1 limits the center row, so every address is inside the stored
+sinogram.  A masked slice does not reach the output, because the kernel still masks the writes.
+
+```diff
+-                vals = tl.load((chan_ptr[:, None] + center_row) + (FIRST_ROW + tr),
+-                               mask=tile_mask, other=0.0)
++                vals = tl.load((chan_ptr[None, :, None] + center_row) + (FIRST_ROW + tr))
+```
+
+**One line hides from Triton that the slices are adjacent in the output.**  If Triton knows this, it gives 4 adjacent
+slices to each thread in the whole kernel, as it does today.  The variable `step` always has the value 1, but Triton
+does not know it.
+
+```diff
++    step = (row_stride > 0).to(tl.int32)
++    out_ptrs = out_ptr + p_offs.to(tl.int64)[None, :, None] * band_len + l_offs * step
+```
+
+**The function `_back_slice_ranges` chooses the sizes of the programs.**  It follows these rules:
+
+- A program computes at most 512 slices, and one thread computes at most 16 slices in cone beam and at most 8 in
+  multi-axis parallel beam.  On an H100, a program of the multi-axis kernel therefore computes at most 256 slices.
+- The threads that run together compute at least 16 adjacent slices.
+- If more than a quarter of a program's slices would be beyond the last slice, the function uses smaller programs for
+  the last slices.
+
+The function returns one entry for each range of slices, and the launch function starts the kernel once for each entry.
+In cone beam, it divides 1008 slices into one range with 2 programs, and 1040 slices into two ranges with 2 programs and
+1 program.
+
+```python
+def _back_slice_ranges(num_slices, num_warps, max_groups):
+...
+    threads_per_warp = triton.runtime.driver.active.get_current_target().warp_size
+    max_groups = min(max_groups, BACK_BLOCK_SLICES // threads_per_warp)
+    block_slices = max_groups * threads_per_warp
+    ranges, first_slice = [], 0
+    while first_slice < num_slices:
+        num_programs = int((num_slices - first_slice) / block_slices + BACK_EMPTY_FRACTION)
+        if num_programs > 0:
+            groups = min(max_groups, block_slices // BACK_MIN_GROUP_SLICES)
+            group_slices = block_slices // groups
+            block_p = num_warps * threads_per_warp // group_slices
+            ranges.append((first_slice, num_programs,
+                           dict(BLOCK_P=block_p, GROUPS=groups, GROUP_SLICES=group_slices)))
+            first_slice += num_programs * block_slices
+        block_slices //= 2
+    return ranges
+```
+
+`experiments/time_block_sizes.md` describes the measurements behind these rules.
+
 #### Forward change 1: shorter formulas for the slices
 
 The kernel computes only the index of the center slice, and one comparison tests the range of the slices:
@@ -728,6 +853,41 @@ multiple of 4, some programs have no view, and they stop at once.
 +    return int(math.floor((w_max + 1.0) / (2.0 * slope_min) + 0.5))
 ```
 
+#### Forward change 6: one instruction for an atomic addition on AMD GPUs
+
+**The new function `_atomic_add` replaces the atomic additions of cone beam and multi-axis parallel beam.**  Its
+argument `ADD_ASSEMBLY` is True on the MI210, the MI250, and the MI250X.  Triton then compiles only the first branch.
+On all other GPUs, it compiles only the second branch, which is the same addition as before.
+
+```python
+def _atomic_add(pointers, values, mask, ADD_ASSEMBLY: tl.constexpr):
+...
+    if ADD_ASSEMBLY:
+        # The first two lines turn off the threads whose mask is False.  The last line turns
+        # them on again.
+        tl.inline_asm_elementwise(
+            asm="v_cmp_ne_u32_e32 vcc, 0, $3\n"
+                "s_and_saveexec_b64 $0, vcc\n"
+                "global_atomic_add_f32 $1, $2, off\n"
+                "s_mov_b64 exec, $0",
+            constraints="=&s,v,v,v,~{vcc},~{scc},~{memory}",
+            args=[pointers.to(tl.int64), values, mask.to(tl.int32)],
+            dtype=tl.int64, is_pure=False, pack=1)
+    else:
+...
+        tl.atomic_add(pointers, values, sem="relaxed", mask=mask)
+```
+
+**On these GPUs, the kernels always use programs of the full size.**  In a smaller program, several threads could hold
+the same value, and each of them would add it.  The new function `_forward_tile_size` replaces `_tile_size` in the
+launch functions of these forward kernels:
+
+```python
+def _forward_tile_size(cap, extent, min_tile):
+...
+    return int(cap) if _use_add_assembly() else _tile_size(cap, extent, min_tile)
+```
+
 ### 2.6 Memory
 
 **VCD releases its array of ones after the Hessian diagonal:**
@@ -789,6 +949,9 @@ The branch adds tests to mbirtorch's test suite.
 - **The back kernels** (`tests/test_triton_cone.py`, `tests/test_triton_multiaxis.py`, and
   `tests/test_triton_parallel.py`).  In the new tests, the volume extends past the detector rows or the detector
   channels at both ends.  One test uses a batch of views with more than 2^31 values.
+- **The sizes of the programs** (`tests/test_triton_cone.py` and `tests/test_triton_multiaxis.py`).  Two tests compare
+  the back kernels with mbirtorch's torch code for 10 to 600 slices.  Another test checks that the ranges contain each
+  slice exactly once, for 32 and 64 threads in a warp.  It needs no GPU.
 - **The forward kernels** (the same files).  The new tests project a part of the slices.  They also use more detector
   rows than one block of a kernel, thin slices, and an elevation at which a slice at the edge has a weight of exactly
   zero.
