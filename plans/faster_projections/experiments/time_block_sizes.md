@@ -16,7 +16,7 @@ should a program and a thread compute?  Does the best number depend on the GPU, 
   100% of the previous time on an H100 in cone beam, and 80% to 103% in multi-axis parallel beam.  On an MI210, these
   numbers are 40% to 54% and 54% to 76%.
 - **The change costs time for 192 slices on an H100.**  The kernels take 10% longer in cone beam and 20% longer in
-  multi-axis parallel beam.  The section about the last version explains why.
+  multi-axis parallel beam.  The section about the sizes on the branch explains why.
 
 ## Method
 
@@ -36,8 +36,8 @@ with all views.
 
 - The test `block_sizes` tries all possible sizes of the groups with commit d8ed270 for 16 to 1008 slices.
 - The test `slice_counts` compares two versions of mbirtorch for 33 numbers of slices.  The first is commit 80f6144, the
-  last version before the change.  The second is commit 83730f1, the last version of the branch, which chooses the sizes
-  itself.
+  last version before the change.  The second is commit 83730f1, which chooses the sizes itself.  Later versions of the
+  branch choose the same sizes.
 
 | Job | GPU | Test |
 |---|---|---|
@@ -52,7 +52,7 @@ The files are in `results/`.  Each file name starts with the GPU and the number 
 
 These tables give the times in ms for one subset.  The columns with numbers are the slices of a thread (`GROUPS`).  A
 program computes the next power of 2 above the number of slices, but at most 512.  The bold times belong to the sizes
-that the last version of the branch chooses.
+that the branch chooses.
 
 **Cone beam on an H100**
 
@@ -78,8 +78,8 @@ that the last version of the branch chooses.
 | 512 | 1.62 |  |  |  |  | 2.28 |
 | 1008 | 3.18 |  |  |  |  | 3.97 |
 
-For 512 and 1008 slices, the last version uses programs of 256 slices, and each thread computes 8 slices.  For 1008
-slices, this takes 2.57 ms.
+For 512 and 1008 slices, the branch uses programs of 256 slices, and each thread computes 8 slices.  For 1008 slices,
+this takes 2.57 ms.
 
 **Cone beam on an MI210**
 
@@ -113,17 +113,17 @@ slices, this takes 2.57 ms.
   footprint.  The kernel should then be faster if it reads the three rows of one channel together.  It is slower.  For
   1008 slices, it takes 6.37 ms instead of 3.97 ms.
 - **One bold time is much longer than the best time in its row.**  In multi-axis parallel beam on an H100, 64 slices
-  take 0.380 ms with four slices per thread and 0.286 ms with two.  The test `slice_counts` gives 0.304 ms for the last
-  version, the same as before the change.
+  take 0.380 ms with four slices per thread and 0.286 ms with two.  The test `slice_counts` gives 0.304 ms for
+  commit 83730f1, the same as before the change.
 - **For all pixels at once, other sizes are faster in some cases.**  For 16 slices, two slices per thread take 15% to
   37% less time than one.  For more slices, the chosen sizes take at most 10% longer than the best ones, with two
   exceptions on the MI210.  They take 40% longer for 32 slices in multi-axis parallel beam, and 31% longer for 64 slices
   in cone beam.  The branch uses the best sizes for one subset, because most projections of a reconstruction are for
   subsets.
 
-## The last version of the branch
+## The sizes on the branch
 
-This table gives the times of the last version in ms for one subset.  The numbers in parentheses are relative to the
+This table gives the times of commit 83730f1 in ms for one subset.  The numbers in parentheses are relative to the
 version before the change.
 
 | Slices | H100, cone | H100, multi-axis | MI210, cone | MI210, multi-axis |
@@ -161,7 +161,7 @@ This table gives the times for all pixels at once.
   would take about 0.72 ms instead of 0.86 ms in cone beam, if their measured times add up.  A limit below a quarter
   would choose them.  The same estimate gives longer times for 48, 96, 704, and 960 slices with such a limit, so we keep
   the quarter.
-- **For 16 slices and all pixels at once, one slice per thread is slow.**  On an H100, the last version takes 30% longer
+- **For 16 slices and all pixels at once, one slice per thread is slow.**  On an H100, commit 83730f1 takes 30% longer
   than the version before the change in cone beam, and 33% longer in multi-axis parallel beam.  The tables above show
   that two slices per thread would be faster.  A reconstruction with the default settings back projects all pixels only
   twice, for its starting volume and for the diagonal of the Hessian.

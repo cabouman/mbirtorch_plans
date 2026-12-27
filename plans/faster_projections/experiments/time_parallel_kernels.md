@@ -1,13 +1,14 @@
 # New kernels for ordinary parallel beam
 
-Status: run on 2026-12-26 and 2026-12-27 on H100s of gautschi and MI210s of Purdue's cluster Negishi.  The branch does
-not contain these kernels.
+Status: run on 2026-12-26 and 2026-12-27 on H100s of gautschi and MI210s of Purdue's cluster Negishi.  The branch
+`claude/faster-projections` contains one of these kernels since commit 04f6ff8.
 
 ## Question
 
-Ordinary parallel beam gains less from the branch than the other geometries.  The nightly's VCD test still takes 81% of
-today's time on an H100 and 78% on an MI210.  Kernels in C++ help in cone beam, as `time_on_amd.md` shows.  Would they
-also make ordinary parallel beam faster?
+Ordinary parallel beam gained less from the branch than the other geometries.  At commit 83730f1, the nightly's VCD test
+still took 81% of today's time on an H100 and 78% on an MI210.  This page calls the kernels of that commit the old
+kernels.  Kernels in C++ help in cone beam, as `time_on_amd.md` shows.  Would they also make ordinary parallel beam
+faster?
 
 - **Yes, but most of the gain does not need C++.**  A new forward kernel in Triton brings it.  One iteration with 128
   subsets then takes 3.12 s instead of 4.27 s on an H100, and 10.93 s instead of 13.49 s on an MI210.  The nightly's VCD
@@ -16,6 +17,8 @@ also make ordinary parallel beam faster?
   VCD test takes 7.88 s in C++ and 8.70 s in Triton on an H100.  On an MI210, it takes 30.13 s and 32.00 s.
 - **New back kernels bring less.**  On an H100, they make reconstructions slower.  On an MI210, they save 3% of the time
   for 15 iterations in Triton and 6% in C++.
+- **For detectors with few rows, the new forward kernel needed one more change.**  With at most 128 rows, it now reads 8
+  or 16 pixel columns at once.
 
 ## The kernels
 
@@ -23,7 +26,7 @@ also make ordinary parallel beam faster?
 column projects to at most three channels of a view, and all its slices have the same weights.  A kernel therefore does
 little more than move whole pixel columns to and from memory.  The new kernels move them less often or in a cheaper way.
 
-**The forward kernel on the branch** sorts the pixel columns of each view by their channel.  Each program projects 16
+**The old forward kernel** sorts the pixel columns of each view by their channel.  Each program projects 16
 successive pixel columns onto one view.  It reads the voxels again for each view, and it adds 0.34 values to the
 sinogram for each voxel and view.  These additions must be atomic, because several programs can add to the same channel.
 
@@ -31,11 +34,10 @@ sinogram for each voxel and view.  These additions must be atomic, because sever
 computes 16 neighboring channels of one view.  It goes through the pixel columns that project to these channels, and it
 writes each channel when its sum is complete.  No other program writes these channels, so the result does not depend on
 the order in which the programs run.  The programs read some pixel columns twice, because a pixel column at the edge of
-a block also belongs to the next block.  This kernel exists only in Triton.  Section 7 of the plan calls it the first
-new kernel.
+a block also belongs to the next block.  This kernel exists only in Triton.  The branch now contains it.
 
-**The kernels with sums** read a voxel only once for several views.  We wrote them in C++ and in Triton, and Section 7
-of the plan calls them the second new kernel.  Their method has two parts:
+**The kernels with sums** read a voxel only once for several views.  We wrote them in C++ and in Triton.  Their method
+has two parts:
 
 1. **One order of the pixel columns serves a group of 2 or 4 neighboring views.**  The angle changes little within a
    group.  Pixel columns that follow each other in this order therefore project to the same channel or to neighboring
@@ -54,7 +56,7 @@ The kernels are in the files `shared_memory_parallel_forward.cu`, `shared_memory
 ## How we measured
 
 The case is the nightly's largest one: 1024 views, 1008 detector rows, and 992 channels.  All kernels run inside commit
-83730f1, the last version of the branch.  Each time is the shortest of 5 runs of a projection or 2 runs of a
+83730f1, so only the kernels differ.  Each time is the shortest of 5 runs of a projection or 2 runs of a
 reconstruction.  `check_on_cpu.py` compares every kernel with mbirtorch's torch code, and the relative differences are
 at most 1.3e-6.
 
@@ -69,13 +71,20 @@ at most 1.3e-6.
 | 48449214 | MI210 | All kernels |
 | 48450224 | MI210 | Forward kernels with 4, 16, and 64 subsets, and reconstructions with two forward kernels |
 | 48451104 | MI210 | Reconstructions with the kernel without atomic additions alone |
+| 21525844 | H100 | Forward kernels for 16 to 256 detector rows |
+| 21532596 | H100 | The new kernel for 1008 detector rows, with several pixel columns at once |
+| 48468240 | MI210 | Forward kernels for 16 to 256 detector rows |
+| 48470253 | MI210 | The new kernel for 1008 detector rows, with several pixel columns at once |
+| 21536064 | H100 | The last version of the branch with 16 to 1008 detector rows |
+| 48471178 | MI210 | The last version of the branch with 16 to 1008 detector rows |
 
-The files are in `results/`.  Each file name starts with the GPU and the number of the job.
+The files are in `results/`.  Each file name starts with the GPU and the number of the job.  The last six jobs used
+later versions of mbirtorch.  Section "Detectors with few rows" describes them.
 
 ## Forward kernels
 
 These are the times in seconds for all views.  They do not contain the sorting of the pixel columns.  The numbers in
-parentheses are relative to the branch.  The names in the table have these meanings:
+parentheses are relative to the old kernel.  The names in the table have these meanings:
 
 - "C++" and "Triton" are the kernels with sums.  "Views" is the number of views in a group.  One program goes through 64
   pixel columns, unless the name gives another number.  It has 128 threads in C++ and 2 warps in Triton.  A warp is a
@@ -88,7 +97,7 @@ parentheses are relative to the branch.  The names in the table have these meani
 
 | Kernel | H100, 128 subsets | H100, all pixels | MI210, 128 subsets | MI210, all pixels |
 |---|---|---|---|---|
-| Triton, the branch | 1.41 | 1.67 | 4.51 | 9.02 |
+| Triton, old kernel | 1.41 | 1.67 | 4.51 | 9.02 |
 | C++, 1 view | 0.77 (55%) | 1.17 (70%) | 4.46 (99%) | 3.23 (36%) |
 | C++, 2 views | 0.79 (56%) | 0.62 (37%) | 3.28 (73%) | 1.86 (21%) |
 | C++, 4 views | 1.12 (79%) | 0.41 (24%) | 3.57 (79%) | 0.86 (9%) |
@@ -122,7 +131,7 @@ parentheses are relative to the branch.  The names in the table have these meani
 This table gives the number of atomic additions for each voxel and view.  The script `count_parallel_additions.py`
 counted them in a sample of views and pixel columns.
 
-| Subsets | Kernel on the branch | Sums, 1 view | Sums, 2 views | Sums, 4 views |
+| Subsets | Old kernel | Sums, 1 view | Sums, 2 views | Sums, 4 views |
 |---|---|---|---|---|
 | 128 | 0.34 | 0.20 | 0.21 | 0.33 |
 | 64 | 0.27 | 0.12 | 0.13 | 0.21 |
@@ -131,13 +140,13 @@ counted them in a sample of views and pixel columns.
 | 1 (all pixels) | 0.19 | 0.05 | 0.05 | 0.05 |
 
 These are the times in seconds for partitions with other numbers of subsets.  They contain the sorting for the new
-kernels, but not for the kernel on the branch.
+kernels, but not for the old kernel.
 
 **H100**
 
 | Kernel | All pixels at once | 4 subsets | 16 subsets | 64 subsets | 128 subsets |
 |---|---|---|---|---|---|
-| Triton, the branch | 1.67 | 1.42 | 1.42 | 1.38 | 1.41 |
+| Triton, old kernel | 1.67 | 1.42 | 1.42 | 1.38 | 1.41 |
 | C++, 4 views | 0.43 | 0.45 | 0.52 | 0.81 | 1.25 |
 | Triton, 2 views | 0.69 | 0.73 | 0.79 | 0.79 | 0.90 |
 | Triton without atomic additions | 1.19 | 1.12 | 0.78 | 0.52 | 0.54 |
@@ -146,7 +155,7 @@ kernels, but not for the kernel on the branch.
 
 | Kernel | All pixels at once | 4 subsets | 16 subsets | 64 subsets | 128 subsets |
 |---|---|---|---|---|---|
-| Triton, the branch | 9.02 | 5.61 | 4.54 | 3.93 | 4.51 |
+| Triton, old kernel | 9.02 | 5.61 | 4.54 | 3.93 | 4.51 |
 | C++, 4 views | 0.91 | 1.32 | 1.70 | 2.85 | 3.86 |
 | Triton, 2 views | 1.61 | 1.76 | 2.42 | 3.09 | 3.74 |
 | Triton without atomic additions | 3.58 | 3.27 | 3.38 | 3.34 | 2.69 |
@@ -171,7 +180,7 @@ meanings as in the first table.
 
 | Kernel | H100, 128 subsets | H100, all pixels | MI210, 128 subsets | MI210, all pixels |
 |---|---|---|---|---|
-| Triton, the branch | 0.76 | 0.59 | 3.75 | 2.88 |
+| Triton, old kernel | 0.76 | 0.59 | 3.75 | 2.88 |
 | C++, 2 views | 0.76 (100%) | 1.70 (287%) | 4.29 (114%) | 4.25 (148%) |
 | C++, 4 views | 0.68 (89%) | 0.84 (142%) | 3.18 (85%) | 2.07 (72%) |
 | C++, 4 views, 256 threads | 0.69 (91%) | 0.84 (141%) | 3.21 (86%) | 1.99 (69%) |
@@ -179,7 +188,7 @@ meanings as in the first table.
 | Triton, 4 views | 0.90 (117%) | 0.77 (130%) | 3.38 (90%) | 2.48 (86%) |
 | Triton, 4 views, 4 warps | 0.99 (129%) | 0.80 (135%) | 3.43 (91%) | 2.57 (89%) |
 
-- **On an H100, the kernel on the branch is the best choice.**  For 128 subsets, a new kernel saves at most 0.08 s, and
+- **On an H100, the old kernel is the best choice.**  For 128 subsets, a new kernel saves at most 0.08 s, and
   the sorting of the pixel columns takes 0.13 s.  For all pixels at once, the new kernels take at least 30% longer.
 - **On an MI210, the new kernels with 4 views save time.**  For 128 subsets, the sorting takes 0.29 s, which is most of
   what these kernels save.  For all pixels at once, the sorting takes only 0.05 s.
@@ -190,20 +199,20 @@ meanings as in the first table.
 
 One iteration has 128 subsets.  The nightly's VCD test has three iterations with 4, 16, and 64 subsets.  "Today" means
 mbirtorch 0.2.1.  "Two kernels" means the choice by the number of pixel columns that Section "Forward kernels"
-describes.  The percentages relative to the branch use its time in the same job.
+describes.  The percentages relative to the old kernels use their time in the same job.
 
 **H100**
 
-| Forward kernel | Back kernel | One iteration, 128 subsets | Relative to the branch | Relative to today | VCD test | Relative to the branch | Relative to today |
+| Forward kernel | Back kernel | One iteration, 128 subsets | Relative to the old kernels | Relative to today | VCD test | Relative to the old kernels | Relative to today |
 |---|---|---|---|---|---|---|---|
-| The branch | The branch | 4.27 s | 100% | 63% | 12.11 s | 100% | 81% |
-| C++, 2 views | The branch | 3.67 s | 86% | 54% | 8.83 s | 73% | 59% |
-| C++, 4 views | The branch | 3.98 s | 93% | 59% | 8.26 s | 68% | 55% |
-| Triton, 2 views | The branch | 3.66 s | 85% | 54% | 9.07 s | 75% | 61% |
-| Triton, 4 views | The branch | 3.95 s | 92% | 58% | 9.30 s | 77% | 62% |
-| Triton without atomic additions | The branch | 3.12 s | 73% | 46% | 9.55 s | 79% | 64% |
-| Two kernels, sums in Triton | The branch | 3.12 s | 73% | 46% | 8.70 s | 72% | 58% |
-| Two kernels, sums in C++ | The branch | 3.12 s | 73% | 46% | 7.88 s | 65% | 53% |
+| Old kernel | Old kernel | 4.27 s | 100% | 63% | 12.11 s | 100% | 81% |
+| C++, 2 views | Old kernel | 3.67 s | 86% | 54% | 8.83 s | 73% | 59% |
+| C++, 4 views | Old kernel | 3.98 s | 93% | 59% | 8.26 s | 68% | 55% |
+| Triton, 2 views | Old kernel | 3.66 s | 85% | 54% | 9.07 s | 75% | 61% |
+| Triton, 4 views | Old kernel | 3.95 s | 92% | 58% | 9.30 s | 77% | 62% |
+| Triton without atomic additions | Old kernel | 3.12 s | 73% | 46% | 9.55 s | 79% | 64% |
+| Two kernels, sums in Triton | Old kernel | 3.12 s | 73% | 46% | 8.70 s | 72% | 58% |
+| Two kernels, sums in C++ | Old kernel | 3.12 s | 73% | 46% | 7.88 s | 65% | 53% |
 | C++, 2 views | C++, 2 views | 3.80 s | 89% | 56% | 12.73 s | 105% | 85% |
 | C++, 4 views | C++, 4 views | 4.03 s | 94% | 59% | 9.10 s | 75% | 61% |
 | Triton, 2 views | Triton, 2 views | 3.78 s | 88% | 56% | 12.32 s | 102% | 83% |
@@ -212,13 +221,13 @@ describes.  The percentages relative to the branch use its time in the same job.
 
 **MI210**
 
-| Forward kernel | Back kernel | One iteration, 128 subsets | Relative to the branch | Relative to today | VCD test | Relative to the branch | Relative to today |
+| Forward kernel | Back kernel | One iteration, 128 subsets | Relative to the old kernels | Relative to today | VCD test | Relative to the old kernels | Relative to today |
 |---|---|---|---|---|---|---|---|
-| The branch | The branch | 13.49 s | 100% | 61% | 49.80 s | 100% | 84% |
-| Triton without atomic additions | The branch | 10.93 s | 81% | 49% | 37.53 s | 75% | 63% |
-| Triton without atomic additions, 8 channels | The branch | 10.78 s | 80% | 49% | 37.25 s | 75% | 63% |
-| Two kernels, sums in Triton | The branch | 10.94 s | 81% | 49% | 32.00 s | 67% | 54% |
-| Two kernels, sums in C++ | The branch | 10.93 s | 81% | 49% | 30.13 s | 63% | 51% |
+| Old kernel | Old kernel | 13.49 s | 100% | 61% | 49.80 s | 100% | 84% |
+| Triton without atomic additions | Old kernel | 10.93 s | 81% | 49% | 37.53 s | 75% | 63% |
+| Triton without atomic additions, 8 channels | Old kernel | 10.78 s | 80% | 49% | 37.25 s | 75% | 63% |
+| Two kernels, sums in Triton | Old kernel | 10.94 s | 81% | 49% | 32.00 s | 67% | 54% |
+| Two kernels, sums in C++ | Old kernel | 10.93 s | 81% | 49% | 30.13 s | 63% | 51% |
 | Two kernels, sums in Triton | Triton, 4 views | 10.75 s | 80% | 49% | 28.67 s | 60% | 48% |
 | Two kernels, sums in C++ | C++, 4 views | 10.54 s | 78% | 48% | 25.45 s | 53% | 43% |
 
@@ -232,8 +241,134 @@ describes.  The percentages relative to the branch use its time in the same job.
   On an H100, the projections take longer with 8 channels, so we use 16 channels on both GPUs.
 - **New back kernels bring less.**  On an H100, they make the reconstructions slower.  On an MI210, they save 5.6 s of
   163 s in 15 iterations in Triton, and 9.4 s of 161 s in C++.
-- **Differences of a few percent are uncertain on the MI210.**  The VCD test of the branch took 46.4 s, 47.8 s, and
-  49.8 s in three jobs.
+- **Differences of a few percent are uncertain on the MI210.**  The VCD test with the old kernels took 46.4 s, 47.8 s,
+  and 49.8 s in three jobs.
+
+## The kernel on the branch
+
+**The branch contains the kernel without atomic additions since commit 04f6ff8.**  Each program computes 16 channels and
+256 detector rows, as in these tests.  One iteration with 128 subsets takes 3.1 s on an H100 and 11.0 s on an MI210.
+The test kernel took 3.12 s and 10.93 s.  `time_final_version.md` and `time_on_amd.md` give more times of this version.
+
+**The other kernels are not on the branch.**  The kernels with sums help only in the first iterations, and the new back
+kernels bring little.  The files of the test kernels stay in this folder.
+
+## Detectors with few rows
+
+**With few detector rows, the kernel of commit 05c5302 was slower than the old kernel.**  With 16 rows, the forward
+kernel took 330 ms in the nightly's VCD test on an H100, and the old kernel took 181 ms.  On an MI210, these times were
+757 ms and 550 ms.  They do not contain the sorting of the pixel columns.
+
+**The threads of a program had too little work.**  A program goes through its pixel columns one after the other.  For
+each of them, it reads the position and computes the weights before it adds the voxels.  With 256 rows, each of the 32
+threads on an H100 adds 8 voxels of a pixel column.  With 16 rows, half of the threads have no voxel to add.
+
+We tested two other kernels for this case.  The sinogram had 1024 views, 992 channels, and 16 to 1008 rows.
+
+1. **The new kernel with several pixel columns at once.**  Each step of a program reads 2, 4, 8, or 16 pixel columns.
+   Its threads then compute the positions and weights of these pixel columns at the same time.
+2. **The kernel without sorting.**  mbirtorch also has a forward kernel that does not sort the pixel columns.  It needs
+   more atomic additions than the old kernel.  We tested it with 8 warps and with 2 warps in each program.
+
+The tables give the times in seconds.  The first time in each cell is that of one iteration with 128 subsets.  The
+second one is that of the nightly's VCD test.  All kernels except those of today's version ran on the branch.  "The old
+kernel" means commit 83730f1.  With 1008 rows, we tested only the new kernel.
+
+**H100**
+
+| Version | 16 rows | 32 rows | 64 rows | 128 rows | 256 rows | 1008 rows |
+|---|---|---|---|---|---|---|
+| Today's version | 1.15 / 1.51 | 1.14 / 1.59 | 1.13 / 1.75 | 1.19 / 2.61 | 2.00 / 4.36 |  |
+| The old kernel | 1.09 / 1.45 | 1.10 / 1.55 | 1.12 / 1.68 | 1.12 / 2.28 | 1.37 / 3.71 |  |
+| The new kernel, 1 pixel column at once | 1.15 / 1.49 | 1.17 / 1.44 | 1.16 / 1.49 | 1.17 / 1.86 | 1.18 / 2.89 | 3.14 / 9.55 |
+| The new kernel, 2 pixel columns at once | 1.16 / 1.61 | 1.16 / 1.49 | 1.15 / 1.60 | 1.13 / 1.87 | 1.12 / 2.90 | 3.12 / 9.52 |
+| The new kernel, 4 pixel columns at once | 1.17 / 1.47 | 1.15 / 1.42 | 1.13 / 1.51 | 1.14 / 1.87 | 1.14 / 2.85 | 3.18 / 9.44 |
+| The new kernel, 8 pixel columns at once | 1.17 / 1.43 | 1.16 / 1.38 | 1.17 / 1.48 | 1.15 / 1.87 |  | 3.33 / 9.45 |
+| The new kernel, 16 pixel columns at once | 1.21 / 1.35 | 1.22 / 1.34 | 1.15 / 1.48 |  |  | 3.81 / 9.56 |
+| The kernel without sorting, 8 warps | 1.00 / 1.40 | 1.02 / 1.50 | 1.01 / 1.92 | 1.01 / 3.08 | 1.67 / 5.49 |  |
+| The kernel without sorting, 2 warps | 1.01 / 1.30 | 1.00 / 1.45 | 1.03 / 1.89 | 1.00 / 3.03 | 1.68 / 5.47 |  |
+
+**MI210**
+
+| Version | 16 rows | 32 rows | 64 rows | 128 rows | 256 rows | 1008 rows |
+|---|---|---|---|---|---|---|
+| Today's version | 1.46 / 3.50 | 1.55 / 3.96 | 2.02 / 5.12 | 3.02 / 7.75 | 5.46 / 14.61 |  |
+| The old kernel | 1.34 / 3.33 | 1.40 / 3.71 | 1.65 / 4.74 | 2.18 / 6.67 | 3.62 / 11.94 |  |
+| The new kernel, 1 pixel column at once | 1.34 / 3.08 | 1.40 / 3.33 | 1.56 / 3.98 | 1.95 / 5.49 | 3.05 / 9.36 | 10.94 / 36.12 |
+| The new kernel, 2 pixel columns at once | 1.33 / 3.28 | 1.39 / 3.41 | 1.58 / 4.25 | 1.95 / 5.32 | 3.05 / 9.33 | 10.93 / 36.08 |
+| The new kernel, 4 pixel columns at once | 1.28 / 2.96 | 1.38 / 3.29 | 1.67 / 4.07 | 1.90 / 5.13 | 3.02 / 9.32 | 10.93 / 35.97 |
+| The new kernel, 8 pixel columns at once | 1.27 / 2.85 | 1.41 / 3.20 | 1.57 / 3.82 | 1.90 / 5.11 |  | 10.88 / 35.83 |
+| The new kernel, 16 pixel columns at once | 1.32 / 2.87 | 1.38 / 3.06 | 1.56 / 3.77 |  |  | 11.16 / 35.59 |
+| The kernel without sorting, 8 warps | 1.32 / 8.39 | 1.70 / 10.40 | 2.63 / 13.69 | 3.76 / 17.50 | 7.23 / 35.47 |  |
+| The kernel without sorting, 2 warps | 1.19 / 8.17 | 1.47 / 8.99 | 2.15 / 11.33 | 3.31 / 15.73 | 6.32 / 31.57 |  |
+
+**The kernel without sorting is no alternative.**  With at most 128 rows on an H100, it is the fastest kernel for one
+iteration.  On an MI210, its atomic additions are slow, and the VCD test takes more than twice as long as today.
+
+**With few rows, the new kernel is faster if it reads several pixel columns at once.**  The next table gives its time
+relative to the time with one pixel column at once.
+
+| Rows | Pixel columns at once | H100, VCD test | H100, one iteration | MI210, VCD test | MI210, one iteration |
+|---|---|---|---|---|---|
+| 16 | 16 | 90% | 105% | 93% | 99% |
+| 32 | 16 | 94% | 104% | 92% | 99% |
+| 64 | 16 | 99% | 99% | 95% | 100% |
+| 128 | 8 | 100% | 98% | 93% | 98% |
+| 256 | 4 | 99% | 97% | 100% | 99% |
+| 1008 | 4 | 99% | 101% | 100% | 100% |
+
+- **With 16 to 64 rows, the kernel should read 16 pixel columns at once.**  No other number makes the VCD test more than
+  1% faster.
+- **With 128 rows, it should read 8 pixel columns at once.**  This saves 7% of the VCD test on an MI210, and it does not
+  change this time on an H100.
+- **With 256 and 1008 rows, it can still read one pixel column at a time.**  Several pixel columns at once change most
+  of the times by 1% or less.
+- **In one iteration with 128 subsets, the number hardly matters for few rows.**  The CPU then needs more time to start
+  the kernels than the GPU needs to run them.  The times of one kernel differ by 2% to 4% from process to process.
+
+**The last version of the branch uses these numbers.**  With at most 64 rows, a program reads 16 pixel columns at once
+(commit f68c32a), and with 65 to 128 rows it reads 8 (commit 862ba8c).  The next table compares the last version with
+commit 05c5302 and with today's version.  The times are in milliseconds.
+
+| GPU | Rows | Test | Today | Commit 05c5302 | Last version | Relative to today | Relative to commit 05c5302 |
+|---|---|---|---|---|---|---|---|
+| H100 | 16 | Forward projection of all pixels | 174 | 242 | 155 | 89% | 64% |
+| H100 | 16 | One iteration with 128 subsets | 1,110 | 1,166 | 1,151 | 104% | 99% |
+| H100 | 16 | The nightly's VCD test | 1,475 | 1,485 | 1,328 | 90% | 89% |
+| H100 | 32 | Forward projection of all pixels | 172 | 166 | 129 | 75% | 77% |
+| H100 | 32 | One iteration with 128 subsets | 1,128 | 1,190 | 1,184 | 105% | 100% |
+| H100 | 32 | The nightly's VCD test | 1,567 | 1,409 | 1,333 | 85% | 95% |
+| H100 | 64 | Forward projection of all pixels | 199 | 151 | 152 | 76% | 101% |
+| H100 | 64 | One iteration with 128 subsets | 1,137 | 1,123 | 1,172 | 103% | 104% |
+| H100 | 64 | The nightly's VCD test | 1,725 | 1,463 | 1,467 | 85% | 100% |
+| H100 | 128 | Forward projection of all pixels | 299 | 225 | 217 | 73% | 96% |
+| H100 | 128 | One iteration with 128 subsets | 1,169 | 1,123 | 1,137 | 97% | 101% |
+| H100 | 128 | The nightly's VCD test | 2,595 | 1,834 | 1,848 | 71% | 101% |
+| H100 | 1008 | One iteration with 128 subsets | 6,719 | 3,102 | 3,084 | 46% | 99% |
+| H100 | 1008 | The nightly's VCD test | 14,892 | 9,431 | 9,391 | 63% | 100% |
+| MI210 | 16 | Forward projection of all pixels | 567 | 469 | 377 | 67% | 80% |
+| MI210 | 16 | One iteration with 128 subsets | 1,421 | 1,417 | 1,316 | 93% | 93% |
+| MI210 | 16 | The nightly's VCD test | 3,490 | 3,083 | 2,880 | 83% | 93% |
+| MI210 | 32 | Forward projection of all pixels | 576 | 502 | 334 | 58% | 67% |
+| MI210 | 32 | One iteration with 128 subsets | 1,542 | 1,395 | 1,379 | 89% | 99% |
+| MI210 | 32 | The nightly's VCD test | 3,959 | 3,321 | 3,054 | 77% | 92% |
+| MI210 | 64 | Forward projection of all pixels | 722 | 522 | 402 | 56% | 77% |
+| MI210 | 64 | One iteration with 128 subsets | 2,031 | 1,564 | 1,567 | 77% | 100% |
+| MI210 | 64 | The nightly's VCD test | 5,111 | 3,966 | 3,766 | 74% | 95% |
+| MI210 | 128 | Forward projection of all pixels | 1,184 | 801 | 581 | 49% | 72% |
+| MI210 | 128 | One iteration with 128 subsets | 3,018 | 1,940 | 1,899 | 63% | 98% |
+| MI210 | 128 | The nightly's VCD test | 7,727 | 5,472 | 5,117 | 66% | 94% |
+| MI210 | 1008 | One iteration with 128 subsets | 22,149 | 10,940 | 10,936 | 49% | 100% |
+| MI210 | 1008 | The nightly's VCD test | 59,504 | 36,180 | 37,274 | 63% | 103% |
+
+- **The nightly's VCD test takes less time than today in all these cases.**  It takes 63% to 90% of today's time on an
+  H100, and 63% to 83% on an MI210.  The gain is largest for many rows.
+- **One iteration with 128 subsets gains less, because the kernels take a smaller part of its time.**  With 16 to 128
+  rows on an H100, the kernels run for about a quarter of the iteration or less.  The iteration takes 97% to 105% of
+  today's time there.  On an MI210, it takes 63% to 93%.
+- **With 1008 rows, the last version is as fast as commit 05c5302.**  On an H100, the times differ by less than 1%.  On
+  an MI210, the VCD test took 3% longer.  The unchanged back kernel also took 3% longer in this run, so the difference
+  does not come from the last commits.
 
 ## A crash with AMD's profiler library
 
@@ -245,7 +380,7 @@ tests show that the crash needs three things:
 - The program records CUDA events.  Our tests use them to measure the time of each kernel.
 - The program starts other work while a kernel still runs.
 
-The new kernels are not the cause.  The back kernel on the branch crashed in the same way.
+The new kernels are not the cause.  The old back kernel crashed in the same way.
 
 **The environment variable `ROCPROFILER_REGISTER_ENABLED=0` prevents the crash.**  PyTorch then does not load this
 library.  From job 48449214 on, all our jobs on the MI210 set this variable.  The sorting of the pixel columns is also
@@ -267,4 +402,9 @@ sbatch $E/run_on_gautschi.sh $PROJECTIONS
 sbatch $E/run_on_gautschi.sh parallel_forward_kernels_in_vcd parallel_kernels_in_vcd parallel_forward_stores_in_vcd
 sbatch $E/run_on_negishi.sh $PROJECTIONS
 sbatch $E/run_on_negishi.sh parallel_kernels_in_vcd_on_amd parallel_one_kernel_in_vcd_on_amd
+ROWS="forward_with_16_rows forward_with_32_rows forward_with_64_rows forward_with_128_rows forward_with_256_rows"
+sbatch $E/run_on_gautschi.sh $ROWS forward_with_1008_rows
+sbatch --time=04:00:00 $E/run_on_negishi.sh $ROWS forward_with_1008_rows
 ```
+
+`time_final_version.md` and `time_on_amd.md` give the commands for the last version of the branch.
