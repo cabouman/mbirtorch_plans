@@ -35,7 +35,8 @@ SMALLEST_BLOCK = 128            # All 1008 slices are also measured with smaller
 MOST_SLICES_PER_THREAD = 16     # The number of registers limits this number.
 VIEWS_IN_BATCH = 128
 REPEATS = 10                    # The number of timed back projections, after one that compiles the kernel.
-MS_DIGITS = 4                   # The file has this many digits after the decimal point of a time in milliseconds.
+MS_DIGITS = 4                   # results.csv has this many digits after the decimal point of a time in milliseconds.
+CHECKSUMS = 10**6               # A checksum is smaller than this number, which keeps results.csv short.
 COLUMNS = ('version', 'stored_views', 'pixels', 'slices', 'groups', 'group_slices', 'ms', 'ms_max', 'checksum')
 
 
@@ -100,7 +101,7 @@ def measure(test, version, geometry, path):
                              band_slices=slices, accumulate_into=out, kernel_order=kernel_order)
                         times.append(1000 * timer.seconds()['kernel'])
                     shortest, longest = (round(f(times[1:]), MS_DIGITS) for f in (min, max))
-                    checksum = int(out.view(torch.int32).sum(dtype=torch.int64))     # It adds the bits of all voxels.
+                    checksum = int(out.view(torch.int32).sum(dtype=torch.int64)) % CHECKSUMS     # It uses all bits.
                     rows.append(dict(zip(COLUMNS, (version, stored_views, name, slices, groups, group_slices,
                                                    shortest, longest, checksum))))
                     print(rows[-1], flush=True)
