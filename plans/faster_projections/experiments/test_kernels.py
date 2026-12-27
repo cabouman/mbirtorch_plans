@@ -220,8 +220,8 @@ def time_projections(model, timer):
 def use_kernel(model, name, timer):
     """This function makes ``model`` use the kernel ``name`` for every later projection.
 
-    ``name`` is a key of BACK_KERNELS, FORWARD_KERNELS, or KERNEL_PAIRS for cone beam, or a key of
-    PARALLEL_BACK_KERNELS or PARALLEL_FORWARD_KERNELS for ordinary parallel beam.  Except with a key of KERNEL_PAIRS,
+    ``name`` is a key of BACK_KERNELS or FORWARD_KERNELS for cone beam, a key of PARALLEL_BACK_KERNELS or
+    PARALLEL_FORWARD_KERNELS for ordinary parallel beam, or a key of KERNEL_PAIRS.  Except with a key of KERNEL_PAIRS,
     the projections in the other direction use mbirtorch's own kernel.  For any other name, and for 'today', both
     directions use mbirtorch's own kernels.  ``timer`` is a GpuTimer that measures the parts of a projection with a test
     kernel.
@@ -232,10 +232,10 @@ def use_kernel(model, name, timer):
         back_function = _back_function(back_name, timer)
     if forward_name != 'today' and forward_name in FORWARD_KERNELS:
         forward_function = _forward_function(forward_name, timer)
-    if name in PARALLEL_BACK_KERNELS:
-        back_function = _parallel_back_function(name, timer)
-    if name in PARALLEL_FORWARD_KERNELS:
-        forward_function = _parallel_forward_function(name, timer)
+    if back_name in PARALLEL_BACK_KERNELS:
+        back_function = _parallel_back_function(back_name, timer)
+    if forward_name in PARALLEL_FORWARD_KERNELS:
+        forward_function = _parallel_forward_function(forward_name, timer)
     model._view_batch_bodies = lambda: (forward_function, back_function)
     model.create_projectors()
 
