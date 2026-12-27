@@ -43,8 +43,9 @@ The case and the workloads are those of `time_final_version.md`.  This page comp
 The four commits between the last two versions follow from the tests on this page.  The sections "Versions of the back
 kernel" and "Versions of the forward kernel" describe the tests that led to them.
 
-Each job used one GPU.  The jobs on the MI210 used torch 2.14.1+rocm7.2, triton-rocm 3.8.0, and version 6.16.13 of the
-driver.
+Each job used one GPU, except for the jobs 48449216 and 48449598 with two MI210s.  The jobs on the MI210 used torch
+2.14.1+rocm7.2, triton-rocm 3.8.0, and version 6.16.13 of the driver.  PyTorch also loaded ROCm's profiler library in
+these jobs.  `time_parallel_kernels.md` describes a crash that needs this library.
 
 | Job | GPU | Content |
 |---|---|---|
@@ -62,18 +63,21 @@ driver.
 | 48445457 | MI210 | mbirtorch's test suite with the last version, and reconstructions of all three versions in cone beam |
 | 48445459 | MI210 | Reconstructions of all three versions in both parallel beam geometries |
 | 48445458 | MI210 | Reconstructions with the last version and with the fastest HIP kernels |
+| 48449216 | two MI210s | mbirtorch's test suite with the last version |
+| 48449598 | two MI210s | The nightly's VCD test in cone beam and ordinary parallel beam with today's version and the last version |
 | 21461076 | H100 | Versions of the back kernel |
 
 The files are in `results/`.  Each file name starts with the GPU and the number of the job.
 
 ## mbirtorch's tests
 
-| Version | Commit | Passed | Skipped | Failed |
-|---|---|---|---|---|
-| Today's version | ae82c8f | 269 | 5 | 0 |
-| The branch before the last changes | 80f6144 | 470 | 31 | 0 |
-| The branch with the first two of the last changes | bf8740e | 480 | 31 | 2 |
-| The last version of the branch | 83730f1 | 486 | 31 | 0 |
+| Version | Commit | MI210s | Passed | Skipped | Failed |
+|---|---|---|---|---|---|
+| Today's version | ae82c8f | 1 | 269 | 5 | 0 |
+| The branch before the last changes | 80f6144 | 1 | 470 | 31 | 0 |
+| The branch with the first two of the last changes | bf8740e | 1 | 480 | 31 | 2 |
+| The last version of the branch | 83730f1 | 1 | 486 | 31 | 0 |
+| The last version of the branch | 83730f1 | 2 | 517 | 0 | 0 |
 
 Every skipped test needs two GPUs.  mbirtorch compares each Triton kernel with its torch code before the first use.  All
 six kernels pass this check on the MI210.
@@ -104,6 +108,8 @@ This table gives the times in seconds.  The last column gives the last version r
 - **In ordinary parallel beam, the last changes do nothing.**  Its kernels are those of commit 80f6144.
 - **The volumes of the VCD test agree with today's to within rounding.**  The largest difference is 4.2e-5 of the
   largest value.
+- **On two MI210s, the branch saves about the same part of the time as on one.**  The nightly's VCD test takes 48.7 s
+  instead of 141.3 s in cone beam (34%).  In ordinary parallel beam, it takes 23.8 s instead of 30.9 s (77%).
 
 ## Versions of the back kernel
 

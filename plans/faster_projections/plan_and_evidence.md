@@ -17,12 +17,14 @@ mbirtorch 0.2.1.
 | Cone beam | one H100 | 44.9 s | 24.8 s | 55% |
 | Cone beam | two H100s | 24.0 s | 13.6 s | 56% |
 | Cone beam | one MI210 | 263.1 s | 90.8 s | 35% |
+| Cone beam | two MI210s | 141.3 s | 48.7 s | 34% |
 | Multi-axis parallel beam | one H100 | 43.8 s | 23.7 s | 54% |
 | Multi-axis parallel beam | two H100s | 23.4 s | 12.8 s | 55% |
 | Multi-axis parallel beam | one MI210 | 214.4 s | 80.7 s | 38% |
 | Ordinary parallel beam | one H100 | 15.0 s | 12.2 s | 82% |
 | Ordinary parallel beam | two H100s | 8.3 s | 6.7 s | 81% |
 | Ordinary parallel beam | one MI210 | 59.4 s | 46.4 s | 78% |
+| Ordinary parallel beam | two MI210s | 30.9 s | 23.8 s | 77% |
 
 The branch contains three kinds of changes:
 
@@ -48,8 +50,8 @@ iterations.  This takes 131 s instead of 219 s, which is 60% of today's time.
 of the largest value.  The peak GPU memory of this test does not rise.
 
 **The branch is ready for Greg's review.**  Claude agents that had not written the code reviewed it up to commit
-80f6144.  The last four commits have not had such a review.  mbirtorch's tests pass on one and on two H100s, and on one
-MI210.
+80f6144.  The last four commits have not had such a review.  mbirtorch's tests pass on one and on two GPUs of both
+models.
 
 These decisions are open:
 
@@ -57,6 +59,7 @@ These decisions are open:
 |---|---|---|
 | Merge the branch into `prerelease`? | Yes, after the review by Greg and Charlie | 10 |
 | Add two small changes to the back kernels? | Yes.  The nightly's VCD test then takes 85% of the branch's time in cone beam on an MI210.  In multi-axis parallel beam, it takes 90% on an MI210 and 98% on an H100. | 5 |
+| Add a new Triton kernel for forward projection in ordinary parallel beam? | Yes.  A reconstruction with 15 iterations then takes 49% of today's time on an H100 and 52% on an MI210.  With the branch, it takes 66% and 64%. | 7 |
 | Write kernels in CUDA C++ and HIP? | Decide after the merge.  With test kernels, the cone beam test takes 37% of today's time on an H100 and 22% on an MI210. | 9 |
 | Correct three errors that today's version already has? | Yes, in a separate change | 10 |
 
@@ -293,7 +296,8 @@ than today.  At all larger sizes of the nightly, the change of the peak lies bet
 We repeated the tests on an MI210 of Purdue's cluster Negishi.  The supercomputer Frontier at ORNL uses the MI250X,
 which has the same architecture.  `experiments/time_on_amd.md` describes these tests.
 
-**mbirtorch works on the MI210.**  All its tests pass with today's version and with the branch.
+**mbirtorch works on the MI210.**  All its tests pass with today's version and with the branch.  Those of the branch
+also pass on two MI210s.
 
 The table shows the times on one MI210.
 
@@ -305,6 +309,8 @@ The table shows the times on one MI210.
 | Multi-axis parallel beam | One iteration with 128 subsets | 60.6 s | 22.5 s | 37% |
 | Ordinary parallel beam | The nightly's VCD test | 59.4 s | 46.4 s | 78% |
 | Ordinary parallel beam | One iteration with 128 subsets | 22.2 s | 13.5 s | 61% |
+
+On two MI210s, the nightly's VCD test takes 34% of today's time in cone beam and 77% in ordinary parallel beam.
 
 **Two changes save much more time on the MI210 than on an H100.**  The threads that run together now compute adjacent
 slices (Section 5), and the forward kernels now use the GPU's own add instruction (Section 6).  Without these two
@@ -518,9 +524,53 @@ back kernel got the change for adjacent slices.
 2.30 s.  A projection of all pixels at once takes 0.63 s instead of 0.75 s.  The first two changes of Section 5 are not
 needed, because each detector row belongs to one slice here.
 
-**The forward kernel stays the same.**  It already sorts the pixels by channel, so it needs few atomic additions, and
-one program computes 16 views.  We have not tested the changes of Section 6 in this kernel.  Such a test could follow
-later, because forward projection now takes the largest part of an iteration in this geometry (1.79 s of 4.27 s).
+**The forward kernel is the same as today.**  Forward projection now takes the largest part of an iteration in this
+geometry (1.79 s of 4.27 s on an H100).  The next section describes new kernels for it.
+
+### A new forward kernel for ordinary parallel beam
+
+**Greg asked on 2026-12-27 whether kernels in C++ would help ordinary parallel beam.**  We wrote new kernels in C++ and
+in Triton, and we timed them on both GPUs.  They are not on the branch.  `experiments/time_parallel_kernels.md`
+describes these tests.
+
+**One new forward kernel in Triton brings most of the gain.**  In the kernel on the branch, several programs add to the
+same detector channel, so these additions must be atomic.  The new kernel needs no atomic additions.  Each program
+computes 16 neighboring channels of one view, and no other program writes these channels.  The program goes through the
+pixel columns that project to its channels, and it writes a channel when its sum is complete.
+
+**A second new kernel is faster for partitions with few subsets.**  It reads each voxel once for a group of 2 or 4
+neighboring views, so it reads less from the GPU memory.  We wrote it in Triton and in C++.  A reconstruction can choose
+one of the two new kernels by the number of pixel columns.
+
+The table shows the times on one GPU.  The percentages are relative to today.  A reconstruction with 15 iterations
+consists of the nightly's VCD test and 12 more iterations with 128 subsets, and we calculated its times from these two
+parts.
+
+| GPU | Version | One iteration, 128 subsets | The nightly's VCD test | 15 iterations |
+|---|---|---|---|---|
+| H100 | Today | 6.8 s | 14.9 s | 96 s |
+| H100 | The branch | 4.3 s (63%) | 12.1 s (81%) | 63 s (66%) |
+| H100 | The first new kernel | 3.1 s (46%) | 9.5 s (64%) | 47 s (49%) |
+| H100 | Both new kernels, in Triton | 3.1 s (46%) | 8.7 s (58%) | 46 s (48%) |
+| H100 | Both new kernels, the second one in C++ | 3.1 s (46%) | 7.9 s (53%) | 45 s (47%) |
+| MI210 | Today | 22.2 s | 59.4 s | 325 s |
+| MI210 | The branch | 13.5 s (61%) | 46.4 s (78%) | 208 s (64%) |
+| MI210 | The first new kernel | 10.9 s (49%) | 37.5 s (63%) | 169 s (52%) |
+| MI210 | Both new kernels, in Triton | 10.9 s (49%) | 32.0 s (54%) | 163 s (50%) |
+| MI210 | Both new kernels, the second one in C++ | 10.9 s (49%) | 30.1 s (51%) | 161 s (50%) |
+
+**The second kernel and C++ add little.**  They save time only in the first iterations, which have few subsets.  With
+the first kernel alone, 15 iterations take 49% of today's time on an H100 and 52% on an MI210.  With both kernels, and
+with the second one in C++, they take 47% and 50%.
+
+**New back kernels bring less.**  On an H100, they make reconstructions slower.  On an MI210, they save 3% of the time
+for 15 iterations in Triton and 6% in C++.
+
+**We recommend the first new kernel for the branch.**  It would take the place of the kernel that sorts the pixels
+today.  The peak GPU memory does not rise.  We have prepared this change, but it is not on the branch.  The test kernel
+works only on one GPU, and a voxel can project to at most three channels.  The prepared kernel removes both limits.  It
+has passed tests on the CPU, and it still needs mbirtorch's tests on both GPUs.  We also need times for other scan
+sizes, because all times above are those of the nightly's largest case.
 
 ### Changes that we tested and removed
 
@@ -745,6 +795,9 @@ iterations with 128 subsets.  We calculated its times from these two parts.
 | MI210 | One iteration with 128 subsets | 56.9 s | 24.5 s | 43% | 16.9 s | 30% |
 | MI210 | 15 iterations, which is mbirtorch's default | 946 s | 385 s | 41% | 261 s | 28% |
 
+**C++ helps less in ordinary parallel beam.**  A new forward kernel brings most of the gain there, and it is written in
+Triton (Section 7).
+
 ### Costs
 
 - **mbirtorch would contain kernels in a second language.**  It would also keep the Triton kernels, because they are
@@ -854,8 +907,8 @@ back kernel became slower on an H100, because its programs computed too many sli
 on the geometry and on the number of slices.  In ordinary parallel beam, the add instruction made the forward kernel
 slower on the MI210, so this kernel does not use it.
 
-The branch contains all these changes.  All tests passed on one and on two H100s and on one MI210.  On two H100s, 517
-tests passed, and none was skipped.  `experiments/time_final_version.md` and `experiments/time_on_amd.md` give the
+The branch contains all these changes.  All tests passed on one and on two GPUs of both models.  On two GPUs, 517 tests
+passed, and none was skipped.  `experiments/time_final_version.md` and `experiments/time_on_amd.md` give the
 results.
 
 The branch is merged into `greg_dev`, which is the branch that the nightly runs (commit c96c619, 2026-12-26).  It is not
@@ -873,16 +926,18 @@ use that name.
 ### Next steps
 
 1. Greg reviews the branch and the documents.  He then decides about a pull request into `prerelease`.
-2. Greg and Charlie decide about C++ kernels (Section 9).
-3. After a merge, measure mbirtorch's minimum sizes for several GPUs again (Section 4).  The script
+2. Greg decides about the two small changes of Section 5 and the new forward kernel of Section 7.  We have prepared
+   these changes, but they still need tests on both GPUs.
+3. Greg and Charlie decide about C++ kernels (Section 9).
+4. After a merge, measure mbirtorch's minimum sizes for several GPUs again (Section 4).  The script
    `dev_scripts/measure_min_problem_sizes.py` does this.
-4. Before mbirtorch uses Triton 3.10, make sure that its kernels keep the fused instructions.  Such an instruction
+5. Before mbirtorch uses Triton 3.10, make sure that its kernels keep the fused instructions.  Such an instruction
    multiplies and adds in one step, and Triton 3.10 will not use them by default.  The changed cone beam kernels would
    then need 14% to 26% more instructions, and today's kernels 8% to 11% more (`experiments/time_final_version.md`).
 
 ## 11. Limits of the results
 
-- The tests ran on two GPU models, the H100 and the MI210.  They used at most two H100s and one MI210.
+- The tests ran on two GPU models, the H100 and the MI210.  They used at most two GPUs.
 - On the MI210, we timed the reconstructions at one size of the sinogram.
 - The times after each single change, and the times of the kernels in C++, are those of one scan size on one GPU.
 - All tests of multi-axis parallel beam use an elevation of 25 degrees.
