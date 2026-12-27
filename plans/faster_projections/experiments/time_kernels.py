@@ -37,7 +37,9 @@ import time
 # new_kernels is the last of them.  The last three commits change the forward kernels for detectors with few rows.  In
 # the commit smaller_programs, the kernels for cone beam and multi-axis parallel beam use smaller programs on an MI210.
 # The other two commits change the new forward kernel for ordinary parallel beam, which now reads several pixel columns
-# at once.  The version last_kernels is the last of the three.
+# at once.  The version last_kernels is the last of the three.  The version corrected has the corrections of the second
+# review.  The version best_sizes follows it, and its back kernels use smaller programs for larger voxels and for
+# launches with few voxels.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -135,7 +137,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
                                            *BOTH_KERNELS, *BOTH_STORES_OR_SUMS_KERNELS)},
-           **{name: 'ec4f780' for name in ('corrected', 'one_launch', 'one_launch_3_warps')}}
+           **{name: 'ec4f780' for name in ('corrected', 'one_launch', 'one_launch_3_warps')}, 'best_sizes': '6310a78'}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -379,19 +381,35 @@ for name in VOXELS:
 # support 2**32 or more threads in one dimension of a launch.  The forward kernels of the version last_kernels need more
 # threads for these volumes.
 MANY_PIXELS = {'many_pixels_cone': (1, 64, 4640), 'many_pixels_multiaxis_parallel': (1, 64, 6560)}
-EXPERIMENTS.update({name: [(kernel, 'forward_all') for kernel in ('today', 'last_kernels', 'corrected')]
+EXPERIMENTS.update({name: [(kernel, 'forward_all') for kernel in ('today', 'last_kernels', 'corrected', 'best_sizes')]
                     for name in MANY_PIXELS})
 SIZES.update(MANY_PIXELS)
 GEOMETRIES.update(larger_voxels_multiaxis_parallel='multiaxis_parallel',
                   many_pixels_multiaxis_parallel='multiaxis_parallel')
-# The version corrected has the corrections of the second review.  On an AMD GPU, the compiler has other options for its
-# cone back kernel for some volumes.  Two versions run twice, because the time can change from process to process.
+# On an AMD GPU, the compiler has other options for the cone back kernel of the version corrected for some volumes.  Two
+# versions run twice, because the time can change from process to process.
 CORRECTED = ('today', 'last_kernels', 'corrected', 'last_kernels', 'corrected')
 for name, size in (('corrected_cone', None), ('corrected_cone_32_rows', (1024, 32, 992)),
                    ('corrected_cone_16_rows', (1024, 16, 992))):
     EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon') for kernel in CORRECTED]
     if size:
         SIZES[name] = size
+# These experiments compare the last version of the branch, best_sizes, with today's version.  With larger voxels, they
+# also run the version corrected, which has other sizes of the back programs.
+for geometry in ('cone', 'multiaxis_parallel', 'parallel'):
+    name = f'best_sizes_{geometry}'
+    EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon', 'recon_unweighted')
+                         for kernel in ('today', 'best_sizes')]
+    for rows in (64, 32, 16):
+        EXPERIMENTS[f'{name}_{rows}_rows'] = [(kernel, workload)
+                                              for workload in ('back_all', 'forward_all', 'iteration', 'recon')
+                                              for kernel in ('today', 'best_sizes')]
+        SIZES[f'{name}_{rows}_rows'] = (1024, rows, 992)
+    if f'larger_voxels_{geometry}' in VOXELS:
+        EXPERIMENTS[f'{name}_larger_voxels'] = [(kernel, workload) for workload in ('iteration', 'recon')
+                                                for kernel in ('today', 'corrected', 'best_sizes')]
+        VOXELS[f'{name}_larger_voxels'] = VOXELS[f'larger_voxels_{geometry}']
+    GEOMETRIES.update({key: geometry for key in EXPERIMENTS if key.startswith(name)})
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.

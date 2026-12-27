@@ -3,8 +3,9 @@
 # Each argument is one of these:
 # - an experiment of time_kernels.py
 # - "<test>_<geometry>" for a test of time_block_sizes.py, for example "block_sizes_cone".  The tests are block_sizes,
-#   slice_counts, sinogram_sizes, weighted_channels, more_registers, warp_limits, voxel_sizes, pixel_counts, and
-#   program_sizes.  The geometry is cone or multiaxis_parallel.
+#   slice_counts, sinogram_sizes, weighted_channels, more_registers, warp_limits, voxel_sizes, pixel_counts,
+#   program_sizes, chosen_sizes, and few_voxels.  The geometry is cone or multiaxis_parallel.
+# - "first_use", which runs time_first_use.py
 # - "nightly_<geometry>_cells:<version>", which runs nightly_cells.py for one geometry of the nightly, for example cone
 # - a path in mbirtorch that starts with "tests", which pytest runs in the clone in ROOT
 # - "<path>:<version>", which runs the same tests in another version of mbirtorch
@@ -18,7 +19,7 @@ PLANS=${PLANS:-$ROOT/mbirtorch_plans}
 EXPERIMENTS=$PLANS/plans/faster_projections/experiments
 OUT=$ROOT/results_$SLURM_JOB_ID
 BLOCK_TESTS="block_sizes|slice_counts|sinogram_sizes|weighted_channels|more_registers|warp_limits|voxel_sizes"
-BLOCK_TESTS="$BLOCK_TESTS|pixel_counts|program_sizes"
+BLOCK_TESTS="$BLOCK_TESTS|pixel_counts|program_sizes|chosen_sizes|few_voxels"
 export PYTHONDONTWRITEBYTECODE=1            # The job writes nothing into the Python environment.
 
 echo "mbirtorch commit: $(git -C "$ROOT/mbirtorch" rev-parse HEAD)"
@@ -56,6 +57,8 @@ for step in "$@"; do
             geometry=${name#nightly_}
             python -u "$EXPERIMENTS/nightly_cells.py" "$ROOT/mbirtorch" "$ROOT/mbirtorch_metrics" "$OUT/$name" \
                 "$version" "${geometry%_cells}" || status=1
+        elif [[ "$name" == first_use ]]; then
+            python -u "$EXPERIMENTS/time_first_use.py" "$ROOT/mbirtorch" "$OUT/$name" || status=1
         elif grep -qE "^($BLOCK_TESTS)_" <<< "$name"; then
             geometry=${name#*_*_}
             python -u "$EXPERIMENTS/time_block_sizes.py" "${name%"_$geometry"}" "$geometry" "$ROOT/mbirtorch" \

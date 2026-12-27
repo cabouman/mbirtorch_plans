@@ -3,7 +3,7 @@
 Usage: python time_block_sizes.py <test> <geometry> <mbirtorch clone> <output folder>
 
 The script measures the back projection of one batch of views of the nightly case onto one VCD subset, or onto all pixel
-columns.  There are nine tests:
+columns.  There are eleven tests:
 
 - block_sizes compares block sizes.  In the version adjacent_slices of time_kernels.py, a program of the kernel computes
   GROUPS groups of GROUP_SLICES adjacent slices for BLOCK_P pixel columns.  Each thread computes GROUPS slices of one
@@ -27,13 +27,15 @@ columns.  There are nine tests:
 - program_sizes compares the sizes of the programs for the voxels of the test voxel_sizes.  It uses the version
   one_launch and all slices of the volume.  On an AMD GPU, the version one_launch_3_warps also gives the compiler more
   registers.  The GPU stores all 1024 views.
+- chosen_sizes compares versions of mbirtorch, which choose their own block sizes.  Its inputs are those of
+  program_sizes.
+- few_voxels compares the same versions.  Its inputs are those of pixel_counts.
 
-The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  If a version
-runs several sizes, the column difference compares their volumes.  It has the largest difference from the volume of the
-first size, relative to the largest value of that volume.
+The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  If a
+version runs several sizes, the column difference compares their volumes.  It has the largest difference from the volume
+of the first size, relative to the largest value of that volume.
 
-The tests pixel_counts and program_sizes have many rows, so the script also writes table.csv, which has the times of all
-versions in one row.
+The last four tests have many rows, so the script also writes table.csv, which has the times of all versions in one row.
 """
 import csv
 import os
@@ -55,8 +57,12 @@ TESTS = {'block_sizes': (('final', 'adjacent_slices', 'adjacent_rows_together'),
          'voxel_sizes': (('final', 'last_kernels', 'last_kernels_no_limit', 'last_kernels_256_slices',
                           'last_kernels_256_slices_no_limit'), None),
          'pixel_counts': (('final', 'corrected', 'one_launch'), (112, 208, 336, 448, 720, 1008)),
-         'program_sizes': (('final', 'corrected', 'one_launch', 'one_launch_3_warps'), None)}
-TESTS_WITH_A_TABLE = ('pixel_counts', 'program_sizes')
+         'program_sizes': (('final', 'corrected', 'one_launch', 'one_launch_3_warps'), None),
+         'chosen_sizes': (('final', 'corrected', 'best_sizes'), None),
+         'few_voxels': (('final', 'corrected', 'best_sizes'), (112, 208, 336, 448, 720, 1008))}
+TESTS_WITH_FEW_PIXELS = ('pixel_counts', 'few_voxels')
+TESTS_WITH_LARGE_VOXELS = ('program_sizes', 'chosen_sizes')
+TESTS_WITH_A_TABLE = TESTS_WITH_FEW_PIXELS + TESTS_WITH_LARGE_VOXELS
 VERSIONS_IN_ONE_LAUNCH = ('one_launch', 'one_launch_3_warps')
 VERSIONS_FOR_AMD = ('one_launch_3_warps',)
 PIXEL_COUNTS = (400, 900, 1800, 3600)
@@ -65,12 +71,15 @@ SMALLEST_GROUP = 16             # In the version one_launch, the threads of a wa
 TESTS_WITH_TWO_SINOGRAMS = ('sinogram_sizes', 'weighted_channels', 'more_registers', 'warp_limits', 'voxel_sizes')
 # These are the sizes of the voxels in the test voxel_sizes.  nightly_case.use_voxels explains the two numbers.
 VOXELS = ((1.0, 1.0), (2.0, 1.0), (3.0, 1.0), (4.0, 1.0), (1.0, 2.0), (1.0, 4.0), (2.0, 2.0), (8.0, 1.0))
+# The tests that are not in this table use only the first size.
+VOXELS_OF_TESTS = {'voxel_sizes': VOXELS, **dict.fromkeys(TESTS_WITH_LARGE_VOXELS, VOXELS),
+                   **dict.fromkeys(TESTS_WITH_FEW_PIXELS, VOXELS[:2])}
 LARGEST_BLOCK = 512             # A block has at most this many slices of a pixel column.
 SMALLEST_BLOCK = 128            # All 1008 slices are also measured with smaller blocks, down to this size.
 MOST_SLICES_PER_THREAD = 16     # The number of registers limits this number.
 VIEWS_IN_BATCH = 128
 REPEATS = 10                    # The number of timed back projections, after one that compiles the kernel.
-FEW_REPEATS = 3                 # The test program_sizes uses this number for all pixel columns.
+FEW_REPEATS = 3                 # The tests with larger voxels use this number for all pixel columns.
 MS_DIGITS = 4                   # results.csv has this many digits after the decimal point of a time in milliseconds.
 CHECKSUMS = 10**6               # A checksum is smaller than this number, which keeps results.csv short.
 COLUMNS = ('version', 'voxel_size', 'slice_thickness', 'channel_radius', 'row_radius', 'stored_views', 'pixels',
@@ -120,7 +129,7 @@ def measure(test, version, geometry, path):
     change_mbirtorch(version)
     timer, rows = GpuTimer(), []
     time_projections(nightly_model(geometry), timer)            # The timer then measures the kernels for every model.
-    for voxels in {'voxel_sizes': VOXELS, 'pixel_counts': VOXELS[:2], 'program_sizes': VOXELS}.get(test, VOXELS[:1]):
+    for voxels in VOXELS_OF_TESTS.get(test, VOXELS[:1]):
         rows += measure_voxels(test, version, geometry, voxels, timer)
     with open(path, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
@@ -154,21 +163,21 @@ def measure_voxels(test, version, geometry, voxels, timer):
     batch = kernel_order.stored_copy(torch.rand((VIEWS_IN_BATCH, ROWS, CHANNELS), device='cuda',
                                                 generator=torch.Generator('cuda').manual_seed(SEED)))
     sinograms = {VIEWS_IN_BATCH: batch}
-    if test in TESTS_WITH_TWO_SINOGRAMS or test == 'program_sizes':
+    if test in TESTS_WITH_TWO_SINOGRAMS + TESTS_WITH_LARGE_VOXELS:
         all_views = torch.zeros((VIEWS, *batch.shape[1:]), device='cuda')
         all_views[:VIEWS_IN_BATCH] = batch
         sinograms[VIEWS] = all_views[:VIEWS_IN_BATCH]
-    if test == 'program_sizes':
+    if test in TESTS_WITH_LARGE_VOXELS:
         del sinograms[VIEWS_IN_BATCH]
     threads_per_warp = 32 if torch.version.hip is None else 64
     pixel_sets = {'one subset': vcd_subsets('cuda')[0], 'all': torch.as_tensor(all_pixels(), device='cuda')}
-    if test == 'pixel_counts':
+    if test in TESTS_WITH_FEW_PIXELS:
         # The pixel columns of a set are far apart in the volume, like those of a VCD subset.
         pixels = pixel_sets['all']
         pixel_sets = {count: pixels[::len(pixels) // count][:count] for count in PIXEL_COUNTS}
     rows = []
     for name, pixels in pixel_sets.items():
-        repeats = FEW_REPEATS if test == 'program_sizes' and name == 'all' else REPEATS
+        repeats = FEW_REPEATS if test in TESTS_WITH_LARGE_VOXELS and name == 'all' else REPEATS
         for slices in TESTS[test][1] or (nightly_case.SLICES,):
             if slices > nightly_case.SLICES:
                 continue
