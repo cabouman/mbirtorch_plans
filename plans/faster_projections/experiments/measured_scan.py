@@ -1,4 +1,4 @@
-"""This script reconstructs a measured scan with today's version of mbirtorch and with the final version.
+"""This script reconstructs a measured scan with today's version of mbirtorch and with the last versions of the branch.
 
 Usage: python measured_scan.py <geometry> <mbirtorch clone> <scan file> <output folder>
 
@@ -18,7 +18,7 @@ import numpy as np
 
 from time_kernels import MB, environment, source_folder
 
-RUNS = ('today', 'branch', 'today')
+RUNS = ('today', 'branch', 'new_kernels', 'today')
 ITERATIONS = 15
 WARM_UP_ITERATIONS = 4          # The default partitions have 128 subsets from iteration 4 on.
 SEED = 7
@@ -73,7 +73,7 @@ def reconstruct(geometry, scan, folder, label):
 
     warm_up_seconds = recon(WARM_UP_ITERATIONS)[1]              # This run compiles the kernels.
     volume, seconds = recon(ITERATIONS)
-    record = {'version': label.split('_')[1], 'seconds': seconds, 'warm_up_seconds': warm_up_seconds,
+    record = {'version': label.split('_', 1)[1], 'seconds': seconds, 'warm_up_seconds': warm_up_seconds,
               'peak_mb': torch.cuda.max_memory_allocated() / MB,
               'sinogram_shape': ' '.join(map(str, sino.shape)), 'recon_shape': ' '.join(map(str, volume.shape))}
     np.save(os.path.join(folder, f'volume_{label}.npy'), np.asarray(volume))

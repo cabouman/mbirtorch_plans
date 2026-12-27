@@ -313,6 +313,7 @@ OTHER_SIZES = {'512_views': (512, 448, 384), '200_views': (200, 208, 160), '16_r
 for geometry in ('cone', 'multiaxis_parallel', 'parallel'):
     name = f'new_kernels_{geometry}'
     EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon') for kernel in NEW_KERNELS]
+    EXPERIMENTS[f'{name}_unweighted'] = [(kernel, 'recon_unweighted') for kernel in NEW_KERNELS]
     EXPERIMENTS[f'{name}_on_two_gpus'] = [(kernel, 'recon' + TWO_GPUS) for kernel in NEW_KERNELS]
     EXPERIMENTS[f'{name}_projections'] = [(kernel, workload)
                                           for workload in ('back_vcd', 'back_all', 'forward_vcd', 'forward_all')
