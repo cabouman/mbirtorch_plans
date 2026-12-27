@@ -424,6 +424,17 @@ def use_more_registers(warps):
                                                                  waves_per_eu=warps)
 
 
+def use_back_programs(slices, more_registers):
+    """This function changes the programs of mbirtorch's back kernels in the version last_kernels of time_kernels.py.
+
+    A program then computes at most ``slices`` slices.  In cone beam, this version lets the compiler for an AMD GPU use
+    more registers.  If ``more_registers`` is False, the compiler decides by itself.
+    """
+    triton_cone.BACK_BLOCK_SLICES = slices
+    if not more_registers:
+        triton_cone.CONE_BACK_MI200_WAVES_PER_EU = 0            # This is Triton's default.
+
+
 def read_several_pixels(pixels):
     """This function makes the forward kernel for ordinary parallel beam read ``pixels`` pixel columns in each step.
 

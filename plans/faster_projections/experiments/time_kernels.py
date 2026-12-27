@@ -117,6 +117,10 @@ BOTH_STORES_OR_SUMS_KERNELS = ('both_triton_stores_or_sums', 'both_cuda_stores_o
 # the argument of test_kernels.read_several_pixels.
 WITHOUT_SORTING = {'new_kernels_without_sorting': 8, 'new_kernels_without_sorting_2_warps': 2}
 PIXELS_PER_STEP = {f'new_kernels_{pixels}_pixels': pixels for pixels in (2, 4, 8, 16)}
+# These versions change the programs of the back kernels in the version last_kernels.  Each entry gives the arguments of
+# test_kernels.use_back_programs.  The version last_kernels uses (512, True).
+BACK_PROGRAMS = {'last_kernels_no_limit': (512, False), 'last_kernels_256_slices': (256, True),
+                 'last_kernels_256_slices_no_limit': (256, False)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -126,7 +130,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
            'both_changes': 'bf8740e',
            **{name: '05c5302' for name in ('new_kernels', *WITHOUT_SORTING, *PIXELS_PER_STEP)},
-           'smaller_programs': 'd18f4a7', 'last_kernels': '862ba8c',
+           'smaller_programs': 'd18f4a7', **{name: '862ba8c' for name in ('last_kernels', *BACK_PROGRAMS)},
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
@@ -364,6 +368,20 @@ for geometry in ('cone', 'multiaxis_parallel'):
         EXPERIMENTS[name] = [(kernel, workload) for workload in ('forward_all', 'iteration', 'recon')
                              for kernel in ('today', 'new_kernels', 'smaller_programs')]
         GEOMETRIES[name], SIZES[name] = geometry, (1024, rows, 992)
+# These experiments use voxels that are larger than the default.  Each entry gives the arguments of
+# nightly_case.use_voxels.  A voxel then projects to more detector channels and rows.
+VOXELS = {'larger_voxels_cone': (2.0, 1.0), 'larger_voxels_multiaxis_parallel': (3.0, 1.0)}
+for name in VOXELS:
+    EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon')
+                         for kernel in ('today', 'last_kernels')]
+# These experiments project a wide volume in one view.  HIP, the library that starts kernels on an AMD GPU, does not
+# support 2**32 or more threads in one dimension of a launch.  The forward kernels of the version last_kernels need more
+# threads for these volumes.
+MANY_PIXELS = {'many_pixels_cone': (1, 64, 4640), 'many_pixels_multiaxis_parallel': (1, 64, 6560)}
+EXPERIMENTS.update({name: [(kernel, 'forward_all') for kernel in ('today', 'last_kernels')] for name in MANY_PIXELS})
+SIZES.update(MANY_PIXELS)
+GEOMETRIES.update(larger_voxels_multiaxis_parallel='multiaxis_parallel',
+                  many_pixels_multiaxis_parallel='multiaxis_parallel')
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
@@ -460,7 +478,7 @@ def measure(experiment, kernel, workload_name, folder, label):
     """This function measures one kernel in one workload in the current process, and it writes a JSON file."""
     import torch
     import mbirtorch
-    from nightly_case import nightly_model, use_size, workload
+    from nightly_case import nightly_model, use_size, use_voxels, workload
     from test_kernels import GpuTimer, time_projections, use_kernel
 
     assert torch.cuda.is_available(), 'NOT ON GPU'
@@ -471,6 +489,8 @@ def measure(experiment, kernel, workload_name, folder, label):
     first_gpu = torch.cuda.get_device_properties(0)
     if experiment in SIZES:
         use_size(*SIZES[experiment])
+    if experiment in VOXELS:
+        use_voxels(*VOXELS[experiment])
     geometry, timer = GEOMETRIES.get(experiment, 'cone'), GpuTimer()
     model = nightly_model(geometry)
     gpus = range(2 if workload_name.endswith(TWO_GPUS) else 1)
@@ -534,8 +554,8 @@ def change_mbirtorch(version):
     from mbirtorch import triton_parallel
     from test_kernels import (avoid_channels_without_weight, read_rows_together, read_several_pixels,
                               remove_load_masks, use_add_assembly, use_add_instruction, use_adjacent_slices,
-                              use_back_blocks, use_more_registers, use_rows_of_zeros, use_smaller_blocks,
-                              use_64_bit_view_offsets)
+                              use_back_blocks, use_back_programs, use_more_registers, use_rows_of_zeros,
+                              use_smaller_blocks, use_64_bit_view_offsets)
     if version in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[version])
     if version in ADD_INSTRUCTION:
@@ -565,6 +585,8 @@ def change_mbirtorch(version):
         triton_parallel.PARALLEL_FWD_NUM_WARPS = WITHOUT_SORTING[version]
     if version in PIXELS_PER_STEP:
         read_several_pixels(PIXELS_PER_STEP[version])
+    if version in BACK_PROGRAMS:
+        use_back_programs(*BACK_PROGRAMS[version])
 
 
 def check_triton_kernels(model, geometry):

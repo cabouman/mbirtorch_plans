@@ -2,7 +2,8 @@
 
 It is the largest case of the nightly in the mbirtorch_metrics repository.  The parameters are the ones that
 tooling/scaling_tests/performance_tracking.py uses there.  Most experiments use cone beam.  The two parallel beam
-geometries have a case of the same size.  Call ``use_size`` to use another size.
+geometries have a case of the same size.  Call ``use_size`` to use another size, and ``use_voxels`` to use larger
+voxels.
 """
 import functools
 
@@ -21,11 +22,23 @@ VCD_ITERATIONS, WEIGHT_SEED, VCD_SEED = 3, 13, 7
 
 def use_size(views, rows, channels):
     """This function sets the size of the sinogram.  The volume and the distances follow from it, as in the nightly."""
-    global VIEWS, ROWS, CHANNELS, SLICES, RECON_SHAPE, SOURCE_DETECTOR_DIST, SOURCE_ISO_DIST
-    VIEWS, ROWS, CHANNELS, SLICES = views, rows, channels, rows
-    RECON_SHAPE = (CHANNELS, CHANNELS, SLICES)
+    global VIEWS, ROWS, CHANNELS, SOURCE_DETECTOR_DIST, SOURCE_ISO_DIST
+    VIEWS, ROWS, CHANNELS = views, rows, channels
     SOURCE_DETECTOR_DIST = 4.0 * CHANNELS
     SOURCE_ISO_DIST = SOURCE_DETECTOR_DIST / 2.0
+    use_voxels(1.0, 1.0)
+
+
+def use_voxels(size, thickness):
+    """This function sets the size of the voxels.  The volume covers the same region as with the default voxels.
+
+    A voxel is ``size`` times as wide as the default.  A slice is ``thickness`` times as thick as a voxel is wide.  In
+    ordinary parallel beam, the slices must stay as thick as a detector row, so only the default size works there.
+    """
+    global VOXEL_SIZE, SLICE_THICKNESS, SLICES, RECON_SHAPE
+    VOXEL_SIZE, SLICE_THICKNESS = size, thickness
+    SLICES = round(ROWS / (size * thickness))
+    RECON_SHAPE = (round(CHANNELS / size), round(CHANNELS / size), SLICES)
 
 
 use_size(1024, 1008, 992)
@@ -47,7 +60,8 @@ def nightly_model(geometry='cone'):
         model = mbirtorch.MultiAxisParallelModel(sinogram_shape, np.column_stack([angles, elevations]))
     else:
         raise ValueError(f'unknown geometry: {geometry}')
-    model.set_params(recon_shape=RECON_SHAPE, verbose=0, no_warning=True)
+    model.set_params(recon_shape=RECON_SHAPE, delta_voxel=VOXEL_SIZE * model.get_params('delta_voxel'),
+                     voxel_slice_aspect=SLICE_THICKNESS, verbose=0, no_warning=True)
     return model
 
 
