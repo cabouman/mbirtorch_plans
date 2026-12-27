@@ -104,6 +104,7 @@ CHANNELS_KERNELS = ('channels_cuda_2_views', 'channels_cuda_4_views', 'channels_
 # In these versions, the kernels of both directions are test kernels.  test_kernels.KERNEL_PAIRS gives their names.
 BOTH_KERNELS = ('both_cuda_2_views', 'both_cuda_4_views', 'both_triton_2_views', 'both_triton_4_views',
                 'both_triton_stores')
+BOTH_STORES_OR_SUMS_KERNELS = ('both_triton_stores_or_sums', 'both_cuda_stores_or_sums')
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -115,7 +116,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
-                                           *BOTH_KERNELS)}}
+                                           *BOTH_KERNELS, *BOTH_STORES_OR_SUMS_KERNELS)}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -263,6 +264,9 @@ EXPERIMENTS = {
                                 for kernel in ('branch', *BOTH_KERNELS)],
     'parallel_forward_stores_in_vcd': [(kernel, workload) for workload in ('iteration', 'recon')
                                        for kernel in ('branch', 'stores_triton', *STORES_OR_SUMS_KERNELS)],
+    'parallel_kernels_in_vcd_on_amd': [(kernel, workload) for workload in ('iteration', 'recon')
+                                       for kernel in ('branch', *STORES_OR_SUMS_KERNELS,
+                                                      *BOTH_STORES_OR_SUMS_KERNELS)],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     # These experiments run on two MI210s.  nightly_cells.py gives the times on two H100s.
@@ -289,6 +293,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'parallel_forward_stores': 'parallel', 'parallel_back_kernels': 'parallel',
               'parallel_forward_kernels_in_vcd': 'parallel', 'parallel_kernels_in_vcd': 'parallel',
               'parallel_forward_subsets': 'parallel', 'parallel_forward_stores_in_vcd': 'parallel',
+              'parallel_kernels_in_vcd_on_amd': 'parallel',
               'two_gpus_parallel': 'parallel', 'few_rows_parallel': 'parallel',
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)

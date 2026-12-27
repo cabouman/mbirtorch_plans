@@ -135,14 +135,16 @@ SORT_KEYS = 2**16
 # that differ by less than one channel divided by this number count as equal.
 SHIFT_STEPS = 8
 # Each entry gives a back kernel and a forward kernel that a reconstruction uses together.  The version
-# branch_shared_memory uses the fastest kernels on each GPU.  The last five entries are for ordinary parallel beam.
+# branch_shared_memory uses the fastest kernels on each GPU.  The last seven entries are for ordinary parallel beam.
 FASTEST_ON_H100 = ('shared_8x128', 'cuda_sorted')
 FASTEST_ON_MI210 = ('shared_8x256_more_threads', 'cuda_sorted_2_columns')
 KERNEL_PAIRS = {'final_shared_memory': FASTEST_ON_H100,
                 'branch_shared_memory': FASTEST_ON_H100 if torch.version.hip is None else FASTEST_ON_MI210,
                 **{f'both_{name}': (f'channels_{name}', f'sums_{name}')
                    for name in ('cuda_2_views', 'cuda_4_views', 'triton_2_views', 'triton_4_views')},
-                'both_triton_stores': ('channels_triton_4_views', 'stores_triton')}
+                'both_triton_stores': ('channels_triton_4_views', 'stores_triton'),
+                'both_triton_stores_or_sums': ('channels_triton_4_views', 'stores_or_sums_triton'),
+                'both_cuda_stores_or_sums': ('channels_cuda_4_views', 'stores_or_sums_cuda')}
 
 
 # These are the functions of mbirtorch that compute the geometry arrays, and the kernels in Triton.
