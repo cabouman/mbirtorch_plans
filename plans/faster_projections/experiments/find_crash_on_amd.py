@@ -22,9 +22,10 @@ The parts in COMBINATIONS therefore change one thing in this combination:
     without_profiler                 the profiler library of ROCm does not load (ROCPROFILER_REGISTER_ENABLED)
     events_without_time              the events do not measure the time, as the events in mbirtorch
 
-In the second job (48448824), only without_events, launches_wait, and without_profiler finished.  The crash therefore
-needs three things: the profiler library, events, and work that starts while a kernel still runs.  run_on_negishi.sh
-sets the variable of without_profiler, so the experiments can measure the time.
+In the second job (48448824), only without_events, launches_wait, and without_profiler finished.  The third job
+(48449215) ran events_without_time, which crashed too.  The crash therefore needs three things: the profiler library,
+events, and work that starts while a kernel still runs.  run_on_negishi.sh sets the variable of without_profiler, so the
+experiments can measure the time.  mbirtorch itself uses events when a reconstruction runs on several GPUs.
 """
 import collections
 import contextlib

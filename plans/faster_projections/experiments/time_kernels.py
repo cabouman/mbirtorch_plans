@@ -149,6 +149,7 @@ RECONS_WITH_OTHER_ROUNDING = ('recon_of_next_float', 'recon_in_batches_of_13')
 MIDDLE_SIZE_RUNS = 3 * ('forward_with_stop', 'stage_5', 'stage_5_3_rows', 'stage_5_8_rows')
 # A workload with this ending in its name runs on two GPUs.  Every other workload runs on one GPU.
 TWO_GPUS = '_on_two_gpus'
+TWO_GPUS_RUNS = [(kernel, 'recon' + TWO_GPUS) for kernel in ('today', 'branch')]
 # Today's kernel runs first and last.  A difference between the two runs shows how much the GPU drifts.  The other runs
 # of a workload compare their output with the output of the first run.
 EXPERIMENTS = {
@@ -255,6 +256,9 @@ EXPERIMENTS = {
                                 for kernel in ('branch', *BOTH_KERNELS)],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
+    # These experiments run on two MI210s.  nightly_cells.py gives the times on two H100s.
+    'two_gpus_cone': TWO_GPUS_RUNS,
+    'two_gpus_parallel': TWO_GPUS_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
     'middle_size_forward': [(kernel, 'forward_all') for kernel in MIDDLE_SIZE_RUNS],
     'few_rows_cone': FEW_ROWS_RUNS,
@@ -275,7 +279,8 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'final_parallel_back_kernel': 'parallel', 'parallel_forward_kernels': 'parallel',
               'parallel_forward_stores': 'parallel', 'parallel_back_kernels': 'parallel',
               'parallel_forward_kernels_in_vcd': 'parallel', 'parallel_kernels_in_vcd': 'parallel',
-              'few_rows_parallel': 'parallel', 'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
+              'two_gpus_parallel': 'parallel', 'few_rows_parallel': 'parallel',
+              'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
 SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385), 'few_rows_cone': FEW_ROWS,
          'few_rows_parallel': FEW_ROWS, 'few_rows_multiaxis_parallel': FEW_ROWS, 'few_rows_rounding': FEW_ROWS}
