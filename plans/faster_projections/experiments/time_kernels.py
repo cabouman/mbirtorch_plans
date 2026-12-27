@@ -341,6 +341,10 @@ for rows in (16, 32, 64, 128, 256):
                 *(version for version, pixels in PIXELS_PER_STEP.items() if pixels * rows <= VALUES_PER_STEP))
     EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon') for kernel in versions]
     GEOMETRIES[name], SIZES[name] = 'parallel', (1024, rows, 992)
+# This experiment compares the numbers of pixel columns in a step at the nightly's largest size.
+EXPERIMENTS['forward_with_1008_rows'] = [(kernel, workload) for workload in ('iteration', 'recon')
+                                         for kernel in ('new_kernels', *PIXELS_PER_STEP)]
+GEOMETRIES['forward_with_1008_rows'] = 'parallel'
 # In the version last_kernels, the forward kernel for ordinary parallel beam reads 16 pixel columns at once if the
 # detector has at most 64 rows.  These experiments compare this version with the version before it and with today's.
 LAST_KERNELS = ('today', 'new_kernels', 'last_kernels')
