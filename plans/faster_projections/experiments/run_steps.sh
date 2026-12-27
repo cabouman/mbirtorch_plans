@@ -2,7 +2,8 @@
 # sets the folder ROOT.  It then reads this file with "source", and it passes its own arguments.
 # Each argument is one of these:
 # - an experiment of time_kernels.py
-# - "block_sizes_<geometry>" or "slice_counts_<geometry>", which run time_block_sizes.py for cone or multiaxis_parallel
+# - "block_sizes_<geometry>", "slice_counts_<geometry>", or "sinogram_sizes_<geometry>", which run time_block_sizes.py
+#   for cone or multiaxis_parallel
 # - "nightly_<geometry>_cells:<version>", which runs nightly_cells.py for one geometry of the nightly, for example cone
 # - a path in mbirtorch that starts with "tests", which pytest runs in the clone in ROOT
 # - "<path>:<version>", which runs the same tests in another version of mbirtorch
@@ -52,7 +53,7 @@ for step in "$@"; do
             geometry=${name#nightly_}
             python -u "$EXPERIMENTS/nightly_cells.py" "$ROOT/mbirtorch" "$ROOT/mbirtorch_metrics" "$OUT/$name" \
                 "$version" "${geometry%_cells}" || status=1
-        elif [[ "$name" == block_sizes_* || "$name" == slice_counts_* ]]; then
+        elif [[ "$name" == block_sizes_* || "$name" == slice_counts_* || "$name" == sinogram_sizes_* ]]; then
             geometry=${name#*_*_}
             python -u "$EXPERIMENTS/time_block_sizes.py" "${name%"_$geometry"}" "$geometry" "$ROOT/mbirtorch" \
                 "$OUT/$name" || status=1

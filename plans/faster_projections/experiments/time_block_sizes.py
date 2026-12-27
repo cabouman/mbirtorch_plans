@@ -3,12 +3,15 @@
 Usage: python time_block_sizes.py <test> <geometry> <mbirtorch clone> <output folder>
 
 The script measures the back projection of one batch of views of the nightly case onto one VCD subset, or onto all pixel
-columns.  There are two tests:
+columns.  There are three tests:
 
 - block_sizes compares block sizes.  In the version adjacent_slices of time_kernels.py, a program of the kernel computes
   GROUPS groups of GROUP_SLICES adjacent slices for BLOCK_P pixel columns.  Each thread computes GROUPS slices of one
   pixel column.  The test runs all possible sizes of these groups.
 - slice_counts compares versions of mbirtorch, which choose their own block sizes.
+- sinogram_sizes compares versions of mbirtorch for two sinograms.  The GPU stores either only the views of this batch,
+  which have 0.5 GB, or all 1024 views, which have 4 GB.  The projection uses the same views in both cases.  But Triton
+  compiles the kernel for an AMD GPU in another way if an array has less than 2 GB.
 
 The script writes results.csv.
 """
@@ -18,14 +21,16 @@ import subprocess
 import sys
 
 # Each entry gives the versions and the numbers of slices of a test.
-TESTS = {'block_sizes': (('final', 'adjacent_slices', 'adjacent_rows_together'), (16, 32, 64, 128, 256, 512, 1008)),
-         'slice_counts': (('final', 'branch'), (16, *range(32, 1008, 32), 1008))}
+POWERS_OF_TWO = (16, 32, 64, 128, 256, 512, 1008)
+TESTS = {'block_sizes': (('final', 'adjacent_slices', 'adjacent_rows_together'), POWERS_OF_TWO),
+         'slice_counts': (('final', 'branch'), (16, *range(32, 1008, 32), 1008)),
+         'sinogram_sizes': (('final', 'adjacent_slices', 'branch', 'branch_64_bit_views'), POWERS_OF_TWO)}
 LARGEST_BLOCK = 512             # A block has at most this many slices of a pixel column.
 SMALLEST_BLOCK = 128            # All 1008 slices are also measured with smaller blocks, down to this size.
 MOST_SLICES_PER_THREAD = 16     # The number of registers limits this number.
 VIEWS_IN_BATCH = 128
 REPEATS = 10                    # The number of timed back projections, after one that compiles the kernel.
-COLUMNS = ('version', 'pixels', 'slices', 'groups', 'group_slices', 'ms', 'ms_max')
+COLUMNS = ('version', 'stored_views', 'pixels', 'slices', 'groups', 'group_slices', 'ms', 'ms_max')
 
 
 def block_sizes(num_slices, threads_per_warp):
@@ -47,7 +52,7 @@ def measure(test, version, geometry, path):
     """This function measures the version of mbirtorch in the current process and writes its rows to ``path``."""
     import torch
     from mbirtorch import triton_cone, triton_multiaxis
-    from nightly_case import CHANNELS, ROWS, SEED, SLICES, all_pixels, nightly_model, vcd_subsets
+    from nightly_case import CHANNELS, ROWS, SEED, SLICES, VIEWS, all_pixels, nightly_model, vcd_subsets
     from test_kernels import GpuTimer, time_projections
     from time_kernels import change_mbirtorch
 
@@ -64,27 +69,33 @@ def measure(test, version, geometry, path):
     arguments = model._view_batch_args()
     view_params = model.projector_functions._view_params_per_dev[0][:VIEWS_IN_BATCH]
     kernel_order = order(ROWS, CHANNELS, arguments['det_row_radius'])
-    sino = kernel_order.stored_copy(torch.rand((VIEWS_IN_BATCH, ROWS, CHANNELS), device='cuda',
-                                               generator=torch.Generator('cuda').manual_seed(SEED)))
+    batch = kernel_order.stored_copy(torch.rand((VIEWS_IN_BATCH, ROWS, CHANNELS), device='cuda',
+                                                generator=torch.Generator('cuda').manual_seed(SEED)))
+    sinograms = {VIEWS_IN_BATCH: batch}
+    if test == 'sinogram_sizes':
+        all_views = torch.zeros((VIEWS, *batch.shape[1:]), device='cuda')
+        all_views[:VIEWS_IN_BATCH] = batch
+        sinograms[VIEWS] = all_views[:VIEWS_IN_BATCH]
     threads_per_warp = 32 if torch.version.hip is None else 64
     pixel_sets = {'one subset': vcd_subsets('cuda')[0], 'all': torch.as_tensor(all_pixels(), device='cuda')}
     rows = []
     for name, pixels in pixel_sets.items():
         for slices in TESTS[test][1]:
-            own_sizes = test == 'slice_counts' or version == 'final'
+            own_sizes = test != 'block_sizes' or version == 'final'
             for groups, group_slices in [(None, None)] if own_sizes else block_sizes(slices, threads_per_warp):
                 if not own_sizes:
                     sizes = warps * threads_per_warp // group_slices, groups, group_slices
                     module._back_block_sizes = lambda num_slices, num_warps: sizes
                 out = torch.zeros((len(pixels), slices), dtype=torch.float32, device='cuda')
-                times = []
-                for _ in range(REPEATS + 1):
-                    back(sino, pixels, view_params, **arguments, slice_start=(SLICES - slices) // 2, band_slices=slices,
-                         accumulate_into=out, kernel_order=kernel_order)
-                    times.append(1000 * timer.seconds()['kernel'])
-                rows.append(dict(zip(COLUMNS, (version, name, slices, groups, group_slices, min(times[1:]),
-                                               max(times[1:])))))
-                print(rows[-1], flush=True)
+                for stored_views, sino in sinograms.items():
+                    times = []
+                    for _ in range(REPEATS + 1):
+                        back(sino, pixels, view_params, **arguments, slice_start=(SLICES - slices) // 2,
+                             band_slices=slices, accumulate_into=out, kernel_order=kernel_order)
+                        times.append(1000 * timer.seconds()['kernel'])
+                    rows.append(dict(zip(COLUMNS, (version, stored_views, name, slices, groups, group_slices,
+                                                   min(times[1:]), max(times[1:])))))
+                    print(rows[-1], flush=True)
     with open(path, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
         writer.writeheader()

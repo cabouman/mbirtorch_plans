@@ -280,6 +280,20 @@ def read_rows_together():
         kernel._unsafe_update_src(source)
 
 
+def use_64_bit_view_offsets():
+    """This function makes the back kernels for cone beam and multi-axis parallel beam use 64-bit offsets of the views.
+
+    The kernels add the offset of a view to the address of the sinogram, so they read the same values as before.  But
+    the compiler for an AMD GPU arranges these reads in another way.  The function needs the version branch of
+    time_kernels.py.
+    """
+    for kernel in (triton_cone._cone_back_kernel, triton_multiaxis._multiaxis_back_kernel):
+        source, changes = re.subn(r'sino_ptr \+ v \* sino_view_stride', 'sino_ptr + v.to(tl.int64) * sino_view_stride',
+                                  kernel.src)
+        assert changes == 1, 'The kernel has another form than expected.'
+        kernel._unsafe_update_src(source)
+
+
 def remove_load_masks():
     """This function makes the back kernels for cone beam and multi-axis parallel beam read the sinogram without a mask.
 
