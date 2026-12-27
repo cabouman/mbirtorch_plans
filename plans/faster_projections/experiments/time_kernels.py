@@ -34,9 +34,10 @@ import time
 # third corrects the block sizes of the first.  The fourth, branch, undoes the second in ordinary parallel beam.
 # Three more commits follow the tests of other kernels on both GPUs.  They contain a new forward kernel for ordinary
 # parallel beam and smaller changes of the back kernels for multi-axis parallel beam and cone beam.  The version
-# new_kernels is the last of them.  The commit last_kernels follows it.  It changes the new forward kernel for detectors
-# with few rows.  In the commit smaller_programs, the programs of the other forward kernels are smaller for such
-# detectors on an MI210.
+# new_kernels is the last of them.  The last three commits change the forward kernels for detectors with few rows.  In
+# the commit smaller_programs, the kernels for cone beam and multi-axis parallel beam use smaller programs on an MI210.
+# The other two commits change the new forward kernel for ordinary parallel beam, which now reads several pixel columns
+# at once.  The version last_kernels is the last of the three.
 BACK_CHANGES = {'change_1': 'cac0b11', 'changes_1_2': '793f2d3', 'changes_1_2_3': '1fc1051'}
 FORWARD_CHANGES = {'forward_change_1': '8ff9e4e', 'forward_changes_1_2': '22106f0', 'forward_changes_1_to_3': 'c4907fe',
                    'forward_changes_1_to_4': '25ccb46'}
@@ -125,7 +126,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
            'both_changes': 'bf8740e',
            **{name: '05c5302' for name in ('new_kernels', *WITHOUT_SORTING, *PIXELS_PER_STEP)},
-           'last_kernels': 'f68c32a', 'smaller_programs': 'd18f4a7',
+           'smaller_programs': 'd18f4a7', 'last_kernels': '862ba8c',
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
@@ -346,10 +347,10 @@ for rows in (16, 32, 64, 128, 256):
 EXPERIMENTS['forward_with_1008_rows'] = [(kernel, workload) for workload in ('iteration', 'recon')
                                          for kernel in ('new_kernels', *PIXELS_PER_STEP)]
 GEOMETRIES['forward_with_1008_rows'] = 'parallel'
-# In the version last_kernels, the forward kernel for ordinary parallel beam reads 16 pixel columns at once if the
-# detector has at most 64 rows.  These experiments compare this version with the version before it and with today's.
+# In the version last_kernels, the forward kernel for ordinary parallel beam reads several pixel columns at once if the
+# detector has at most 128 rows.  These experiments compare this version with the version new_kernels and with today's.
 LAST_KERNELS = ('today', 'new_kernels', 'last_kernels')
-for rows in (1008, 64, 32, 16):
+for rows in (1008, 128, 64, 32, 16):
     name = f'last_kernels_{rows}_rows'
     works = ('iteration', 'recon') if rows == 1008 else ('forward_all', 'iteration', 'recon')
     EXPERIMENTS[name] = [(kernel, workload) for workload in works for kernel in LAST_KERNELS]
