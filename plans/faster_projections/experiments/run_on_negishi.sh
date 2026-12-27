@@ -16,6 +16,10 @@ ROOT=/scratch/negishi/$USER/cone_back_kernels
 
 source "$ROOT/python_rocm/bin/activate"
 export TRITON_CACHE_DIR=$ROOT/triton_cache
+# PyTorch loads a profiler library of ROCm.  With this library, some experiments for ordinary parallel beam crash when
+# they measure the time of the kernels.  find_crash_on_amd.py describes the tests that show this.  The library does not
+# load if this variable is 0.  A job can set it to 1, in order to run with the library.
+export ROCPROFILER_REGISTER_ENABLED=${ROCPROFILER_REGISTER_ENABLED:-0}
 
 /opt/rocm/bin/rocm-smi || true
 source "${PLANS:-$ROOT/mbirtorch_plans}/plans/faster_projections/experiments/run_steps.sh" "$@"

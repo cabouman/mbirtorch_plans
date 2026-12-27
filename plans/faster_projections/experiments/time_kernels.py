@@ -95,8 +95,13 @@ SUMS_CUDA_KERNELS = ('sums_cuda_1_view', 'sums_cuda_2_views', 'sums_cuda_4_views
                      'sums_cuda_4_views_more_threads')
 SUMS_TRITON_KERNELS = ('sums_triton_1_view', 'sums_triton_2_views', 'sums_triton_4_views',
                        'sums_triton_2_views_4_warps', 'sums_triton_4_views_4_warps')
+STORES_KERNELS = ('stores_triton', 'stores_triton_1_view', 'stores_triton_8_channels', 'stores_triton_32_channels',
+                  'stores_triton_128_rows', 'stores_triton_512_rows', 'stores_triton_1024_rows')
 CHANNELS_KERNELS = ('channels_cuda_2_views', 'channels_cuda_4_views', 'channels_cuda_4_views_more_threads',
                     'channels_triton_2_views', 'channels_triton_4_views', 'channels_triton_4_views_4_warps')
+# In these versions, the kernels of both directions are test kernels.  test_kernels.KERNEL_PAIRS gives their names.
+BOTH_KERNELS = ('both_cuda_2_views', 'both_cuda_4_views', 'both_triton_2_views', 'both_triton_4_views',
+                'both_triton_stores')
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -107,7 +112,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            'both_changes': 'bf8740e',
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
-                                           *CHANNELS_KERNELS)}}
+                                           *STORES_KERNELS, *CHANNELS_KERNELS, *BOTH_KERNELS)}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -239,11 +244,15 @@ EXPERIMENTS = {
                                                                 'branch_skipped_channels')],
     'parallel_forward_kernels': [(kernel, workload) for workload in ('forward_vcd', 'forward_all')
                                  for kernel in ('branch', *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS)],
+    'parallel_forward_stores': [(kernel, workload) for workload in ('forward_vcd', 'forward_all')
+                                for kernel in ('branch', *STORES_KERNELS)],
     'parallel_back_kernels': [(kernel, workload) for workload in ('back_vcd', 'back_all')
                               for kernel in ('branch', *CHANNELS_KERNELS)],
     'parallel_forward_kernels_in_vcd': [(kernel, workload) for workload in ('iteration', 'recon')
                                         for kernel in ('branch', 'sums_cuda_2_views', 'sums_cuda_4_views',
                                                        'sums_triton_2_views', 'sums_triton_4_views')],
+    'parallel_kernels_in_vcd': [(kernel, workload) for workload in ('iteration', 'recon')
+                                for kernel in ('branch', *BOTH_KERNELS)],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -264,9 +273,9 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'both_changes_parallel': 'parallel', 'both_changes_multiaxis_parallel': 'multiaxis_parallel',
               'vcd_weighted_channels_multiaxis_parallel': 'multiaxis_parallel',
               'final_parallel_back_kernel': 'parallel', 'parallel_forward_kernels': 'parallel',
-              'parallel_back_kernels': 'parallel', 'parallel_forward_kernels_in_vcd': 'parallel',
-              'few_rows_parallel': 'parallel',
-              'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
+              'parallel_forward_stores': 'parallel', 'parallel_back_kernels': 'parallel',
+              'parallel_forward_kernels_in_vcd': 'parallel', 'parallel_kernels_in_vcd': 'parallel',
+              'few_rows_parallel': 'parallel', 'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
 SIZES = {'middle_size_back': (512, 448, 384), 'middle_size_forward': (513, 449, 385), 'few_rows_cone': FEW_ROWS,
          'few_rows_parallel': FEW_ROWS, 'few_rows_multiaxis_parallel': FEW_ROWS, 'few_rows_rounding': FEW_ROWS}

@@ -88,6 +88,9 @@ FORWARD_KERNELS = {
 # is the number of warps of a program.
 SUMS_CUDA = dict(VIEWS=2, BLOCK_P=64, THREADS=128, COLUMNS=1, KEEP_SUMS=1)
 GROUP_TRITON = dict(VIEWS=2, BLOCK_P=64, WARPS=2)
+# The kernels whose names start with "stores" use another method.  parallel_forward_store_kernel of triton_kernels.py
+# explains it.
+STORES_TRITON = dict(VIEW_GROUP=8, BLOCK_C=16, BLOCK_R=256, WARPS=1)
 PARALLEL_FORWARD_KERNELS = {
     'sums_cuda_1_view': {**SUMS_CUDA, 'VIEWS': 1},
     'sums_cuda_2_views': SUMS_CUDA,
@@ -102,6 +105,13 @@ PARALLEL_FORWARD_KERNELS = {
     'sums_triton_4_views': {**GROUP_TRITON, 'VIEWS': 4},
     'sums_triton_2_views_4_warps': {**GROUP_TRITON, 'WARPS': 4},
     'sums_triton_4_views_4_warps': {**GROUP_TRITON, 'VIEWS': 4, 'WARPS': 4},
+    'stores_triton': STORES_TRITON,
+    'stores_triton_1_view': {**STORES_TRITON, 'VIEW_GROUP': 1},
+    'stores_triton_8_channels': {**STORES_TRITON, 'BLOCK_C': 8},
+    'stores_triton_32_channels': {**STORES_TRITON, 'BLOCK_C': 32},
+    'stores_triton_128_rows': {**STORES_TRITON, 'BLOCK_R': 128},
+    'stores_triton_512_rows': {**STORES_TRITON, 'BLOCK_R': 512},
+    'stores_triton_1024_rows': {**STORES_TRITON, 'BLOCK_R': 1024, 'WARPS': 2},
 }
 CHANNELS_CUDA = dict(VIEWS=4, BLOCK_P=64, THREADS=128)
 PARALLEL_BACK_KERNELS = {
@@ -120,11 +130,14 @@ SORT_KEYS = 2**16
 # that differ by less than one channel divided by this number count as equal.
 SHIFT_STEPS = 8
 # Each entry gives a back kernel and a forward kernel that a reconstruction uses together.  The version
-# branch_shared_memory uses the fastest kernels on each GPU.
+# branch_shared_memory uses the fastest kernels on each GPU.  The last five entries are for ordinary parallel beam.
 FASTEST_ON_H100 = ('shared_8x128', 'cuda_sorted')
 FASTEST_ON_MI210 = ('shared_8x256_more_threads', 'cuda_sorted_2_columns')
 KERNEL_PAIRS = {'final_shared_memory': FASTEST_ON_H100,
-                'branch_shared_memory': FASTEST_ON_H100 if torch.version.hip is None else FASTEST_ON_MI210}
+                'branch_shared_memory': FASTEST_ON_H100 if torch.version.hip is None else FASTEST_ON_MI210,
+                **{f'both_{name}': (f'channels_{name}', f'sums_{name}')
+                   for name in ('cuda_2_views', 'cuda_4_views', 'triton_2_views', 'triton_4_views')},
+                'both_triton_stores': ('channels_triton_4_views', 'stores_triton')}
 
 
 # These are the functions of mbirtorch that compute the geometry arrays, and the kernels in Triton.
@@ -236,8 +249,21 @@ def use_kernel(model, name, timer):
         back_function = _parallel_back_function(back_name, timer)
     if forward_name in PARALLEL_FORWARD_KERNELS:
         forward_function = _parallel_forward_function(forward_name, timer)
+    if forward_name.startswith('stores'):
+        triton_parallel.KernelOrder.zeros = _sinogram_without_values
     model._view_batch_bodies = lambda: (forward_function, back_function)
     model.create_projectors()
+
+
+def _sinogram_without_values(order, num_views, device):
+    """This function replaces KernelOrder.zeros for a forward kernel that writes every value of the detector rows.
+
+    Only the other rows of the sinogram hold zeros.  The replacement works for one GPU.
+    """
+    stored = torch.empty((int(num_views), order.num_channels, order.stored_rows), dtype=torch.float32, device=device)
+    for rows in order.rows_of_zeros(stored):
+        rows.zero_()
+    return stored
 
 
 def use_rows_of_zeros(first_row, multiple):
@@ -667,16 +693,20 @@ def _parallel_forward_function(name, timer):
     """This function returns a function that forward projects one batch of views of ordinary parallel beam.
 
     ``name`` is a key of PARALLEL_FORWARD_KERNELS.  The returned function has the arguments and the output of
-    ``_parallel_forward_view_batch_triton``.
+    ``_parallel_forward_view_batch_triton``.  The kernels whose names start with "stores" replace the values in
+    ``accumulate_into``.  The others add to them.
     """
+    tile = PARALLEL_FORWARD_KERNELS[name]
+
     def forward_view_batch(values, pixel_indices, view_params_batch, slice_start=0, plan=None, accumulate_into=None,
                            kernel_order=None, **a):
         num_rows, out = values.shape[1], accumulate_into
         if out is None:
             shape = len(view_params_batch), a['num_channels'], num_rows
             out = torch.zeros(shape, dtype=torch.float32, device=values.device)
-        _launch_parallel('forward', _parallel_geometry(pixel_indices, view_params_batch, a), values, out, num_rows,
-                         a['num_channels'], PARALLEL_FORWARD_KERNELS[name], timer)
+        launch = functools.partial(_launch_parallel, 'forward') if 'VIEWS' in tile else _launch_stores
+        launch(_parallel_geometry(pixel_indices, view_params_batch, a), values, out, num_rows, a['num_channels'], tile,
+               timer)
         return out.permute(0, 2, 1) if accumulate_into is None else out
 
     return _with_attributes_of(triton_parallel._parallel_forward_view_batch_triton, forward_view_batch)
@@ -738,6 +768,33 @@ def _launch_parallel(direction, geometry, source, target, num_rows, num_channels
     with timer.part('kernel'):
         kernel(grid=grid, block=(tile['THREADS'], 1, 1),
                args=[n_p, centers, w_p_c, weight_scale, order, source, target, *sizes])
+
+
+def channel_orders(centers, num_channels):
+    """This function sorts the pixel columns of each view by their nearest channel.
+
+    ``centers`` holds the nearest channel of each pixel column, with the shape (views, pixel columns).  The first result
+    has the same shape and holds the order.  The second result has the shape (views, ``num_channels + 3``).  Its entry
+    c + 1 is the position of the first pixel column whose nearest channel is at least c.
+    """
+    nearest, order = torch.sort(centers.clamp(-2, num_channels + 1).short(), dim=1, stable=True)
+    channels = torch.arange(-1, num_channels + 2, dtype=nearest.dtype, device=centers.device)
+    first = torch.searchsorted(nearest, channels.expand(len(centers), -1).contiguous(), out_int32=True)
+    return order.int(), first
+
+
+def _launch_stores(geometry, values, out, num_rows, num_channels, tile, timer):
+    """This function sorts the pixel columns, and it launches ``parallel_forward_store_kernel``."""
+    n_p, centers, w_p_c, weight_scale = geometry
+    with timer.part('order'):
+        order, first = channel_orders(centers, num_channels)
+    grid = (tile['VIEW_GROUP'] * _blocks(num_channels, tile['BLOCK_C']), _blocks(len(n_p), tile['VIEW_GROUP']),
+            _blocks(num_rows, tile['BLOCK_R']))
+    with timer.part('kernel'):
+        triton_kernels.parallel_forward_store_kernel[grid](
+            n_p, w_p_c, weight_scale, order, first, values, out, *n_p.shape, num_channels, num_rows, values.stride(0),
+            out.stride(1), VIEW_GROUP=tile['VIEW_GROUP'], BLOCK_C=tile['BLOCK_C'], BLOCK_R=tile['BLOCK_R'],
+            num_warps=tile['WARPS'], num_stages=1)
 
 
 @functools.lru_cache(maxsize=None)

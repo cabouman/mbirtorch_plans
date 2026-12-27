@@ -1,12 +1,12 @@
 """This script looks for the cause of a crash on an MI210.
 
-Usage: python find_crash_on_amd.py <mbirtorch commit folder> <single_parts, combinations, or the name of one part>
+Usage: python find_crash_on_amd.py <mbirtorch commit folder> <single_parts, combinations, or the names of parts>
 
 The test kernels for ordinary parallel beam crash there if they project subsets of 6026 pixel columns.  The errors are
 in host memory, and they differ from run to run.  The same kernels finish if they project all pixels at once.  This
 script repeats each part of a projection many times.  Every part runs in its own process, so a crash ends only this
 part.  The script then runs a part that crashed again in the debugger rocgdb, which prints the functions that each
-thread was running.
+thread was running.  If the arguments name a single part, it runs in the process of the script.
 
 In the first job (48448562), each part finished when it ran alone.  Only a kernel together with the sorting crashed.
 The parts in COMBINATIONS therefore change one thing in this combination:
@@ -20,6 +20,11 @@ The parts in COMBINATIONS therefore change one thing in this combination:
     matrix_product                   a matrix product replaces the kernel
     launches_wait                    HIP waits for each kernel (the variable HIP_LAUNCH_BLOCKING)
     without_profiler                 the profiler library of ROCm does not load (ROCPROFILER_REGISTER_ENABLED)
+    events_without_time              the events do not measure the time, as the events in mbirtorch
+
+In the second job (48448824), only without_events, launches_wait, and without_profiler finished.  The crash therefore
+needs three things: the profiler library, events, and work that starts while a kernel still runs.  run_on_negishi.sh
+sets the variable of without_profiler, so the experiments can measure the time.
 """
 import collections
 import contextlib
@@ -34,7 +39,8 @@ SINGLE_PARTS = ('geometry', 'sort_floats', 'sort_channels_128', 'sort_channels_6
                 'index', 'remainder', 'keys', 'orders_1', 'orders_2', 'orders_4', 'orders_2_without_events',
                 'triton_fixed_order', 'cuda_fixed_order')
 COMBINATIONS = ('triton_with_sort', 'without_events', 'float_order', 'channel_order', 'keys_without_sort',
-                'sort_of_fixed_keys', 'order_stays_in_memory', 'matrix_product', 'launches_wait', 'without_profiler')
+                'sort_of_fixed_keys', 'order_stays_in_memory', 'matrix_product', 'launches_wait', 'without_profiler',
+                'events_without_time')
 VARIABLES = {'launches_wait': {'HIP_LAUNCH_BLOCKING': '1'}, 'without_profiler': {'ROCPROFILER_REGISTER_ENABLED': '0'}}
 
 
@@ -70,7 +76,7 @@ def functions():
 
     def combination(name):
         fixed_order, orders = pixel_orders(n_p.cpu(), 2, channels).to('cuda'), collections.deque(maxlen=8)
-        saved_keys = []
+        saved_keys, saved_events = [], []
         torch.argsort = lambda key, dim: saved_keys.append(key) or argsort(key, dim=dim)
         pixel_orders(n_p, 2, channels)
         torch.argsort = argsort
@@ -85,6 +91,14 @@ def functions():
             orders.append(pixel_orders(*args))
             return orders[-1]
 
+        @contextlib.contextmanager
+        def part_without_time(name):
+            events = torch.cuda.Event(), torch.cuda.Event()
+            saved_events.append(events)
+            events[0].record()
+            yield
+            events[1].record()
+
         def product():
             with timer.part('order'):
                 pixel_orders(n_p, 2, channels)
@@ -93,6 +107,8 @@ def functions():
 
         if name == 'without_events':
             timer.part = lambda name: contextlib.nullcontext()
+        if name == 'events_without_time':
+            timer.part = part_without_time
         if name == 'matrix_product':
             matrix = torch.rand((3072, 3072), device='cuda')
             return product
@@ -143,6 +159,8 @@ def main(folder, names):
     # UCX is a library that PyTorch loads.  It handles errors itself unless this variable is 'none'.  With the last
     # variable, the C library stops the process as soon as it finds an error in its memory.
     environment = {**os.environ, 'PYTHONPATH': folder, 'UCX_HANDLE_ERRORS': 'none', 'PYTHONFAULTHANDLER': '1'}
+    # run_on_negishi.sh sets this variable, but only the part without_profiler needs it.
+    environment.pop('ROCPROFILER_REGISTER_ENABLED', None)
     crashed = []
     for part in names:
         command = [sys.executable, os.path.abspath(__file__), folder, part]
@@ -162,7 +180,8 @@ def main(folder, names):
 
 
 if __name__ == '__main__':
-    if sys.argv[2:] in (['single_parts'], ['combinations']):
-        main(sys.argv[1], SINGLE_PARTS if sys.argv[2] == 'single_parts' else 2 * COMBINATIONS)
+    names = {'single_parts': SINGLE_PARTS, 'combinations': 2 * COMBINATIONS}.get(sys.argv[2], sys.argv[2:])
+    if len(names) == 1:
+        run(names[0])
     else:
-        run(sys.argv[2])
+        main(sys.argv[1], names)

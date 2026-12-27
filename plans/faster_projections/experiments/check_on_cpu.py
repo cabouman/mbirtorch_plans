@@ -131,7 +131,10 @@ def check_parallel(shape, names):
                 reference = _parallel_forward_view_batch(voxels[:len(subset)], subset, angles, **a)
                 out = forward(voxels, pixels, angles, accumulate_into=stored.clone(), kernel_order=order, **a)
                 all_pixels = stored.clone()
-                order.usual_view(all_pixels).add_(_parallel_forward_view_batch(voxels, pixels, angles, **a))
+                detector_rows = order.usual_view(all_pixels)
+                if name.startswith('stores'):   # These kernels replace the values of the output.
+                    detector_rows.zero_()
+                detector_rows.add_(_parallel_forward_view_batch(voxels, pixels, angles, **a))
                 assert torch.equal(out[:, :, rows:], stored[:, :, rows:]), 'A row outside the detector has changed.'
             worst[name] = max(worst[name], relative_difference(result, reference), relative_difference(out, all_pixels))
     for name, value in worst.items():
@@ -232,7 +235,7 @@ def main():
     check_parallel((5, 100, 96), [name for name in parallel if '_cuda_' in name])
     check_parallel((5, 270, 128), [name for name in parallel if '_cuda_' in name])
     # The number of warps makes no difference in the interpreter.
-    check_parallel((5, 24, 16), [name for name in parallel if '_triton_' in name and not name.endswith('warps')])
+    check_parallel((5, 24, 16), [name for name in parallel if '_triton' in name and not name.endswith('warps')])
     # The interpreter is slow for the last two kernels, which differ from triton_4_views only in the number of views.
     left_out = ('today', 'triton_8_views', 'triton_16_views')
     back, forward = ([name for name in kernels if name not in left_out] for kernels in (BACK_KERNELS, FORWARD_KERNELS))

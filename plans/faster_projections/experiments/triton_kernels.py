@@ -479,6 +479,54 @@ def parallel_forward_group_kernel(n_p_ptr, w_p_c_ptr, weight_scale_ptr, order_pt
 
 
 @triton.jit
+def parallel_forward_store_kernel(n_p_ptr, w_p_c_ptr, weight_scale_ptr, order_ptr, first_ptr, values_ptr, out_ptr,
+                                  num_views, num_pixels, num_channels, num_rows, values_stride, row_stride,
+                                  VIEW_GROUP: tl.constexpr, BLOCK_C: tl.constexpr, BLOCK_R: tl.constexpr):
+    """This forward kernel for ordinary parallel beam needs no atomic additions.
+
+    One program computes ``BLOCK_R`` detector rows of ``BLOCK_C`` neighboring channels in one view.  No other program
+    writes these values.  The program goes through the pixel columns in the order of their nearest channel.  It needs
+    the pixel columns whose nearest channel is one of its channels or a neighbor of them.  After the last pixel column
+    of a channel, the sum of the previous channel is complete, and the program writes it.  The kernel replaces the
+    values in the output, so it does not need an output of zeros.
+
+    ``order_ptr`` points to one order of the pixel columns for each view.  The array at ``first_ptr`` has the shape
+    (views, ``num_channels + 3``).  Entry c + 1 of a view is the position of the first pixel column whose nearest
+    channel is at least c.  The values have the shape (pixel columns, ``values_stride``), and the output has the shape
+    (views, channels, ``row_stride``).  Programs with successive numbers compute the same channels in ``VIEW_GROUP``
+    neighboring views.  They read many of the same voxels at about the same time, so the L2 cache can serve them.
+    """
+    v = tl.program_id(1) * VIEW_GROUP + tl.program_id(0) % VIEW_GROUP
+    first_channel = tl.program_id(0) // VIEW_GROUP * BLOCK_C
+    end_channel = tl.minimum(first_channel + BLOCK_C, num_channels)
+    # The last group can have fewer views.  The loop of its other programs is empty.
+    end_center = tl.where(v < num_views, end_channel + 1, first_channel - 1)
+    v = tl.minimum(v, num_views - 1).to(tl.int64)
+    r_offs = tl.program_id(2) * BLOCK_R + tl.arange(0, BLOCK_R)
+    r_mask = r_offs < num_rows
+    positions, order, first = n_p_ptr + v * num_pixels, order_ptr + v * num_pixels, first_ptr + v * (num_channels + 3)
+    row_ptrs = out_ptr + v * num_channels * row_stride + r_offs
+    w_p_c, weight_scale = tl.load(w_p_c_ptr + v), tl.load(weight_scale_ptr + v)
+    half = 0.5 * (w_p_c - 1.0)
+
+    # These are the sums of the channels center - 1, center, and center + 1.
+    zeros = tl.zeros((BLOCK_R,), dtype=tl.float32)
+    below, here, above = zeros, zeros, zeros
+    for center in range(first_channel - 1, end_center):
+        for position in range(tl.load(first + center + 1), tl.load(first + center + 2)):
+            p = tl.load(order + position)
+            voxels = tl.load(values_ptr + p.to(tl.int64) * values_stride + r_offs, mask=r_mask, other=0.0)
+            d = tl.load(positions + p) - center
+            # These are the weights of the channels center + 1 and center - 1.  The sum of the three weights is w_p_c.
+            w_above, w_below = tl.maximum(half + d, 0.0), tl.maximum(half - d, 0.0)
+            below = below + w_below * voxels
+            here = here + (w_p_c - w_above - w_below) * voxels
+            above = above + w_above * voxels
+        tl.store(row_ptrs + (center - 1) * row_stride, weight_scale * below, mask=r_mask & (center > first_channel))
+        below, here, above = here, above, zeros
+
+
+@triton.jit
 def _read_channel(rows, held, channel, weight, row_ptrs, row_stride, r_mask):
     """This function returns the rows of a channel and the channel.
 
