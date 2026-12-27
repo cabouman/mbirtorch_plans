@@ -222,8 +222,8 @@ def time_projections(model, timer):
     The parts are 'back' and 'forward'.  Each of them contains 'geometry' for the geometry arrays and 'kernel' for the
     kernel.  The part 'back/copy' is the copy of the sinogram.  mbirtorch 0.2.1 has no function for this copy, so the
     part is missing there.  The parts 'back/order' and 'forward/order' are the sorting of the pixels by some of the test
-    kernels.  mbirtorch's own forward kernel for ordinary parallel beam also sorts the pixels, but it has no function
-    for this.
+    kernels.  mbirtorch's own forward kernel for ordinary parallel beam also sorts the pixels.  Its versions before
+    new_kernels have no function for this, so the part is missing for them.
     """
     model.sparse_back_project = timer.wrap('back', model.sparse_back_project)
     model.sparse_forward_project = timer.wrap('forward', model.sparse_forward_project)
@@ -235,6 +235,8 @@ def time_projections(model, timer):
             setattr(module, name, _TimedTritonKernel(getattr(module, name), timer))
     if hasattr(triton_cone, '_channels_first_copy'):
         triton_cone._channels_first_copy = timer.wrap('copy', triton_cone._channels_first_copy)
+    if hasattr(triton_parallel, '_pixels_by_channel'):
+        triton_parallel._pixels_by_channel = timer.wrap('order', triton_parallel._pixels_by_channel)
 
 
 def use_kernel(model, name, timer):
