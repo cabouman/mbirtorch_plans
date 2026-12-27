@@ -1,0 +1,273 @@
+"""Time the projections of mbirtorch 0.2.1 and of greg_dev on a Mac, on the CPU and on the GPU (MPS).
+
+Usage: python time_projections_on_mac.py <empty folder for temporary files> [--devices cpu mps]
+
+The script compares three variants:
+  0.2.1     mbirtorch at BASE_COMMIT.
+  tensors   greg_dev at NEW_COMMIT.  Its compiled functions get the geometry values as tensors.
+  floats    The same greg_dev, but the parallel back projection gets these values as floats.
+
+Each run of a variant is its own process.  The processes run one after another.  Every round
+runs the variants in another order, so a slow period of the computer affects all of them.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+REPOSITORY = 'https://github.com/cabouman/mbirtorch.git'
+BASE_COMMIT = 'ae82c8f'
+NEW_COMMIT = '5826e4b'
+VARIANTS = {'0.2.1': (BASE_COMMIT, False), 'tensors': (NEW_COMMIT, False),
+            'floats': (NEW_COMMIT, True)}
+
+SMALL, LARGE = (128, 112, 96), (200, 208, 160)      # views x rows x channels
+# Each case is (geometry, operation, size, number of timed calls).  The nightly tests use a pixel
+# size of 1 and no detector offset.  The geometry 'parallel_scan' uses PIXEL_SIZE and OFFSET.
+CASES = {
+    'projections': [('parallel', 'back', SMALL, 10), ('parallel', 'back', LARGE, 6),
+                    ('parallel_scan', 'back', SMALL, 10), ('parallel_scan', 'back', LARGE, 6),
+                    ('parallel', 'forward', SMALL, 6)],
+    # A 'recon' repeats the same scan.  Each 'new scan' has a new detector offset and pixel size.
+    'recons': [('parallel_scan', 'recon', SMALL, 3), ('parallel_scan', 'new scan', SMALL, 3)],
+    # These cases compare 0.2.1 with greg_dev on MPS, where no nightly test runs.
+    'others': [(geometry, op, size, 5)
+               for geometry, size in (('cone', SMALL), ('multiaxis', SMALL),
+                                      ('translation', (15, 257, 257)))
+               for op in ('forward', 'back')]}
+PIXEL_SIZE, OFFSET = 0.8, 1.3
+RECON_ITERATIONS = 3
+RESULT_MARK = 'RESULT '
+
+
+def make_model(geometry, size, pixel_size=PIXEL_SIZE, offset=OFFSET):
+    """This function builds the same model as the nightly test of that geometry."""
+    import mbirtorch
+    import numpy as np
+    views, rows, channels = size
+    angles = np.linspace(0, np.pi, views, endpoint=False)
+    if geometry in ('parallel', 'parallel_scan'):
+        model = mbirtorch.ParallelBeamModel(size, angles)
+        if geometry == 'parallel_scan':
+            model.set_params(delta_det_channel=pixel_size, delta_det_row=pixel_size,
+                             delta_voxel=pixel_size, det_channel_offset=offset,
+                             recon_shape=(channels, channels, rows), no_warning=True)
+        return model
+    if geometry == 'cone':
+        distance = 4.0 * channels
+        model = mbirtorch.ConeBeamModel(size, angles, source_detector_dist=distance,
+                                        source_iso_dist=distance / 2)
+        model.set_params(recon_shape=(channels, channels, rows), no_warning=True)
+        return model
+    if geometry == 'multiaxis':
+        elevation = np.full(views, np.deg2rad(25.0))
+        model = mbirtorch.MultiAxisParallelModel(size, np.column_stack([angles, elevation]))
+        model.set_params(recon_shape=(channels, channels, rows), no_warning=True)
+        return model
+    source_detector_dist, source_iso_dist, pitch = 190000.0, 70000.0, 75.0
+    voxel = pitch * source_iso_dist / source_detector_dist
+    vectors = mbirtorch.gen_translation_vectors(5, 3, channels * voxel / 4, rows * voxel / 2)
+    model = mbirtorch.TranslationModel((len(vectors), rows, channels), vectors,
+                                       source_detector_dist=source_detector_dist,
+                                       source_iso_dist=source_iso_dist)
+    model.set_params(delta_det_channel=pitch, delta_det_row=pitch, delta_voxel=voxel,
+                     voxel_row_aspect=1.0, voxel_slice_aspect=1.0,
+                     recon_shape=(40, channels, rows), no_warning=True)
+    return model
+
+
+def use_floats_in_parallel_back():
+    """This function gives the parallel back projection its geometry values as floats."""
+    from mbirtorch import parallel_beam, projectors
+    parallel_beam._parallel_back_view_batch._mbirtorch_float_geometry = True
+    pad = projectors.back_at_min_pixel_width
+
+    def pad_and_keep_attribute(compiled, min_width):
+        wrapped = pad(compiled, min_width)
+        wrapped._mbirtorch_float_geometry = getattr(compiled, '_mbirtorch_float_geometry', False)
+        return wrapped
+
+    projectors.back_at_min_pixel_width = pad_and_keep_attribute
+
+
+def prepare(geometry, op, size, device, round_number):
+    """This function returns a function that runs the operation once."""
+    import mbirtorch
+    import numpy as np
+
+    def make(**scan):
+        model = make_model(geometry, size, **scan)
+        model.set_params(verbose=0, no_warning=True)
+        model.configure_devices(devices=[device])
+        return model
+
+    def recon(model):
+        np.random.seed(0)
+        return model.recon(sinogram, weights=weights, max_iterations=RECON_ITERATIONS,
+                           stop_threshold_change_pct=0.0, print_logs=False, logfile_path=None)[0]
+
+    model = make()
+    recon_shape = tuple(int(n) for n in model.get_params('recon_shape'))
+    sinogram_shape = tuple(int(n) for n in model.get_params('sinogram_shape'))
+    random = np.random.default_rng(0)
+    sinogram = random.random(sinogram_shape, dtype=np.float32)
+    weights = random.uniform(0.5, 1.5, size=sinogram_shape).astype(np.float32)
+    pixels = mbirtorch.gen_full_indices(recon_shape, use_ror_mask=model.get_params('use_ror_mask'))
+    if op == 'forward':
+        voxels = model._shard_recon(
+            random.standard_normal((len(pixels), recon_shape[2]), dtype=np.float32))
+        return lambda: model.sparse_forward_project(voxels, pixels)
+    if op == 'back':
+        views = model._shard_sinogram(sinogram)
+        return lambda: model.sparse_back_project(views, pixels)
+    if op == 'recon':
+        return lambda: recon(model)
+
+    # The compiled code of each round stays on the disk, so every round needs other values.
+    scans = iter(range(100 * round_number, 100 * round_number + 100))
+
+    def new_scan():
+        step = 0.001 * next(scans)
+        return recon(make(pixel_size=PIXEL_SIZE + step, offset=OFFSET + step))
+    return new_scan
+
+
+def run_worker(checkout, floats, device, cases, output, round_number):
+    """This function times the cases with one variant and prints one line per case."""
+    import numpy as np
+    import torch
+    import mbirtorch
+    from mbirtorch import projectors
+    assert os.path.realpath(mbirtorch.__file__).startswith(os.path.realpath(checkout))
+    if floats:
+        use_floats_in_parallel_back()
+
+    def timed(run):
+        if device == 'mps':
+            torch.mps.synchronize()
+        start = time.perf_counter()
+        result = run()
+        if device == 'mps':
+            torch.mps.synchronize()
+        return 1000 * (time.perf_counter() - start), result
+
+    for number, (geometry, op, size, calls) in enumerate(cases):
+        # Torch compiles a float as a constant when it first sees it.  After a second value, it
+        # compiles other code, in which the float is an input.  A usual process has one geometry,
+        # so each case starts without compiled code.
+        torch.compiler.reset()
+        projectors._COMPILE_CACHE.clear()
+        run = prepare(geometry, op, size, device, round_number)
+        first, result = timed(run)
+        if output and op != 'new scan':
+            values = result.detach().cpu().numpy() if hasattr(result, 'detach') else result
+            np.save(f'{output}_{number}.npy', np.asarray(values))
+        times = [timed(run)[0] for _ in range(calls)]
+        print(RESULT_MARK + json.dumps({
+            'case': f'{geometry} {op} ' + 'x'.join(str(n) for n in size), 'number': number,
+            'first_ms': first, 'times_ms': times, 'load': os.getloadavg()[0],
+            'torch': torch.__version__, 'compile_errors': list(projectors._COMPILE_ERRORS)}),
+            flush=True)
+
+
+def run_variant(folder, variant, device, cases_name, round_number):
+    """This function runs one variant in a new process and returns its results."""
+    commit, floats = VARIANTS[variant]
+    checkout = os.path.join(folder, commit)
+    environment = dict(os.environ, PYTHONPATH=checkout, PYTHONUNBUFFERED='1',
+                       TORCHINDUCTOR_CACHE_DIR=os.path.join(folder, 'cache_' + variant))
+    output = os.path.join(folder, f'{variant}_{device}_{cases_name}') if round_number == 0 else ''
+    command = [sys.executable, os.path.abspath(__file__), folder, '--worker', checkout,
+               '--worker-floats', str(int(floats)), '--worker-device', device,
+               '--worker-cases', cases_name, '--worker-output', output,
+               '--worker-round', str(round_number)]
+    # The current directory must not contain a folder named mbirtorch.
+    done = subprocess.run(command, env=environment, cwd=folder, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    lines = [line for line in done.stdout.splitlines() if line.startswith(RESULT_MARK)]
+    if done.returncode or not lines:
+        print(f'{variant} on {device} failed:\n{done.stdout[-3000:]}')
+    return [json.loads(line[len(RESULT_MARK):]) for line in lines]
+
+
+def largest_difference(folder, variant, device, cases_name, number):
+    """This function returns the largest difference from the output of 0.2.1, divided by the
+    largest value of 0.2.1."""
+    import numpy as np
+    paths = [os.path.join(folder, f'{name}_{device}_{cases_name}_{number}.npy')
+             for name in (variant, '0.2.1')]
+    if not all(os.path.exists(path) for path in paths):
+        return float('nan')
+    new, old = (np.load(path).astype(np.float64) for path in paths)
+    return float(np.abs(new - old).max() / np.abs(old).max())
+
+
+def print_table(folder, results, device, cases_name, variants):
+    """This function prints the times of all variants, one line per case and variant."""
+    names = {row['number']: row['case'] for rows in results.values() for row in rows}
+    print(f'\n{device}, {cases_name}: smallest time of each round in ms, then the smallest of all '
+          'rounds, its ratio to 0.2.1, and the largest difference of the output from 0.2.1')
+    for number, name in sorted(names.items()):
+        smallest_old = None
+        for variant in variants:
+            rounds = [min(row['times_ms']) for (v, _), rows in sorted(results.items())
+                      for row in rows if v == variant and row['number'] == number]
+            if not rounds:
+                continue
+            smallest_old = smallest_old or min(rounds)
+            difference = largest_difference(folder, variant, device, cases_name, number)
+            print(f'  {name:32s} {variant:8s} ' + ' '.join(f'{t:8.1f}' for t in rounds)
+                  + f' | {min(rounds):8.1f}  {min(rounds) / smallest_old:5.2f}  {difference:.1e}')
+    errors = {error for rows in results.values() for row in rows for error in row['compile_errors']}
+    loads = [row['load'] for rows in results.values() for row in rows]
+    print(f'  compile errors: {sorted(errors) or "none"};  load average {min(loads):.1f} to '
+          f'{max(loads):.1f};  torch {next(r["torch"] for rows in results.values() for r in rows)}',
+          flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('folder')
+    parser.add_argument('--devices', nargs='+', default=['cpu', 'mps'])
+    parser.add_argument('--worker')
+    parser.add_argument('--worker-floats', type=int, default=0)
+    parser.add_argument('--worker-device')
+    parser.add_argument('--worker-cases')
+    parser.add_argument('--worker-output', default='')
+    parser.add_argument('--worker-round', type=int, default=0)
+    args = parser.parse_args()
+    folder = os.path.abspath(args.folder)
+    if args.worker:
+        run_worker(args.worker, bool(args.worker_floats), args.worker_device,
+                   CASES[args.worker_cases], args.worker_output, args.worker_round)
+        return
+
+    clone = os.path.join(folder, 'clone')
+    if not os.path.exists(clone):
+        subprocess.run(['git', 'clone', '--quiet', '--no-checkout', REPOSITORY, clone], check=True)
+    for commit in (BASE_COMMIT, NEW_COMMIT):
+        if not os.path.exists(os.path.join(folder, commit)):
+            subprocess.run(['git', '-C', clone, 'worktree', 'add', '--quiet', '--detach',
+                            os.path.join(folder, commit), commit], check=True)
+
+    start = time.time()
+    plans = [(device, 'projections', list(VARIANTS), 3) for device in args.devices]
+    plans += [(device, 'recons', list(VARIANTS), 2) for device in args.devices]
+    if 'mps' in args.devices:
+        plans.append(('mps', 'others', ['0.2.1', 'tensors'], 2))
+    for device, cases_name, variants, rounds in plans:
+        results = {}
+        for round_number in range(rounds):
+            shift = round_number % len(variants)
+            for variant in variants[shift:] + variants[:shift]:
+                results[variant, round_number] = run_variant(folder, variant, device, cases_name,
+                                                             round_number)
+        if any(results.values()):
+            print_table(folder, results, device, cases_name, variants)
+    print(f'\ntotal time {time.time() - start:.0f} s')
+
+
+if __name__ == '__main__':
+    main()
