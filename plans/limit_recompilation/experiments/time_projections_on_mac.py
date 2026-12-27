@@ -1,11 +1,14 @@
 """Time the projections of mbirtorch 0.2.1 and of greg_dev on a Mac, on the CPU and on the GPU (MPS).
 
 Usage: python time_projections_on_mac.py <empty folder for temporary files> [--devices cpu mps]
+           [--variants 0.2.1 tensors floats bag] [--groups projections recons others]
 
-The script compares three variants:
+The script compares these variants:
   0.2.1     mbirtorch at BASE_COMMIT.
   tensors   greg_dev at NEW_COMMIT.  Its compiled functions get the geometry values as tensors.
   floats    The same greg_dev, but the parallel back projection gets these values as floats.
+  bag       The same greg_dev, but the parallel back projection uses torch's embedding_bag.  It
+            is not compiled.
 
 Each run of a variant is its own process.  The processes run one after another.  Every round
 runs the variants in another order, so a slow period of the computer affects all of them.
@@ -20,8 +23,7 @@ import time
 REPOSITORY = 'https://github.com/cabouman/mbirtorch.git'
 BASE_COMMIT = 'ae82c8f'
 NEW_COMMIT = '5826e4b'
-VARIANTS = {'0.2.1': (BASE_COMMIT, False), 'tensors': (NEW_COMMIT, False),
-            'floats': (NEW_COMMIT, True)}
+VARIANTS = {'0.2.1': BASE_COMMIT, 'tensors': NEW_COMMIT, 'floats': NEW_COMMIT, 'bag': NEW_COMMIT}
 
 SMALL, LARGE = (128, 112, 96), (200, 208, 160)      # views x rows x channels
 # Each case is (geometry, operation, size, number of timed calls).  The nightly tests use a pixel
@@ -92,6 +94,43 @@ def use_floats_in_parallel_back():
     projectors.back_at_min_pixel_width = pad_and_keep_attribute
 
 
+def back_project_with_embedding_bag(
+        sino_batch, pixel_indices, view_params_batch, num_rows, num_cols, num_channels,
+        delta_det_channel, det_channel_offset, delta_voxel, delta_voxel_row, det_channel_radius,
+        det_row_radius, vox_slice_radius, coeff_power=1, slice_start=0, band_slices=None,
+        plan=None):
+    """This function computes the parallel back projection of one batch of views.
+
+    The function gives the same result as ``_parallel_back_view_batch`` of mbirtorch.  Each pixel
+    of the result is a weighted sum of detector channels, and embedding_bag computes these sums.
+    """
+    import torch
+    from mbirtorch.horizontal_fan import tap_weights
+    from mbirtorch.parallel_beam import _parallel_hfan_math
+    n_p, centers, W_p_c, weight_scale = _parallel_hfan_math(
+        pixel_indices, view_params_batch, num_rows, num_cols, num_channels, delta_det_channel,
+        det_channel_offset, delta_voxel, delta_voxel_row)
+    centers = centers.to(torch.int64)
+    num_views, num_pixels = n_p.shape
+    # Row v * num_channels + n of this array holds channel n of view v.
+    channels = sino_batch.permute(0, 2, 1).reshape(num_views * num_channels, -1)
+    first = torch.arange(num_views, device=n_p.device)[:, None] * num_channels
+    taps = [tap_weights(n_p, centers + offset, W_p_c, weight_scale, num_channels)
+            for offset in range(-det_channel_radius, det_channel_radius + 1)]
+    weights = torch.stack([A for A, _ in taps], dim=-1).transpose(0, 1).reshape(num_pixels, -1)
+    indices = torch.stack([first + n for _, n in taps], dim=-1).transpose(0, 1)
+    return torch.nn.functional.embedding_bag(
+        indices.reshape(num_pixels, -1), channels, per_sample_weights=weights ** coeff_power,
+        mode='sum')
+
+
+def use_embedding_bag_in_parallel_back():
+    """This function replaces the parallel back projection of mbirtorch."""
+    from mbirtorch import parallel_beam
+    back_project_with_embedding_bag._mbirtorch_no_compile = True
+    parallel_beam._parallel_back_view_batch = back_project_with_embedding_bag
+
+
 def prepare(geometry, op, size, device, round_number):
     """This function returns a function that runs the operation once."""
     import mbirtorch
@@ -134,15 +173,17 @@ def prepare(geometry, op, size, device, round_number):
     return new_scan
 
 
-def run_worker(checkout, floats, device, cases, output, round_number):
+def run_worker(checkout, variant, device, cases, output, round_number):
     """This function times the cases with one variant and prints one line per case."""
     import numpy as np
     import torch
     import mbirtorch
     from mbirtorch import projectors
     assert os.path.realpath(mbirtorch.__file__).startswith(os.path.realpath(checkout))
-    if floats:
+    if variant == 'floats':
         use_floats_in_parallel_back()
+    if variant == 'bag':
+        use_embedding_bag_in_parallel_back()
 
     def timed(run):
         if device == 'mps':
@@ -174,13 +215,12 @@ def run_worker(checkout, floats, device, cases, output, round_number):
 
 def run_variant(folder, variant, device, cases_name, round_number):
     """This function runs one variant in a new process and returns its results."""
-    commit, floats = VARIANTS[variant]
-    checkout = os.path.join(folder, commit)
+    checkout = os.path.join(folder, VARIANTS[variant])
     environment = dict(os.environ, PYTHONPATH=checkout, PYTHONUNBUFFERED='1',
                        TORCHINDUCTOR_CACHE_DIR=os.path.join(folder, 'cache_' + variant))
     output = os.path.join(folder, f'{variant}_{device}_{cases_name}') if round_number == 0 else ''
     command = [sys.executable, os.path.abspath(__file__), folder, '--worker', checkout,
-               '--worker-floats', str(int(floats)), '--worker-device', device,
+               '--worker-variant', variant, '--worker-device', device,
                '--worker-cases', cases_name, '--worker-output', output,
                '--worker-round', str(round_number)]
     # The current directory must not contain a folder named mbirtorch.
@@ -231,8 +271,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('folder')
     parser.add_argument('--devices', nargs='+', default=['cpu', 'mps'])
+    parser.add_argument('--variants', nargs='+', default=['0.2.1', 'tensors', 'floats'])
+    parser.add_argument('--groups', nargs='+', default=list(CASES), choices=list(CASES))
     parser.add_argument('--worker')
-    parser.add_argument('--worker-floats', type=int, default=0)
+    parser.add_argument('--worker-variant')
     parser.add_argument('--worker-device')
     parser.add_argument('--worker-cases')
     parser.add_argument('--worker-output', default='')
@@ -240,7 +282,7 @@ def main():
     args = parser.parse_args()
     folder = os.path.abspath(args.folder)
     if args.worker:
-        run_worker(args.worker, bool(args.worker_floats), args.worker_device,
+        run_worker(args.worker, args.worker_variant, args.worker_device,
                    CASES[args.worker_cases], args.worker_output, args.worker_round)
         return
 
@@ -253,10 +295,11 @@ def main():
                             os.path.join(folder, commit), commit], check=True)
 
     start = time.time()
-    plans = [(device, 'projections', list(VARIANTS), 3) for device in args.devices]
-    plans += [(device, 'recons', list(VARIANTS), 2) for device in args.devices]
+    plans = [(device, 'projections', args.variants, 3) for device in args.devices]
+    plans += [(device, 'recons', args.variants, 2) for device in args.devices]
     if 'mps' in args.devices:
         plans.append(('mps', 'others', ['0.2.1', 'tensors'], 2))
+    plans = [plan for plan in plans if plan[1] in args.groups]
     for device, cases_name, variants, rounds in plans:
         results = {}
         for round_number in range(rounds):
