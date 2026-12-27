@@ -294,6 +294,29 @@ def use_64_bit_view_offsets():
         kernel._unsafe_update_src(source)
 
 
+def avoid_channels_without_weight(skip):
+    """This function makes the back kernels for cone beam and multi-axis parallel beam load fewer detector channels.
+
+    The kernels read 3 channels for each pixel column and view, and the weight of some of them is zero.  If ``skip`` is
+    True, a mask prevents the reads of these channels.  If ``skip`` is False, the kernels read the center channel in
+    place of such a channel.  They need the center channel anyway, so its values are usually in the L1 cache.  The
+    result stays the same in both cases.  The function needs the version branch of time_kernels.py.
+    """
+    if skip:
+        exchanges = {'(FIRST_ROW + tr))\n': '(FIRST_ROW + tr), mask=(w_chan > 0.0)[None, :, None], other=0.0)\n'}
+    else:
+        view = '        sino_view_ptr = sino_ptr + v * sino_view_stride\n'
+        clamped = 'tl.minimum(tl.maximum({}, 0), num_channels - 1)\n'
+        exchanges = {view: view + '        center_chan = ' + clamped.format('centers'),
+                     'n_chan = ' + clamped.format('n_tap'): 'n_chan = tl.where(w_chan > 0.0, n_tap, center_chan)\n'}
+    for kernel in (triton_cone._cone_back_kernel, triton_multiaxis._multiaxis_back_kernel):
+        source = kernel.src
+        for old, new in exchanges.items():
+            assert source.count(old) == 1, 'The kernel has another form than expected.'
+            source = source.replace(old, new)
+        kernel._unsafe_update_src(source)
+
+
 def remove_load_masks():
     """This function makes the back kernels for cone beam and multi-axis parallel beam read the sinogram without a mask.
 

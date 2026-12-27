@@ -3,7 +3,7 @@
 Usage: python time_block_sizes.py <test> <geometry> <mbirtorch clone> <output folder>
 
 The script measures the back projection of one batch of views of the nightly case onto one VCD subset, or onto all pixel
-columns.  There are three tests:
+columns.  There are four tests:
 
 - block_sizes compares block sizes.  In the version adjacent_slices of time_kernels.py, a program of the kernel computes
   GROUPS groups of GROUP_SLICES adjacent slices for BLOCK_P pixel columns.  Each thread computes GROUPS slices of one
@@ -12,8 +12,10 @@ columns.  There are three tests:
 - sinogram_sizes compares versions of mbirtorch for two sinograms.  The GPU stores either only the views of this batch,
   which have 0.5 GB, or all 1024 views, which have 4 GB.  The projection uses the same views in both cases.  But Triton
   compiles the kernel for an AMD GPU in another way if an array has less than 2 GB.
+- weighted_channels compares versions of the kernel that do not load the channels with zero weight.  It uses the same
+  two sinograms.
 
-The script writes results.csv.
+The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.
 """
 import csv
 import os
@@ -24,13 +26,17 @@ import sys
 POWERS_OF_TWO = (16, 32, 64, 128, 256, 512, 1008)
 TESTS = {'block_sizes': (('final', 'adjacent_slices', 'adjacent_rows_together'), POWERS_OF_TWO),
          'slice_counts': (('final', 'branch'), (16, *range(32, 1008, 32), 1008)),
-         'sinogram_sizes': (('final', 'adjacent_slices', 'branch', 'branch_64_bit_views'), POWERS_OF_TWO)}
+         'sinogram_sizes': (('final', 'adjacent_slices', 'branch', 'branch_64_bit_views'), POWERS_OF_TWO),
+         'weighted_channels': (('branch', 'branch_center_channels', 'branch_skipped_channels', 'branch_64_bit_views',
+                                'branch_center_channels_64_bit_views'), POWERS_OF_TWO)}
+TESTS_WITH_TWO_SINOGRAMS = ('sinogram_sizes', 'weighted_channels')
 LARGEST_BLOCK = 512             # A block has at most this many slices of a pixel column.
 SMALLEST_BLOCK = 128            # All 1008 slices are also measured with smaller blocks, down to this size.
 MOST_SLICES_PER_THREAD = 16     # The number of registers limits this number.
 VIEWS_IN_BATCH = 128
 REPEATS = 10                    # The number of timed back projections, after one that compiles the kernel.
-COLUMNS = ('version', 'stored_views', 'pixels', 'slices', 'groups', 'group_slices', 'ms', 'ms_max')
+MS_DIGITS = 4                   # The file has this many digits after the decimal point of a time in milliseconds.
+COLUMNS = ('version', 'stored_views', 'pixels', 'slices', 'groups', 'group_slices', 'ms', 'ms_max', 'checksum')
 
 
 def block_sizes(num_slices, threads_per_warp):
@@ -72,7 +78,7 @@ def measure(test, version, geometry, path):
     batch = kernel_order.stored_copy(torch.rand((VIEWS_IN_BATCH, ROWS, CHANNELS), device='cuda',
                                                 generator=torch.Generator('cuda').manual_seed(SEED)))
     sinograms = {VIEWS_IN_BATCH: batch}
-    if test == 'sinogram_sizes':
+    if test in TESTS_WITH_TWO_SINOGRAMS:
         all_views = torch.zeros((VIEWS, *batch.shape[1:]), device='cuda')
         all_views[:VIEWS_IN_BATCH] = batch
         sinograms[VIEWS] = all_views[:VIEWS_IN_BATCH]
@@ -93,8 +99,10 @@ def measure(test, version, geometry, path):
                         back(sino, pixels, view_params, **arguments, slice_start=(SLICES - slices) // 2,
                              band_slices=slices, accumulate_into=out, kernel_order=kernel_order)
                         times.append(1000 * timer.seconds()['kernel'])
+                    shortest, longest = (round(f(times[1:]), MS_DIGITS) for f in (min, max))
+                    checksum = int(out.view(torch.int32).sum(dtype=torch.int64))     # It adds the bits of all voxels.
                     rows.append(dict(zip(COLUMNS, (version, stored_views, name, slices, groups, group_slices,
-                                                   min(times[1:]), max(times[1:])))))
+                                                   shortest, longest, checksum))))
                     print(rows[-1], flush=True)
     with open(path, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)

@@ -76,9 +76,13 @@ SLICES_PER_BLOCK = {'adjacent_256_slices': 256, 'adjacent_128_slices': 128, 'adj
                     'adjacent_32_slices': 32}
 # In this version, the back kernels read the rows of one channel together.  test_kernels.read_rows_together explains it.
 ADJACENT_ROWS_TOGETHER = 'adjacent_rows_together'
-# In this version, the back kernels compute the address of a view with a 64-bit number.
+# In these versions, the back kernels compute the address of a view with a 64-bit number.
 # test_kernels.use_64_bit_view_offsets explains it.
-BRANCH_64_BIT_VIEWS = 'branch_64_bit_views'
+VIEWS_64_BIT = ('branch_64_bit_views', 'branch_center_channels_64_bit_views')
+# In these versions, the back kernels do not load the channels with zero weight.  Each entry gives the argument of
+# test_kernels.avoid_channels_without_weight.
+CHANNELS_WITH_WEIGHT = {'branch_center_channels': False, 'branch_skipped_channels': True,
+                        'branch_center_channels_64_bit_views': False}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -87,7 +91,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
                                            *COMBINATIONS, 'final_shared_memory')},
            **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
            'both_changes': 'bf8740e',
-           **{name: '83730f1' for name in ('branch', 'branch_shared_memory', BRANCH_64_BIT_VIEWS)}}
+           **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT)}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -397,9 +401,9 @@ def measure(experiment, kernel, workload_name, folder, label):
 def change_mbirtorch(version):
     """This function changes mbirtorch in the current process if ``version`` is a changed form of a commit."""
     import triton_kernels
-    from test_kernels import (read_rows_together, remove_load_masks, use_add_assembly, use_add_instruction,
-                              use_adjacent_slices, use_back_blocks, use_rows_of_zeros, use_smaller_blocks,
-                              use_64_bit_view_offsets)
+    from test_kernels import (avoid_channels_without_weight, read_rows_together, remove_load_masks, use_add_assembly,
+                              use_add_instruction, use_adjacent_slices, use_back_blocks, use_rows_of_zeros,
+                              use_smaller_blocks, use_64_bit_view_offsets)
     if version in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[version])
     if version in ADD_INSTRUCTION:
@@ -418,7 +422,9 @@ def change_mbirtorch(version):
         use_smaller_blocks(SLICES_PER_BLOCK[version])
     if version == ADJACENT_ROWS_TOGETHER:
         read_rows_together()
-    if version == BRANCH_64_BIT_VIEWS:
+    if version in CHANNELS_WITH_WEIGHT:
+        avoid_channels_without_weight(CHANNELS_WITH_WEIGHT[version])
+    if version in VIEWS_64_BIT:
         use_64_bit_view_offsets()
 
 
