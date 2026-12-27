@@ -229,8 +229,8 @@ channels.  VCD keeps the usual order in these cases (Section 8 of the plan).  Th
 | MI210 | Multi-axis parallel beam | 64 | One iteration with 128 subsets | 3,252 | 3,089 | 2,560 | 79% | 83% |
 | MI210 | Multi-axis parallel beam | 64 | The nightly's VCD test | 10,355 | 8,068 | 5,964 | 58% | 74% |
 
-- **With the last version, no test takes more than 1% longer than today.**  On the MI210, the nightly's VCD test takes
-  38% to 40% of today's time in cone beam and 58% to 66% in multi-axis parallel beam.
+- **With the last version, no test in this table takes more than 1% longer than today.**  On the MI210, the nightly's
+  VCD test takes 38% to 40% of today's time in cone beam and 58% to 66% in multi-axis parallel beam.
 - **One iteration with 128 subsets gains less, because the kernels take a smaller part of its time.**  It takes 61% to
   78% of today's time in cone beam and 79% to 101% in multi-axis parallel beam.
 - **The smaller programs also help with 64 rows.**  With commit 05c5302, half of the rows of each program were outside
