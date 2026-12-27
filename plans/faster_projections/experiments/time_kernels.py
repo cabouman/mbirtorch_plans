@@ -131,7 +131,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            'both_changes': 'bf8740e',
            **{name: '05c5302' for name in ('new_kernels', *WITHOUT_SORTING, *PIXELS_PER_STEP)},
            'smaller_programs': 'd18f4a7', **{name: '862ba8c' for name in ('last_kernels', *BACK_PROGRAMS)},
-           'corrected': 'ec4f780',
+           'corrected': 'ec4f780', 'one_launch': 'ec4f780',
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,

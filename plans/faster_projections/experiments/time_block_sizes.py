@@ -3,7 +3,7 @@
 Usage: python time_block_sizes.py <test> <geometry> <mbirtorch clone> <output folder>
 
 The script measures the back projection of one batch of views of the nightly case onto one VCD subset, or onto all pixel
-columns.  There are seven tests:
+columns.  There are eight tests:
 
 - block_sizes compares block sizes.  In the version adjacent_slices of time_kernels.py, a program of the kernel computes
   GROUPS groups of GROUP_SLICES adjacent slices for BLOCK_P pixel columns.  Each thread computes GROUPS slices of one
@@ -21,8 +21,12 @@ columns.  There are seven tests:
 - voxel_sizes compares versions of the kernel for voxels that are larger than the default.  A voxel then projects to
   more channels and rows, so the kernel needs more registers.  The test uses all slices of the volume and the same two
   sinograms.
+- pixel_counts projects fewer pixel columns than one VCD subset of the nightly case has, as in smaller scans.  mbirtorch
+  launches the kernel for a large part of the slices first, and then for the rest.  The version one_launch computes all
+  slices in one launch instead, and the test runs all possible sizes of its programs.
 
-The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.
+The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  The test
+pixel_counts has many rows, so the script also writes table.csv, which has the times of all versions in one row.
 """
 import csv
 import os
@@ -42,7 +46,11 @@ TESTS = {'block_sizes': (('final', 'adjacent_slices', 'adjacent_rows_together'),
                           'branch_center_channels_4_warps', 'branch_center_channels_3_warps',
                           'branch_center_channels_2_warps'), POWERS_OF_TWO),
          'voxel_sizes': (('final', 'last_kernels', 'last_kernels_no_limit', 'last_kernels_256_slices',
-                          'last_kernels_256_slices_no_limit'), None)}
+                          'last_kernels_256_slices_no_limit'), None),
+         'pixel_counts': (('final', 'corrected', 'one_launch'), (112, 208, 336, 448, 720, 1008))}
+PIXEL_COUNTS = (400, 900, 1800, 3600)
+BLOCKS_IN_ONE_LAUNCH = (32, 64, 128, 256, 512)
+SMALLEST_GROUP = 16             # In the version one_launch, the threads of a warp compute at least this many slices.
 TESTS_WITH_TWO_SINOGRAMS = ('sinogram_sizes', 'weighted_channels', 'more_registers', 'warp_limits', 'voxel_sizes')
 # These are the sizes of the voxels in the test voxel_sizes.  nightly_case.use_voxels explains the two numbers.
 VOXELS = ((1.0, 1.0), (2.0, 1.0), (3.0, 1.0), (4.0, 1.0), (1.0, 2.0), (1.0, 4.0), (2.0, 2.0), (8.0, 1.0))
@@ -72,6 +80,22 @@ def block_sizes(num_slices, threads_per_warp):
     return sizes
 
 
+def sizes_in_one_launch(threads_per_warp):
+    """This function returns the numbers of groups and of slices per group that the version one_launch runs."""
+    return [(groups, block_slices // groups) for block_slices in BLOCKS_IN_ONE_LAUNCH for groups in (16, 8, 4, 2, 1)
+            if SMALLEST_GROUP <= block_slices // groups <= threads_per_warp]
+
+
+def one_launch(groups, group_slices):
+    """This function returns a replacement for mbirtorch's function _back_slice_ranges.  It uses one launch."""
+    def ranges(num_slices, num_warps, max_groups):
+        from mbirtorch import triton_cone
+        threads = num_warps * triton_cone.triton.runtime.driver.active.get_current_target().warp_size
+        sizes = {'BLOCK_P': threads // group_slices, 'GROUPS': groups, 'GROUP_SLICES': group_slices}
+        return [(0, -(-num_slices // (groups * group_slices)), sizes)]
+    return ranges
+
+
 def measure(test, version, geometry, path):
     """This function measures the version of mbirtorch in the current process and writes its rows to ``path``."""
     from nightly_case import nightly_model
@@ -81,7 +105,7 @@ def measure(test, version, geometry, path):
     change_mbirtorch(version)
     timer, rows = GpuTimer(), []
     time_projections(nightly_model(geometry), timer)            # The timer then measures the kernels for every model.
-    for voxels in VOXELS if test == 'voxel_sizes' else VOXELS[:1]:
+    for voxels in {'voxel_sizes': VOXELS, 'pixel_counts': VOXELS[:2]}.get(test, VOXELS[:1]):
         rows += measure_voxels(test, version, geometry, voxels, timer)
     with open(path, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
@@ -121,12 +145,23 @@ def measure_voxels(test, version, geometry, voxels, timer):
         sinograms[VIEWS] = all_views[:VIEWS_IN_BATCH]
     threads_per_warp = 32 if torch.version.hip is None else 64
     pixel_sets = {'one subset': vcd_subsets('cuda')[0], 'all': torch.as_tensor(all_pixels(), device='cuda')}
+    if test == 'pixel_counts':
+        # The pixel columns of a set are far apart in the volume, like those of a VCD subset.
+        pixel_sets = {count: pixel_sets['all'][::len(pixel_sets['all']) // count][:count] for count in PIXEL_COUNTS}
     rows = []
     for name, pixels in pixel_sets.items():
         for slices in TESTS[test][1] or (nightly_case.SLICES,):
-            own_sizes = test != 'block_sizes' or version == 'final'
-            for groups, group_slices in [(None, None)] if own_sizes else block_sizes(slices, threads_per_warp):
-                if not own_sizes:
+            if slices > nightly_case.SLICES:
+                continue
+            chosen_sizes = [(None, None)]                       # mbirtorch chooses the sizes.
+            if test == 'block_sizes' and version != 'final':
+                chosen_sizes = block_sizes(slices, threads_per_warp)
+            elif version == 'one_launch':
+                chosen_sizes = sizes_in_one_launch(threads_per_warp)
+            for groups, group_slices in chosen_sizes:
+                if version == 'one_launch':
+                    module._back_slice_ranges = one_launch(groups, group_slices)
+                elif groups:
                     sizes = warps * threads_per_warp // group_slices, groups, group_slices
                     module._back_block_sizes = lambda num_slices, num_warps: sizes
                 out = torch.zeros((len(pixels), slices), dtype=torch.float32, device='cuda')
@@ -143,6 +178,23 @@ def measure_voxels(test, version, geometry, voxels, timer):
                                                    group_slices, shortest, longest, checksum))))
                     print(rows[-1], flush=True)
     return rows
+
+
+def write_table(rows, path):
+    """This function writes one row for each input to ``path``.  Each version and each size has a column with its time."""
+    names = ('voxel_size', 'channel_radius', 'row_radius', 'pixels', 'slices')
+    table, checksums = {}, {}
+    for row in rows:
+        key = tuple(row[name] for name in names)
+        column = f"{row['groups']}x{row['group_slices']}" if row['groups'] else row['version']
+        table.setdefault(key, dict(zip(names, key)))[column] = f"{float(row['ms']):.3f}"
+        checksums.setdefault(key, set()).add(row['checksum'])
+    for key, row in table.items():
+        row['same_volume'] = len(checksums[key]) == 1
+    with open(path, 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(name for row in table.values() for name in row)))
+        writer.writeheader()
+        writer.writerows(table.values())
 
 
 def main(test, geometry, clone, folder):
@@ -162,6 +214,8 @@ def main(test, geometry, clone, folder):
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
+    if test == 'pixel_counts':
+        write_table(rows, os.path.join(folder, 'table.csv'))
 
 
 if __name__ == '__main__':
