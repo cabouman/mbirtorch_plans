@@ -424,6 +424,38 @@ def use_more_registers(warps):
                                                                  waves_per_eu=warps)
 
 
+def read_several_pixels(pixels):
+    """This function makes the forward kernel for ordinary parallel beam read ``pixels`` pixel columns in each step.
+
+    A program of the kernel goes through the pixel columns one after the other.  With few detector rows, a pixel column
+    has fewer values than the program has threads, and the GPU mostly waits for the next one.  With this change, a
+    program reads several pixel columns that follow each other in the sorted order, and it needs fewer steps.  Call this
+    function before the first projection.  It needs the version new_kernels of time_kernels.py.
+    """
+    exchanges = {
+        '_parallel_forward_sorted_kernel': {
+            'for position in range(tl.load(first_view_ptr + center),':
+                'end = tl.load(first_view_ptr + center + 1)\n'
+                '        for position in range(tl.load(first_view_ptr + center), end,',
+            'tl.load(first_view_ptr + center + 1)):\n': f'{pixels}):\n',
+            'p = tl.load(order_view_ptr + position)':
+                f'positions = position + tl.arange(0, {pixels})\n'
+                '            p_mask = positions < end\n'
+                '            p = tl.load(order_view_ptr + positions, mask=p_mask, other=0)',
+            'p.to(tl.int64) * num_cols + r_offs, mask=r_mask,':
+                'p.to(tl.int64)[:, None] * num_cols + r_offs[None, :],\n'
+                '                           mask=p_mask[:, None] & r_mask[None, :],'},
+        '_add_to_channels': {
+            'tl.minimum(w_chan, clip) * vals': 'tl.sum(tl.minimum(w_chan, clip)[:, None] * vals, axis=0)'}}
+    for name, changes in exchanges.items():
+        kernel = getattr(triton_parallel, name)
+        source = kernel.src
+        for old, new in changes.items():
+            assert source.count(old) == 1, 'The kernel has another form than expected.'
+            source = source.replace(old, new)
+        kernel._unsafe_update_src(source)
+
+
 def remove_load_masks():
     """This function makes the back kernels for cone beam and multi-axis parallel beam read the sinogram without a mask.
 

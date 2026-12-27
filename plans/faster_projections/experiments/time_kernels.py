@@ -108,6 +108,12 @@ CHANNELS_KERNELS = ('channels_cuda_2_views', 'channels_cuda_4_views', 'channels_
 BOTH_KERNELS = ('both_cuda_2_views', 'both_cuda_4_views', 'both_triton_2_views', 'both_triton_4_views',
                 'both_triton_stores')
 BOTH_STORES_OR_SUMS_KERNELS = ('both_triton_stores_or_sums', 'both_cuda_stores_or_sums')
+# These versions project a sinogram with few detector rows in other ways in ordinary parallel beam.  The versions in
+# WITHOUT_SORTING use the older forward kernel of mbirtorch, which needs no sorting of the pixel columns.  Each entry
+# gives the number of warps of a program.  The versions in PIXELS_PER_STEP use the new forward kernel.  Each entry gives
+# the argument of test_kernels.read_several_pixels.
+WITHOUT_SORTING = {'new_kernels_without_sorting': 8, 'new_kernels_without_sorting_2_warps': 2}
+PIXELS_PER_STEP = {f'new_kernels_{pixels}_pixels': pixels for pixels in (2, 4, 8, 16)}
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -116,7 +122,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
                                            *COMBINATIONS, 'final_shared_memory')},
            **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
            'both_changes': 'bf8740e',
-           'new_kernels': '05c5302',
+           **{name: '05c5302' for name in ('new_kernels', *WITHOUT_SORTING, *PIXELS_PER_STEP)},
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
@@ -324,6 +330,15 @@ for geometry in ('cone', 'multiaxis_parallel', 'parallel'):
                                               for kernel in NEW_KERNELS]
         SIZES[f'{name}_{size_name}'] = size
     GEOMETRIES.update({key: geometry for key in EXPERIMENTS if key.startswith(name)})
+# These experiments look for the fastest forward projection of ordinary parallel beam with few detector rows.  A step of
+# a program reads at most this many values.
+VALUES_PER_STEP = 1024
+for rows in (16, 32, 64, 128, 256):
+    name = f'forward_with_{rows}_rows'
+    versions = (*NEW_KERNELS, *WITHOUT_SORTING,
+                *(version for version, pixels in PIXELS_PER_STEP.items() if pixels * rows <= VALUES_PER_STEP))
+    EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon') for kernel in versions]
+    GEOMETRIES[name], SIZES[name] = 'parallel', (1024, rows, 992)
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
@@ -491,9 +506,11 @@ def measure(experiment, kernel, workload_name, folder, label):
 def change_mbirtorch(version):
     """This function changes mbirtorch in the current process if ``version`` is a changed form of a commit."""
     import triton_kernels
-    from test_kernels import (avoid_channels_without_weight, read_rows_together, remove_load_masks, use_add_assembly,
-                              use_add_instruction, use_adjacent_slices, use_back_blocks, use_more_registers,
-                              use_rows_of_zeros, use_smaller_blocks, use_64_bit_view_offsets)
+    from mbirtorch import triton_parallel
+    from test_kernels import (avoid_channels_without_weight, read_rows_together, read_several_pixels,
+                              remove_load_masks, use_add_assembly, use_add_instruction, use_adjacent_slices,
+                              use_back_blocks, use_more_registers, use_rows_of_zeros, use_smaller_blocks,
+                              use_64_bit_view_offsets)
     if version in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[version])
     if version in ADD_INSTRUCTION:
@@ -518,6 +535,11 @@ def change_mbirtorch(version):
         use_64_bit_view_offsets()
     if version in MORE_REGISTERS:
         use_more_registers(MORE_REGISTERS[version])
+    if version in WITHOUT_SORTING:
+        os.environ['MBIRTORCH_SORTED_FORWARD'] = '0'
+        triton_parallel.PARALLEL_FWD_NUM_WARPS = WITHOUT_SORTING[version]
+    if version in PIXELS_PER_STEP:
+        read_several_pixels(PIXELS_PER_STEP[version])
 
 
 def check_triton_kernels(model, geometry):
