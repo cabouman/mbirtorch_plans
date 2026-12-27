@@ -82,7 +82,9 @@ VIEWS_64_BIT = ('branch_64_bit_views', 'branch_center_channels_64_bit_views')
 # In these versions, the back kernels do not load the channels with zero weight.  Each entry gives the argument of
 # test_kernels.avoid_channels_without_weight.
 CHANNELS_WITH_WEIGHT = {'branch_center_channels': False, 'branch_skipped_channels': True,
-                        'branch_center_channels_64_bit_views': False}
+                        'branch_center_channels_64_bit_views': False, 'branch_center_channels_more_registers': False}
+# In these versions, the compiler for an AMD GPU can use more registers.  test_kernels.use_more_registers explains it.
+MORE_REGISTERS = ('branch_more_registers', 'branch_center_channels_more_registers')
 COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_stop': '3a0cc02', **STAGES,
            'equal_batches': '0ae2da5', 'stage_5': STAGE_5, **{name: STAGE_5 for name in ROWS_OF_ZEROS},
            'stage_4': '5d3ec9c', **MULTIAXIS_BACK_CHANGES, **MULTIAXIS_FORWARD_CHANGES, **PARALLEL_BACK_CHANGES,
@@ -91,7 +93,8 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
                                            *COMBINATIONS, 'final_shared_memory')},
            **{name: 'd8ed270' for name in ('adjacent_slices', *SLICES_PER_BLOCK, ADJACENT_ROWS_TOGETHER)},
            'both_changes': 'bf8740e',
-           **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT)}}
+           **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
+                                           *MORE_REGISTERS)}}
 # This back kernel in Triton is the fastest one on an MI210.
 FASTEST_BACK = 'adjacent_4x512_4_warps_no_masks'
 BACK_TEST_KERNELS = ('short_formulas', 'buffer', 'shared_16x64', 'shared_8x128', 'shared_8x256')
@@ -116,6 +119,8 @@ FINAL_RUNS = [(kernel, workload) for workload in ('iteration', 'recon', 'recon_u
               for kernel in ('today', 'final', 'branch')]
 BOTH_CHANGES_RUNS = [(kernel, workload) for workload in ('iteration', 'recon')
                      for kernel in ('today', 'final', 'both_changes')]
+MORE_REGISTERS_RUNS = [(kernel, workload) for workload in ('iteration', 'recon')
+                       for kernel in ('branch', *MORE_REGISTERS)]
 # With 16 detector rows, VCD keeps the usual order of the sinogram in cone beam and in multi-axis parallel beam.
 FEW_ROWS_RUNS = [(kernel, workload) for workload in ('back_all', 'forward_all', 'iteration', 'recon')
                  for kernel in ('today', 'branch', 'today')]
@@ -211,6 +216,8 @@ EXPERIMENTS = {
     'both_changes_cone': BOTH_CHANGES_RUNS,
     'both_changes_parallel': BOTH_CHANGES_RUNS,
     'both_changes_multiaxis_parallel': BOTH_CHANGES_RUNS,
+    'vcd_more_registers_cone': MORE_REGISTERS_RUNS,
+    'vcd_more_registers_multiaxis_parallel': MORE_REGISTERS_RUNS,
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     'middle_size_back': [(kernel, 'back_all') for kernel in MIDDLE_SIZE_RUNS],
@@ -229,6 +236,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'final_parallel': 'parallel', 'final_multiaxis_parallel': 'multiaxis_parallel',
               'final_multiaxis_back_masks': 'multiaxis_parallel', 'final_multiaxis_projections': 'multiaxis_parallel',
               'both_changes_parallel': 'parallel', 'both_changes_multiaxis_parallel': 'multiaxis_parallel',
+              'vcd_more_registers_multiaxis_parallel': 'multiaxis_parallel',
               'final_parallel_back_kernel': 'parallel', 'few_rows_parallel': 'parallel',
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
@@ -402,8 +410,8 @@ def change_mbirtorch(version):
     """This function changes mbirtorch in the current process if ``version`` is a changed form of a commit."""
     import triton_kernels
     from test_kernels import (avoid_channels_without_weight, read_rows_together, remove_load_masks, use_add_assembly,
-                              use_add_instruction, use_adjacent_slices, use_back_blocks, use_rows_of_zeros,
-                              use_smaller_blocks, use_64_bit_view_offsets)
+                              use_add_instruction, use_adjacent_slices, use_back_blocks, use_more_registers,
+                              use_rows_of_zeros, use_smaller_blocks, use_64_bit_view_offsets)
     if version in ROWS_OF_ZEROS:
         use_rows_of_zeros(*ROWS_OF_ZEROS[version])
     if version in ADD_INSTRUCTION:
@@ -426,6 +434,8 @@ def change_mbirtorch(version):
         avoid_channels_without_weight(CHANNELS_WITH_WEIGHT[version])
     if version in VIEWS_64_BIT:
         use_64_bit_view_offsets()
+    if version in MORE_REGISTERS:
+        use_more_registers()
 
 
 def check_triton_kernels(model, geometry):

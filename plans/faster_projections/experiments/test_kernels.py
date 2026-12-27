@@ -317,6 +317,30 @@ def avoid_channels_without_weight(skip):
         kernel._unsafe_update_src(source)
 
 
+class _KernelWithOptions:
+    """This class starts a Triton kernel with more options for the compiler."""
+
+    def __init__(self, kernel, **options):
+        self.kernel, self.options = kernel, options
+
+    def __getitem__(self, grid):
+        return functools.partial(self.kernel[grid], **self.options)
+
+
+def use_more_registers():
+    """This function lets the compiler for an AMD GPU use more registers in the back kernels.
+
+    The compiler tries to use few registers, because the GPU can then run more threads at the same time.  Some kernels
+    therefore wait for almost every value that they load.  With the option waves_per_eu=1, the compiler does not save
+    registers, and it can start all loads of a view before the kernel waits.  The function changes the back kernels for
+    cone beam and multi-axis parallel beam.  Triton does not accept the option for an NVIDIA GPU.  Call this function
+    after all functions that change the source of these kernels.
+    """
+    triton_cone._cone_back_kernel = _KernelWithOptions(triton_cone._cone_back_kernel, waves_per_eu=1)
+    triton_multiaxis._multiaxis_back_kernel = _KernelWithOptions(triton_multiaxis._multiaxis_back_kernel,
+                                                                 waves_per_eu=1)
+
+
 def remove_load_masks():
     """This function makes the back kernels for cone beam and multi-axis parallel beam read the sinogram without a mask.
 

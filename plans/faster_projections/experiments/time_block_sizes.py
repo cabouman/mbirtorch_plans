@@ -3,7 +3,7 @@
 Usage: python time_block_sizes.py <test> <geometry> <mbirtorch clone> <output folder>
 
 The script measures the back projection of one batch of views of the nightly case onto one VCD subset, or onto all pixel
-columns.  There are four tests:
+columns.  There are five tests:
 
 - block_sizes compares block sizes.  In the version adjacent_slices of time_kernels.py, a program of the kernel computes
   GROUPS groups of GROUP_SLICES adjacent slices for BLOCK_P pixel columns.  Each thread computes GROUPS slices of one
@@ -14,6 +14,8 @@ columns.  There are four tests:
   compiles the kernel for an AMD GPU in another way if an array has less than 2 GB.
 - weighted_channels compares versions of the kernel that do not load the channels with zero weight.  It uses the same
   two sinograms.
+- more_registers compares versions of the kernel for which the compiler can use more registers.  It uses the same two
+  sinograms, and it needs an AMD GPU.
 
 The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.
 """
@@ -28,8 +30,10 @@ TESTS = {'block_sizes': (('final', 'adjacent_slices', 'adjacent_rows_together'),
          'slice_counts': (('final', 'branch'), (16, *range(32, 1008, 32), 1008)),
          'sinogram_sizes': (('final', 'adjacent_slices', 'branch', 'branch_64_bit_views'), POWERS_OF_TWO),
          'weighted_channels': (('branch', 'branch_center_channels', 'branch_skipped_channels', 'branch_64_bit_views',
-                                'branch_center_channels_64_bit_views'), POWERS_OF_TWO)}
-TESTS_WITH_TWO_SINOGRAMS = ('sinogram_sizes', 'weighted_channels')
+                                'branch_center_channels_64_bit_views'), POWERS_OF_TWO),
+         'more_registers': (('branch', 'branch_more_registers', 'branch_center_channels_more_registers'),
+                            POWERS_OF_TWO)}
+TESTS_WITH_TWO_SINOGRAMS = ('sinogram_sizes', 'weighted_channels', 'more_registers')
 LARGEST_BLOCK = 512             # A block has at most this many slices of a pixel column.
 SMALLEST_BLOCK = 128            # All 1008 slices are also measured with smaller blocks, down to this size.
 MOST_SLICES_PER_THREAD = 16     # The number of registers limits this number.
