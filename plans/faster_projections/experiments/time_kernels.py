@@ -131,6 +131,7 @@ COMMITS = {'today': 'ae82c8f', **BACK_CHANGES, **FORWARD_CHANGES, 'forward_with_
            'both_changes': 'bf8740e',
            **{name: '05c5302' for name in ('new_kernels', *WITHOUT_SORTING, *PIXELS_PER_STEP)},
            'smaller_programs': 'd18f4a7', **{name: '862ba8c' for name in ('last_kernels', *BACK_PROGRAMS)},
+           'corrected': 'ec4f780',
            **{name: '83730f1' for name in ('branch', 'branch_shared_memory', *VIEWS_64_BIT, *CHANNELS_WITH_WEIGHT,
                                            *MORE_REGISTERS, *SUMS_CUDA_KERNELS, *SUMS_TRITON_KERNELS,
                                            *STORES_KERNELS, *STORES_OR_SUMS_KERNELS, *CHANNELS_KERNELS,
@@ -378,10 +379,19 @@ for name in VOXELS:
 # support 2**32 or more threads in one dimension of a launch.  The forward kernels of the version last_kernels need more
 # threads for these volumes.
 MANY_PIXELS = {'many_pixels_cone': (1, 64, 4640), 'many_pixels_multiaxis_parallel': (1, 64, 6560)}
-EXPERIMENTS.update({name: [(kernel, 'forward_all') for kernel in ('today', 'last_kernels')] for name in MANY_PIXELS})
+EXPERIMENTS.update({name: [(kernel, 'forward_all') for kernel in ('today', 'last_kernels', 'corrected')]
+                    for name in MANY_PIXELS})
 SIZES.update(MANY_PIXELS)
 GEOMETRIES.update(larger_voxels_multiaxis_parallel='multiaxis_parallel',
                   many_pixels_multiaxis_parallel='multiaxis_parallel')
+# The version corrected has the corrections of the second review.  On an AMD GPU, the compiler has other options for its
+# cone back kernel for some volumes.  Two versions run twice, because the time can change from process to process.
+CORRECTED = ('today', 'last_kernels', 'corrected', 'last_kernels', 'corrected')
+for name, size in (('corrected_cone', None), ('corrected_cone_32_rows', (1024, 32, 992)),
+                   ('corrected_cone_16_rows', (1024, 16, 992))):
+    EXPERIMENTS[name] = [(kernel, workload) for workload in ('iteration', 'recon') for kernel in CORRECTED]
+    if size:
+        SIZES[name] = size
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
