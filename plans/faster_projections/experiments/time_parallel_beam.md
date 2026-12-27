@@ -4,8 +4,8 @@ Status: run on 2026-12-26 on H100s of gautschi.
 
 ## Question
 
-How much time and GPU memory do stages 4 and 6 of Section 10 of `plan_and_evidence.md` save in the two parallel beam
-geometries?
+How much time and GPU memory do stages 4 and 6 save in the two parallel beam geometries?  Section 2.1 of `changes.md`
+lists the commits of each stage.
 
 - **Time after stage 4.**  VCD stores its sinograms in the kernel order.  This saves about 2 s in each iteration with
   128 subsets, in both geometries.

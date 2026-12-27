@@ -4,8 +4,8 @@ Status: run on 2026-12-25 and 2026-12-26 on H100s of gautschi.
 
 ## Question
 
-How much time and GPU memory does a cone beam reconstruction save after stages 1 to 3 and after stage 5 of Section 10 of
-`plan_and_evidence.md`?
+How much time and GPU memory does a cone beam reconstruction save after stages 1 to 3 and after stage 5?  Section 2.1 of
+`changes.md` lists the commits of each stage.
 
 After stage 5, the nightly's VCD test takes 27.3 s instead of 44.9 s on one H100, and 14.8 s instead of 24.0 s on two.
 An iteration with 128 subsets takes 8.1 s instead of 13.0 s on one H100.  Stage 1 reduces the peak GPU memory of a

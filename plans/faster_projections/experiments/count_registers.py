@@ -30,7 +30,10 @@ AMD_CODE = r'\.private_segment_fixed_size: (\d+)[\s\S]*?\.vgpr_count:\s+(\d+)'
 
 
 def registers(target, radii, groups):
-    """This function compiles the kernel for one size.  It returns the registers and the bytes in GPU memory of a thread."""
+    """This function compiles the kernel for one size.
+
+    It returns the number of registers of a thread and the number of bytes that a thread stores in GPU memory.
+    """
     amd, threads = target.backend == 'hip', target.warp_size
     floats, geometry, counts, scalars = common_arguments()
     order = triton_cone._cone_kernel_order(ROWS, CHANNELS, radii[1])

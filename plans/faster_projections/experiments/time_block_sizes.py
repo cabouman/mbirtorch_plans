@@ -33,7 +33,8 @@ columns.  There are eleven tests:
 
 The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  If a
 version runs several sizes, the column difference compares their volumes.  It has the largest difference from the volume
-of the first size, relative to the largest value of that volume.
+of the first size, relative to the largest value of that volume.  In the tests chosen_sizes and few_voxels, each version
+runs only one size, so the column largest_difference of table.csv is always 0 there.
 
 The last four tests have many rows, so the script also writes table.csv, which has the times of all versions in one row.
 """
