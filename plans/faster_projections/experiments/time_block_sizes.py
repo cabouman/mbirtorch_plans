@@ -28,9 +28,12 @@ columns.  There are nine tests:
   one_launch and all slices of the volume.  On an AMD GPU, the version one_launch_3_warps also gives the compiler more
   registers.  The GPU stores all 1024 views.
 
-The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  The tests
-pixel_counts and program_sizes have many rows, so the script also writes table.csv, which has the times of all versions
-in one row.
+The script writes results.csv.  Two versions computed the same volume if their rows have the same checksum.  If a version
+runs several sizes, the column difference compares their volumes.  It has the largest difference from the volume of the
+first size, relative to the largest value of that volume.
+
+The tests pixel_counts and program_sizes have many rows, so the script also writes table.csv, which has the times of all
+versions in one row.
 """
 import csv
 import os
@@ -71,7 +74,7 @@ FEW_REPEATS = 3                 # The test program_sizes uses this number for al
 MS_DIGITS = 4                   # results.csv has this many digits after the decimal point of a time in milliseconds.
 CHECKSUMS = 10**6               # A checksum is smaller than this number, which keeps results.csv short.
 COLUMNS = ('version', 'voxel_size', 'slice_thickness', 'channel_radius', 'row_radius', 'stored_views', 'pixels',
-           'slices', 'groups', 'group_slices', 'ms', 'ms_max', 'checksum')
+           'slices', 'groups', 'group_slices', 'ms', 'ms_max', 'checksum', 'difference')
 
 
 def block_sizes(num_slices, threads_per_warp):
@@ -175,6 +178,7 @@ def measure_voxels(test, version, geometry, voxels, timer):
             elif version in VERSIONS_IN_ONE_LAUNCH:
                 smallest_group = SMALLEST_GROUP if test == 'pixel_counts' else threads_per_warp
                 chosen_sizes = sizes_in_one_launch(smallest_group, threads_per_warp)
+            reference = None
             for groups, group_slices in chosen_sizes:
                 if version in VERSIONS_IN_ONE_LAUNCH:
                     module._back_slice_ranges = one_launch(groups, group_slices)
@@ -191,8 +195,10 @@ def measure_voxels(test, version, geometry, voxels, timer):
                         times.append(1000 * timer.seconds()['kernel'])
                     shortest, longest = (round(f(times[1:]), MS_DIGITS) for f in (min, max))
                     checksum = int(out.view(torch.int32).sum(dtype=torch.int64)) % CHECKSUMS     # It uses all bits.
+                    reference = out.clone() if reference is None else reference
+                    difference = f'{float((out - reference).abs().max() / reference.abs().max()):.1e}'
                     rows.append(dict(zip(COLUMNS, (version, *voxels, *radii, stored_views, name, slices, groups,
-                                                   group_slices, shortest, longest, checksum))))
+                                                   group_slices, shortest, longest, checksum, difference))))
                     print(rows[-1], flush=True)
     return rows
 
@@ -200,7 +206,7 @@ def measure_voxels(test, version, geometry, voxels, timer):
 def write_table(rows, path):
     """This function writes one row for each input to ``path``.  Each version and size has a column with its time."""
     names = ('voxel_size', 'slice_thickness', 'channel_radius', 'row_radius', 'pixels', 'slices')
-    table, checksums = {}, {}
+    table, checksums, differences = {}, {}, {}
     for row in rows:
         key = tuple(row[name] for name in names)
         column = row['version']
@@ -208,8 +214,10 @@ def write_table(rows, path):
             column = f"{row['groups']}x{row['group_slices']}" + column.removeprefix('one_launch')
         table.setdefault(key, dict(zip(names, key)))[column] = f"{float(row['ms']):.3f}"
         checksums.setdefault(key, set()).add(row['checksum'])
+        differences.setdefault(key, []).append(float(row['difference']))
     for key, row in table.items():
         row['same_volume'] = len(checksums[key]) == 1
+        row['largest_difference'] = max(differences[key])
     with open(path, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(name for row in table.values() for name in row)))
         writer.writeheader()
