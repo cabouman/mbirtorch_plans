@@ -1,0 +1,4 @@
+kernel,workload,seconds,seconds_max,back,back/geometry,back/copy,back/order,back/kernel,forward,forward/geometry,forward/order,forward/kernel,peak_mb,difference_from_today,clock_min_mhz,power_max_w,temperature_max_c,throttle_reasons
+today,recon_on_two_gpus,137.5290351510048,138.72070752084255,,,,,,,,,,11789.77392578125,0.0,800.0,264.0,82.0,-
+branch,recon_on_two_gpus,47.9696396549698,48.09707262599841,,,,,,,,,,11769.9287109375,1.3257716091175098e-05,800.0,293.0,81.0,-
+new_kernels,recon_on_two_gpus,43.23279001796618,43.88053064304404,,,,,,,,,,11769.9287109375,1.1517548955453094e-05,800.0,291.0,82.0,-
