@@ -267,6 +267,8 @@ EXPERIMENTS = {
     'parallel_kernels_in_vcd_on_amd': [(kernel, workload) for workload in ('iteration', 'recon')
                                        for kernel in ('branch', *STORES_OR_SUMS_KERNELS,
                                                       *BOTH_STORES_OR_SUMS_KERNELS)],
+    'parallel_one_kernel_in_vcd_on_amd': [(kernel, workload) for workload in ('recon', 'iteration')
+                                          for kernel in ('branch', 'stores_triton', 'stores_triton_8_channels')],
     'final_parallel': FINAL_RUNS,
     'final_multiaxis_parallel': FINAL_RUNS,
     # These experiments run on two MI210s.  nightly_cells.py gives the times on two H100s.
@@ -293,7 +295,7 @@ GEOMETRIES = {'stage_4_parallel': 'parallel', 'stage_4_multiaxis_parallel': 'mul
               'parallel_forward_stores': 'parallel', 'parallel_back_kernels': 'parallel',
               'parallel_forward_kernels_in_vcd': 'parallel', 'parallel_kernels_in_vcd': 'parallel',
               'parallel_forward_subsets': 'parallel', 'parallel_forward_stores_in_vcd': 'parallel',
-              'parallel_kernels_in_vcd_on_amd': 'parallel',
+              'parallel_kernels_in_vcd_on_amd': 'parallel', 'parallel_one_kernel_in_vcd_on_amd': 'parallel',
               'two_gpus_parallel': 'parallel', 'few_rows_parallel': 'parallel',
               'few_rows_multiaxis_parallel': 'multiaxis_parallel'}
 FEW_ROWS = (1024, 16, 992)
