@@ -1,7 +1,7 @@
 # Faster projections: plan and evidence
 
 Status: ACTIVE
-Updated: 2026-12-26
+Updated: 2026-12-27
 Code: mbirtorch branch claude/faster-projections (on main ae82c8f, merged into greg_dev, not into prerelease)
 Next step: Greg reviews the branch claude/faster-projections and decides the open points at the end of Section 1.
 
@@ -56,6 +56,7 @@ These decisions are open:
 | Decision | Our recommendation | Section |
 |---|---|---|
 | Merge the branch into `prerelease`? | Yes, after the review by Greg and Charlie | 10 |
+| Add two small changes to the back kernels? | Yes.  The nightly's VCD test then takes 85% of the branch's time in cone beam on an MI210.  In multi-axis parallel beam, it takes 90% on an MI210 and 98% on an H100. | 5 |
 | Write kernels in CUDA C++ and HIP? | Decide after the merge.  With test kernels, the cone beam test takes 37% of today's time on an H100 and 22% on an MI210. | 9 |
 | Correct three errors that today's version already has? | Yes, in a separate change | 10 |
 
@@ -383,6 +384,31 @@ beam on an H100, a program should compute at most 256 slices.  In the other case
 chooses the size with these rules, and it uses smaller programs for the last slices.  Nearly all numbers of slices gain
 from this change.  The largest loss is for 192 slices on an H100, where the back kernel takes 10% longer in cone beam
 and 20% longer in multi-axis parallel beam.  `experiments/time_block_sizes.md` describes this test.
+
+### Fewer reads of the sinogram
+
+**Two more changes would make some of these kernels faster.  They are not on the branch yet.**
+
+- **Center channel.**  A footprint covers up to three channels, and on average one of them has zero weight.  The kernel
+  on the branch reads this channel too.  With the change, it reads the center channel a second time instead, which is
+  already in the cache.
+- **More registers on an AMD GPU.**  The compiler for AMD GPUs uses few registers for each warp, so that many warps can
+  run at the same time.  The cone kernel then waits for almost every value that it reads.  If at most 3 warps share a
+  processor (`waves_per_eu=3` in Triton), the kernel can request many values before it waits.
+
+The table shows the times with these changes relative to the branch.
+
+| GPU | Geometry | Change | One iteration with 128 subsets | The nightly's VCD test |
+|---|---|---|---|---|
+| H100 | Cone beam | Center channel | 101% | 102% |
+| H100 | Multi-axis parallel beam | Center channel | 98% | 98% |
+| MI210 | Cone beam | Center channel | 96% | 94% |
+| MI210 | Cone beam | Center channel and at most 3 warps | 86% | 85% |
+| MI210 | Multi-axis parallel beam | Center channel | 95% | 90% |
+
+We recommend the center channel for multi-axis parallel beam on all GPUs, and both changes for cone beam on AMD GPUs.
+The cone kernel should stay as it is on NVIDIA GPUs.  The volumes do not change.
+`experiments/time_back_kernel_loads.md` describes these tests.
 
 ## 6. The changed forward kernel
 

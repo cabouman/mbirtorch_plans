@@ -5,8 +5,8 @@ Usage: python time_kernels.py <experiment> <mbirtorch clone> <output folder>
 An experiment is a list of runs, and EXPERIMENTS holds the lists.  Each run times one kernel in one workload, in its
 own process and inside mbirtorch's own code.  nightly_case.py describes the workloads.  The script writes results.csv
 and prints it as a table.  time_back_kernels.md, time_changed_kernel.md, time_forward_kernels.md,
-time_changed_forward_kernel.md, time_stages.md, time_parallel_beam.md, time_final_version.md, and time_on_amd.md
-describe the experiments.
+time_changed_forward_kernel.md, time_stages.md, time_parallel_beam.md, time_final_version.md, time_on_amd.md, and
+time_back_kernel_loads.md describe the experiments.
 """
 import csv
 import gc

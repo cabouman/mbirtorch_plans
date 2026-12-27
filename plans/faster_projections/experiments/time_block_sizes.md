@@ -26,8 +26,13 @@ MI210.  A program has 4 warps, and each thread has its own pixel column or its o
 computes one slice of every group, so `GROUPS` is the number of slices of a thread.
 
 The script `time_block_sizes.py` measures the back projection of 128 views of the nightly case.  It projects them onto
-one of the 128 subsets of VCD, which has 6025 pixel columns, or onto all 771,240 pixel columns.  Each time is the
+one of the 128 subsets of VCD, which has 6026 pixel columns, or onto all 771,240 pixel columns.  Each time is the
 shortest of 10 runs of the kernel alone.
+
+The GPU stored only these 128 views in the tests of this page.  In a reconstruction, it stores all 1024 views.  On an
+MI210, Triton then compiles other code, and the times change.  `time_back_kernel_loads.md` compares the versions of the
+branch for both cases, and the change of this page saves time in both.  We did not repeat the test of the best sizes
+with all views.
 
 - The test `block_sizes` tries all possible sizes of the groups with commit d8ed270 for 16 to 1008 slices.
 - The test `slice_counts` compares two versions of mbirtorch for 33 numbers of slices.  The first is commit 80f6144, the
