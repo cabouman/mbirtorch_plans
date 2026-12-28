@@ -44,6 +44,16 @@ python time_amd_options.py
 
 The run takes about 15 minutes on an MI210.  This time is an estimate from earlier runs.
 
+The script creates its own data, so nobody needs to copy a scan to the computer.  The Python environment needs about 15
+GB of disk space.
+
+**The same computer can repeat five comparisons that did not finish on the MI210.**  The section "Runs that did not
+finish on the MI210" of `compare_projectors.md` describes them.  With checkouts of mbirtorch 0.2.1 and `greg_dev`, this command
+runs them:
+
+    python compare_projectors.py <0.2.1> <greg_dev> --device cuda --functions triton --geometry cone --size 32 400 160 \
+        --jobs 10 --time-limit 240
+
 ## How to use the result
 
 - If neither option makes the reconstruction on the MI300 more than 2% slower, mbirtorch can use both on every AMD GPU.
