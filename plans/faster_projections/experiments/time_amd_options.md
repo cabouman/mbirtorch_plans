@@ -5,8 +5,8 @@ Status: the script is ready.  Nobody has run it on an AMD GPU yet.
 **Question.** The cone beam back kernel has two options that mbirtorch uses only on GPUs of the MI200 series.  Should
 mbirtorch use them on every AMD GPU?
 
-**Decision so far.** On 2026-12-28, Greg agreed to use them on every AMD GPU after a test on an MI300.  He prefers not to
-tune mbirtorch to individual chips.
+**Decision so far.** On 2026-12-28, Greg agreed to use them on every AMD GPU after a test on an MI300.  He prefers not
+to tune mbirtorch to individual chips.
 
 ## The options
 
@@ -46,5 +46,5 @@ The run takes about 15 minutes on an MI210.  This time is an estimate from earli
 
 ## How to use the result
 
-- If neither option makes the reconstruction slower on the MI300 by more than 2%, mbirtorch can use both on every AMD GPU.
+- If neither option makes the reconstruction on the MI300 more than 2% slower, mbirtorch can use both on every AMD GPU.
 - If an option makes it slower, mbirtorch should use this option only on the MI200 series, or on no GPU.
