@@ -1,0 +1,3 @@
+kernel,workload,seconds,seconds_max,back,back/geometry,back/copy,back/order,back/kernel,forward,forward/geometry,forward/order,forward/kernel,peak_mb,difference_from_today,clock_min_mhz,power_max_w,temperature_max_c,throttle_reasons
+today,recon_on_two_gpus,114.64301079604775,116.32602591486648,,,,,,,,,,11464.279296875,0.0,800.0,273.0,81.0,-
+best_sizes,recon_on_two_gpus,39.77902321796864,40.37211057008244,,,,,,,,,,11319.2353515625,1.1953829016420059e-05,800.0,293.0,79.0,-
