@@ -1,22 +1,24 @@
 # Timing on an AMD GPU
 
-Status: run on 2026-12-26 and 2026-12-27 on MI210s of Purdue's cluster Negishi, and on H100s of gautschi for
-comparison.
+Status: run on 2026-12-26 and 2026-12-27 on MI210s of Purdue's cluster Negishi, and on H100s of gautschi for comparison.
 
 ## Question
 
 Does mbirtorch work on an AMD GPU?  How much time does the branch `claude/faster-projections` save there?  How fast are
-kernels in HIP, which is AMD's form of CUDA C++?
+kernels in C++?  The source of the C++ kernels compiles as HIP, which is AMD's form of CUDA C++.
 
-- **mbirtorch works on the MI210.**  All its tests pass with today's version and with the last version of the branch.
+- **mbirtorch works on the MI210.**  All its tests pass with today's version and with the branch.
 - **The branch saves much time.**  The nightly's VCD test takes 30% of today's time in cone beam, 35% in multi-axis
   parallel beam, and 63% in ordinary parallel beam.
 - **Changes that came from tests on the MI210 give a large part of this gain.**  The threads that run together in a back
   kernel now compute adjacent slices.  The forward kernels for cone beam and multi-axis parallel beam now use the GPU's
-  own instruction for an atomic addition.  The back kernels load fewer cache lines, and they wait less often for them.
-  Without these changes, the cone beam test takes 70% of today's time.
-- **The HIP kernels are faster still.**  With them, the cone beam test takes 22% of today's time.  One iteration with
+  own instruction for an atomic addition.  The back kernels read fewer cache lines, and the cone beam kernel waits less
+  often for them.  Without these changes, the cone beam test takes 70% of today's time.
+- **The C++ kernels are faster still.**  With them, the cone beam test takes 22% of today's time.  One iteration with
   128 subsets takes 30% instead of 37%.
+- **The second review found one error on AMD GPUs, which is corrected.**  If one projection had 16.8 million or more
+  pixel columns in cone beam, the forward projection of commit 862ba8c was wrong.  The section "More than 16 million
+  pixel columns" describes this error.
 
 ## Method
 
@@ -34,58 +36,31 @@ architecture as the MI210 (gfx90a).  The table compares the MI210 with the H100 
 
 A warp is a group of threads that execute each instruction together.  AMD calls it a wavefront.
 
-The case and the workloads are those of `time_final_version.md`.  This page compares six versions of mbirtorch:
+The case and the workloads are those of `time_final_version.md`.  This page compares these versions of mbirtorch:
 
 | Version | Name in the scripts | Commit |
 |---|---|---|
 | Today's version | `today` | ae82c8f |
 | The branch before the tests of this page | `final` | 80f6144 |
 | The branch after these tests | `branch` | 83730f1 |
-| The last version without the changes for few detector rows | `new_kernels` | 05c5302 |
-| The version with smaller programs of the forward kernels | `smaller_programs` | d18f4a7 |
-| The last version of the branch | `last_kernels` | 862ba8c |
+| The branch with more changes of the back kernels and a new forward kernel for ordinary parallel beam | `new_kernels` | 05c5302 |
+| The branch with smaller programs of the forward kernels | `smaller_programs` | d18f4a7 |
+| The branch before the second review | `last_kernels` | 862ba8c |
+| The last version, after the second review | `best_sizes` | 6310a78 |
 
 The four commits between 80f6144 and 83730f1 follow from the tests on this page.  The sections "Versions of the back
 kernel" and "Versions of the forward kernel" describe these tests.  The next three commits, up to 05c5302, follow from
 the tests in `time_parallel_kernels.md` and `time_back_kernel_loads.md`.
 
-The last three commits change the forward kernels only for detectors with at most 128 rows.  At the nightly's largest
-size, the VCD test of ordinary parallel beam took 37.3 s with the last commit and 36.2 s with commit 05c5302.  The
-unchanged back kernel also took 3% longer in this run, so the difference does not come from the last commits.  Most
-tables of this page therefore contain the times of commit 05c5302, and the text calls it the last version too.  The
-section "Detectors with few rows" contains the times of the last commits.
+**Most tables of this page contain the times of commit 05c5302.**  The three commits from there to 862ba8c change the
+forward kernels only for detectors with at most 128 rows.  At the nightly's largest size, the VCD test of ordinary
+parallel beam took 37.3 s with commit 862ba8c and 36.2 s with commit 05c5302.  The unchanged back kernel also took 3%
+longer in this run, so the difference does not come from the later commits.  The section "Detectors with few rows"
+contains the times of the later commits.
 
 The jobs on the MI210 used torch 2.14.1+rocm7.2, triton-rocm 3.8.0, and version 6.16.13 of the driver.  In the jobs up
-to 48449598, PyTorch also loaded ROCm's profiler library.  `time_parallel_kernels.md` describes a crash that needs this
-library.
-
-| Job | GPU | Content |
-|---|---|---|
-| 48440038 | MI210 | mbirtorch's test suite with the first two versions |
-| 48440039 | MI210 | Single projections of the first two versions |
-| 48440040 | MI210 | Reconstructions of the first two versions in cone beam |
-| 48441295 | MI210 | Versions of the back kernel |
-| 48442189 | MI210 | Versions that read the rows of one channel together |
-| 48441623 | MI210 | The forward kernel with the GPU's own add instruction |
-| 48443968, 48444212 | MI210 | The forward kernel with the same instruction as assembly code |
-| 48441296 | MI210 | The HIP kernels with the settings for an H100 |
-| 48444638 | MI210 | The HIP kernels with other settings |
-| 48442997 | MI210 | Reconstructions with test versions of both changes and with the HIP kernels |
-| 48444696 | MI210 | mbirtorch's test suite and ordinary parallel beam with commit bf8740e |
-| 48445457 | MI210 | mbirtorch's test suite with commit 83730f1, and reconstructions of the first three versions in cone beam |
-| 48445459 | MI210 | Reconstructions of the first three versions in both parallel beam geometries |
-| 48445458 | MI210 | Reconstructions with commit 83730f1 and with the fastest HIP kernels |
-| 48449216 | two MI210s | mbirtorch's test suite with commit 83730f1 |
-| 48449598 | two MI210s | The nightly's VCD test in cone beam and ordinary parallel beam with commit 83730f1 |
-| 48467506 | MI210 | mbirtorch's test suite with commit 05c5302, and ordinary parallel beam at several sizes |
-| 48467507 | two MI210s | mbirtorch's test suite and the nightly's VCD test in all geometries, with commit 05c5302 |
-| 48467508 | MI210 | Cone beam at several sizes with commit 05c5302 |
-| 48467509 | MI210 | Multi-axis parallel beam at several sizes with commit 05c5302 |
-| 48470446 | MI210 | Cone beam and multi-axis parallel beam with 16, 32, and 64 detector rows, with commit d18f4a7 |
-| 48471178 | two MI210s | mbirtorch's test suite with the last commit, and ordinary parallel beam with 16 to 1008 detector rows |
-| 21461076 | H100 | Versions of the back kernel |
-
-The files are in `results/`.  Each file name starts with the GPU and the number of the job.
+to 48449598, PyTorch also loaded ROCm's profiler library.  A later section describes a crash that needs this library.
+The last section lists the jobs.
 
 ## mbirtorch's tests
 
@@ -96,25 +71,25 @@ The files are in `results/`.  Each file name starts with the GPU and the number 
 | The branch with the first two changes of this page | bf8740e | 1 | 480 | 31 | 2 |
 | The branch after these tests | 83730f1 | 1 | 486 | 31 | 0 |
 | The branch after these tests | 83730f1 | 2 | 517 | 0 | 0 |
-| The last version without the changes for few detector rows | 05c5302 | 1 | 490 | 31 | 0 |
-| The last version without the changes for few detector rows | 05c5302 | 2 | 521 | 0 | 0 |
-| The last version of the branch | 862ba8c | 2 | 527 | 0 | 0 |
+| With more changes of the back kernels and a new forward kernel | 05c5302 | 1 | 490 | 31 | 0 |
+| With more changes of the back kernels and a new forward kernel | 05c5302 | 2 | 521 | 0 | 0 |
+| The branch before the second review | 862ba8c | 2 | 527 | 0 | 0 |
+| The last version, after the second review | 6310a78 | 2 | 593 | 0 | 0 |
 
 Every skipped test needs two GPUs.  mbirtorch compares each Triton kernel with its torch code before the first use.  All
 six kernels pass this check on the MI210.
 
-**The two failed tests did not allow for rounding.**  They compare the back kernel with the torch code for 300 and 600
+**The two failed tests allowed too little rounding.**  They compare the back kernel with the torch code for 300 and 600
 detector rows.  Both compute the position of a slice on the detector as a float32 number, and they round it in different
 ways.  The results then differ by up to 4.0e-5, and the tests allowed 1e-5.  The torch code itself differs from a
 float64 computation by 3.5e-5.  The tests now allow 1e-4, as the test of multi-axis parallel beam does.
 
 ## Reconstructions
 
-This table gives the times of the last version in seconds.  "Before the last changes" means commit 83730f1.  All three
-versions of one geometry ran in the same job.  `recon` is the nightly's VCD test, and `iteration` is one iteration with
-128 subsets.
+This table gives the times of three versions in seconds.  All versions of one geometry ran in the same job.  `recon` is
+the nightly's VCD test, and `iteration` is one iteration with 128 subsets.
 
-| Geometry | Test | Today | Before the last changes | Relative to today | Last version | Relative to today | Relative to the version before |
+| Geometry | Test | Today | Commit 83730f1 | Relative to today | Commit 05c5302 | Relative to today | Relative to commit 83730f1 |
 |---|---|---|---|---|---|---|---|
 | Cone beam | `iteration` | 56.82 | 24.47 | 43% | 20.99 | 37% | 86% |
 | Cone beam | `recon` | 263.51 | 94.66 | 36% | 78.02 | 30% | 82% |
@@ -124,8 +99,8 @@ versions of one geometry ran in the same job.  `recon` is the nightly's VCD test
 | Ordinary parallel beam | `recon` | 60.02 | 49.00 | 82% | 37.60 | 63% | 77% |
 
 - **The branch saves more time on the MI210 than on an H100 in cone beam and multi-axis parallel beam.**  On an H100,
-  the nightly's VCD test takes 55% and 53% of today's time.  The memory of the MI210 is slower, and it limits today's
-  kernels.
+  the nightly's VCD test takes 55% and 53% of today's time.  The memory of the MI210 is slower, and today's kernels
+  spend most of their time on it.
 - **In ordinary parallel beam, the savings are about the same on both GPUs.**  The nightly's VCD test takes 64% of
   today's time on an H100.
 - **The volumes of the VCD test agree with today's to within rounding.**  The largest difference is 1.9e-5 of the
@@ -134,8 +109,8 @@ versions of one geometry ran in the same job.  `recon` is the nightly's VCD test
   instead of 138 s in cone beam (31%).  In multi-axis parallel beam, it takes 38.9 s instead of 115 s (34%).  In
   ordinary parallel beam, it takes 20.2 s instead of 29.7 s (68%).
 
-The next table shows what the changes of this page save.  Its times come from the jobs 48445457 and 48445459, and the
-last column gives commit 83730f1 relative to today on an H100.
+The next table shows what the changes of this page save.  Its times come from the jobs 48445457, 48445458, and
+48445459.  The last column gives commit 83730f1 relative to today on an H100.
 
 | Geometry | Test | Today | Commit 80f6144 | Relative to today | Commit 83730f1 | Relative to today | The same on an H100 |
 |---|---|---|---|---|---|---|---|
@@ -149,15 +124,15 @@ last column gives commit 83730f1 relative to today on an H100.
 | Ordinary parallel beam | The nightly's VCD test, with weights | 59.4 | 46.4 | 78% | 46.4 | 78% | 81% |
 | Ordinary parallel beam | The nightly's VCD test, without weights | 57.9 | 45.0 | 78% | 45.0 | 78% | 80% |
 
-**In ordinary parallel beam, the changes of this page do nothing.**  Its kernels at commit 83730f1 are those of commit
-80f6144.
+**The commits up to 83730f1 do not change the kernels of ordinary parallel beam.**  Small differences between the two
+versions are differences between runs.
 
 ## Other sizes
 
 This table gives the times on one MI210 in milliseconds for two smaller sizes of the nightly.  They have 512 x 448 x 384
 and 200 x 208 x 160 views, rows, and channels.
 
-| Geometry | Test | Today | Before the last changes | Relative to today | Last version | Relative to today | Relative to the version before |
+| Geometry | Test | Today | Commit 83730f1 | Relative to today | Commit 05c5302 | Relative to today | Relative to commit 83730f1 |
 |---|---|---|---|---|---|---|---|
 | Cone beam, 512 views | `back_all` | 777.2 | 310.6 | 40% | 248.0 | 32% | 80% |
 | Cone beam, 512 views | `forward_all` | 1,929 | 324.7 | 17% | 324.5 | 17% | 100% |
@@ -193,7 +168,7 @@ and 200 x 208 x 160 views, rows, and channels.
 ## Detectors with few rows
 
 **With commit 05c5302, some tests with few detector rows were slower than today.**  On the MI210, each program of the
-forward kernels for cone beam and multi-axis parallel beam computed 128 rows, also if the detector has only 16 rows.
+forward kernels for cone beam and multi-axis parallel beam computed 128 rows, even if the detector had only 16 rows.
 With 16 rows, one iteration with 128 subsets took 28% longer than today in cone beam and 35% longer in multi-axis
 parallel beam.  In multi-axis parallel beam, the nightly's VCD test took 51% longer.
 
@@ -205,7 +180,7 @@ The next table compares this commit with commit 05c5302 and with today's version
 channels.  VCD keeps the usual order in these cases (Section 8 of the plan).  The times are in milliseconds.
 `time_parallel_kernels.md` describes the same test for ordinary parallel beam.
 
-| GPU | Geometry | Rows | Test | Today | Commit 05c5302 | Last version | Relative to today | Relative to commit 05c5302 |
+| GPU | Geometry | Rows | Test | Today | Commit 05c5302 | Commit 862ba8c | Relative to today | Relative to commit 05c5302 |
 |---|---|---|---|---|---|---|---|---|
 | H100 | Cone beam | 16 | Forward projection of all pixels | 347 | 326 | 226 | 65% | 69% |
 | H100 | Cone beam | 16 | One iteration with 128 subsets | 1,644 | 1,736 | 1,638 | 100% | 94% |
@@ -229,8 +204,10 @@ channels.  VCD keeps the usual order in these cases (Section 8 of the plan).  Th
 | MI210 | Multi-axis parallel beam | 64 | One iteration with 128 subsets | 3,252 | 3,089 | 2,560 | 79% | 83% |
 | MI210 | Multi-axis parallel beam | 64 | The nightly's VCD test | 10,355 | 8,068 | 5,964 | 58% | 74% |
 
-- **With the last version, no test in this table takes more than 1% longer than today.**  On the MI210, the nightly's
-  VCD test takes 38% to 40% of today's time in cone beam and 58% to 66% in multi-axis parallel beam.
+- **With commit d18f4a7, no test in this table takes more than 1% longer than today.**  A later job repeated the test of
+  cone beam with 16 rows on an H100.  One iteration then took 6% longer than today (`time_final_version.md`).  On the
+  MI210, the nightly's VCD test takes 38% to 40% of today's time in cone beam and 58% to 66% in multi-axis parallel
+  beam.
 - **One iteration with 128 subsets gains less, because the kernels take a smaller part of its time.**  It takes 61% to
   78% of today's time in cone beam and 79% to 101% in multi-axis parallel beam.
 - **The smaller programs also help with 64 rows.**  With commit 05c5302, half of the rows of each program were outside
@@ -240,11 +217,11 @@ channels.  VCD keeps the usual order in these cases (Section 8 of the plan).  Th
 
 ## Versions of the back kernel
 
-**The memory limited the back kernel on the MI210.**  At commit 80f6144, the kernel needed fewer instructions than
-today's kernel, but its time was hardly shorter.  In Triton's arrangement of the threads, each thread computes 4
-adjacent slices.  One load instruction of a warp reads 64 values at once, and these values are then in about 20 cache
-lines of the L1 cache.  On an H100, one load instruction reads 32 values from about 6 cache lines, and each line is
-twice as long.
+**On the MI210, the back kernel spent most of its time on reads from the memory.**  At commit 80f6144, the kernel needed
+fewer instructions than today's kernel, but its time was hardly shorter.  In Triton's arrangement of the threads, each
+thread computes 4 adjacent slices.  One read of a warp gets 64 values at once, and these values are then in about 20
+cache lines of the L1 cache.  On an H100, one read gets 32 values from about 6 cache lines, and each line is twice as
+long.
 
 A calculation supports this explanation.  The L1 cache of the MI210 holds only 16 KB, so most cache lines come from the
 L2 cache.  The kernel reads 2.8 cache lines for each voxel and view.  At the highest bandwidth of the L2 cache, this
@@ -255,15 +232,14 @@ another way, and their volumes are identical.
 
 - **Other blocks.**  A program computes a block of pixel columns and slices with several warps.  These versions change
   the size of the block or the number of warps.
-- **Adjacent slices.**  In these versions, the 64 threads of a warp compute 64 adjacent slices.  One load instruction
-  then reads about 5 cache lines instead of 20.  On an H100, the 32 threads of a warp compute 32 adjacent slices.
+- **Adjacent slices.**  In these versions, the 64 threads of a warp compute 64 adjacent slices.  One read then needs
+  about 5 cache lines instead of 20.  On an H100, the 32 threads of a warp compute 32 adjacent slices.
 - **Without masks.**  The kernel of commit 80f6144 reads the sinogram with a mask, so that a voxel outside the volume
   reads no value.  The mask is not necessary.  The kernel limits every index to the detector and the rows of zeros
   around it, so each read stays inside the sinogram.
 - **Rows together.**  These versions read the three detector rows of one channel before they go to the next channel.
   The other versions read the three channels of one row first.
-- **C++.**  These are the shared-memory kernels of `time_back_kernels.md`.  The same source compiles as CUDA C++ and as
-  HIP.
+- **C++.**  These are the C++ kernels of `time_back_kernels.md`.
 
 This table gives the time of the kernel alone on the MI210, in seconds.
 
@@ -312,18 +288,19 @@ This table gives the same times on an H100.
 | Adjacent slices without masks | 8 x 512 | 8 | 2.42 | 53% | 2.26 | 51% |
 
 - **The same version is the fastest Triton version on both GPUs.**
-- **The gain is smaller on the H100, because its memory does not limit the kernel of commit 80f6144.**  The new kernel
-  needs about a quarter fewer instructions, and it takes about a quarter less time.
+- **The gain is smaller on the H100, because the kernel of commit 80f6144 spends less of its time on the memory
+  there.**  The new kernel needs about a quarter fewer instructions, and it takes about a quarter less time.
 
 For other numbers of slices, other blocks are the best.  `time_block_sizes.md` describes these tests.
 
 ## Versions of the forward kernel
 
 **Triton compiles an atomic addition to a loop for the MI210.**  Several programs add to the same detector value at the
-same time, so forward projection needs atomic additions.  The loop reads the value, adds to it, and writes the sum only
-if no other program has changed the value.  The MI210 also has an instruction that adds in one step.  Triton does not
-use it, because it gives wrong results in one kind of memory.  This kind is memory that the GPU and the CPU can use at
-the same time.  PyTorch stores its tensors in HIP's normal GPU memory, which is not of this kind.
+same time, so forward projection needs atomic additions.  The loop reads the value and adds to it.  It writes the sum if
+no other program has changed the value since the read.  Otherwise, it starts again.  The MI210 also has an instruction
+that adds in one step.  Triton does not use it, because it gives wrong results in one kind of memory.  This kind is
+memory that the GPU and the CPU can use at the same time.  PyTorch stores its tensors in HIP's normal GPU memory, which
+is not of this kind.
 
 We tested two ways to use the instruction in cone beam.  In the first one, the test function `use_add_instruction`
 changes the code that Triton generates.  In the second one, the kernel itself contains the instruction as assembly code
@@ -351,19 +328,19 @@ includes the sorting.
   its threads has a value to add.  The branch does not use this version, because its code is longer.
 - **An H100 does not need this change.**  Triton already compiles the atomic addition to one instruction for it.
 
-**With assembly code, every thread adds its value, also if several threads hold the same value.**  This happens in a
-program with more threads than values.  mbirtorch had such programs for detectors with few rows, and our first test (job
-48443702) failed for this reason.  mbirtorch compares each kernel with its torch code before the first use, and this
-check found the error.  In commit bf8740e, each program on the MI210 therefore computes 128 rows.  Commit d18f4a7 has a
-better solution, which the section "Detectors with few rows" describes.
+**With assembly code, every thread adds its value, even if several threads hold the same value.**  The sum is then too
+large.  This happens in a program with more threads than values.  mbirtorch had such programs for detectors with few
+rows, and our first test (job 48443702) failed for this reason.  mbirtorch compares each kernel with its torch code
+before the first use, and this check found the error.  In commit bf8740e, each program on the MI210 therefore computes
+128 rows.  Commit d18f4a7 has a better solution, which the section "Detectors with few rows" describes.
 
 **In ordinary parallel beam, the instruction saves no time.**  The forward kernel sorts the pixels by channel, so it
-needed only few atomic additions.  With commit bf8740e, the forward kernel took 4.81 s for one iteration with 128
+needed only a few atomic additions.  With commit bf8740e, the forward kernel took 4.81 s for one iteration with 128
 subsets, and before this commit it took 4.52 s.  In the nightly's VCD test, both versions took about the same time.
-Commit 83730f1 therefore removes the instruction from this kernel.  The last version of the branch has another forward
-kernel for ordinary parallel beam, which needs no atomic additions (`time_parallel_kernels.md`).
+Commit 83730f1 therefore removes the instruction from this kernel.  Since commit 04f6ff8, ordinary parallel beam has
+another forward kernel, which needs no atomic additions (`time_parallel_kernels.md`).
 
-## The HIP kernels
+## The C++ kernels
 
 **We wrote these kernels for an H100, so we adapted their settings to the MI210.**  A program of these kernels stores
 values in shared memory, which is on the GPU chip.  The MI210 has less shared memory than an H100, so it can run fewer
@@ -390,25 +367,79 @@ pixels.
 
 This table compares reconstructions with these kernels to commit 83730f1 in the same jobs.  The times are in seconds.
 
-| Test | Today | Commit 83730f1 | Relative to today | HIP kernels | Relative to today | Relative to commit 83730f1 |
+| Test | Today | Commit 83730f1 | Relative to today | C++ kernels | Relative to today | Relative to commit 83730f1 |
 |---|---|---|---|---|---|---|
 | One iteration with 128 subsets | 56.9 | 24.5 | 43% | 16.9 | 30% | 69% |
 | The nightly's VCD test, with weights | 263.1 | 90.8 | 35% | 57.9 | 22% | 64% |
 | The nightly's VCD test, without weights | 263.1 | 89.2 | 34% | 56.4 | 21% | 63% |
 
-**The last version of the branch is closer to the HIP kernels.**  The nightly's VCD test takes 78.0 s with it, and the
-HIP kernels take 74% of this time.  In one iteration with 128 subsets, they take 81%.  These times come from different
-jobs, so the percentages are uncertain by a few percent.
+**Commit 05c5302 is closer to the C++ kernels.**  The nightly's VCD test takes 78.0 s with it, and the C++ kernels take
+74% of this time.  In one iteration with 128 subsets, they take 81%.  These times come from different jobs, so the
+percentages are uncertain by a few percent.
 
-**The HIP kernels cannot compute the diagonal of the Hessian.**  The Triton kernel of the branch computes it in these
-tests.  The VCD test back projects all pixels 5 times in total, and the diagonal is one of these times.
+**The C++ kernels cannot compute the diagonal of the Hessian.**  The Triton kernel of the branch computes it in these
+tests.  The VCD test back projects all pixels 5 times.  One of these back projections computes the diagonal.
 
 **The volumes of the VCD test differ by up to 2.2e-3 of the largest value, and rounding can explain this.**  The volumes
-of the Triton versions differ much less, because their back projections are identical.  The back projections of the HIP
+of the Triton versions differ much less, because their back projections are identical.  The back projections of the C++
 kernels differ by up to 2.4e-6, and their forward projections differ by up to 2.4e-5.  VCD enlarges the differences of
 the back projections much more.  The script `growth_of_rounding.py` shows this for a small case on the CPU with a random
 sinogram, as in the nightly.  Random changes of 2.4e-6 in all back projections change the volume by 6.3e-3.  Random
 changes of 1.8e-5 in all forward projections change it by only 1.9e-4.
+
+## More than 16 million pixel columns
+
+**On an AMD GPU, the versions of the branch up to commit 862ba8c computed wrong forward projections of very large
+volumes.**  In cone beam, the error occurred with 16.8 million or more pixel columns in one projection.  In multi-axis
+parallel beam, it occurred with 33.5 million or more.  Almost all values of the projection were then zero, and no error
+message appeared.
+
+**The kernels started too many threads in one dimension.**  HIP is the library that starts kernels on AMD GPUs.  It
+supports fewer than 2^32 threads in one dimension of a launch.  Forward change 4 of `changes.md` puts the programs for
+4 views into the same dimension.  The kernels therefore reached this number with a quarter of the pixel columns that
+today's version can project.
+
+**A reconstruction needs a very large detector for so many pixel columns.**  At the default voxel size, a volume has
+16.8 million pixel columns if the detector has about 4,600 channels.  A reconstruction on one GPU then projects all of
+them at once when it starts.  On several GPUs, one projection has at most 32,768 pixel columns, so the error could not
+occur.
+
+**Commit 0d70128 corrects the error.**  For so many pixel columns, it puts only one view into this dimension, as today's
+version does.  The table shows projections of a sinogram with few rows and views.  The difference is relative to the
+largest value of today's projection.
+
+| Geometry | Pixel columns | Difference of commit 862ba8c | Difference of the last version | Kernel time of the last version, relative to today |
+|---|---|---|---|---|
+| Cone beam | 16.9 million | 0.97 | 7.2e-7 | 73% |
+| Multi-axis parallel beam | 33.8 million | 1.0 | 8.5e-7 | 68% |
+
+On an H100, commit 862ba8c computed the same projection correctly (job 21559594).
+
+**Today's version probably has the same error with 4 times as many pixel columns.**  In cone beam, its limit is 67
+million.  We derived this number from the code and did not test it.
+
+## A crash with ROCm's profiler library
+
+**On the MI210, some of our timing tests crashed at first.**  These tests projected 128 subsets in ordinary parallel
+beam with new kernels.  The errors were in host memory, and they differed from run to run.  The script
+`find_crash_on_amd.py` repeats the parts of a projection and changes one thing at a time.  Its tests show that the crash
+needs three things:
+
+- PyTorch has loaded ROCm's profiler library.  It does this in every process, even if no profiler runs.
+- The process records CUDA events.  Our tests use them to measure the time of each kernel.
+- The process starts other work while a kernel still runs.
+
+The new kernels are not the cause.  The back kernel of commit 83730f1 crashed in the same way.
+
+**The environment variable `ROCPROFILER_REGISTER_ENABLED=0` prevents the crash.**  PyTorch then does not load this
+library.  From job 48449214 on, our jobs on the MI210 set this variable, except for the two jobs named below.  The
+sorting of the pixel columns is also faster without the library, so the times of these jobs can be slightly shorter than
+those of earlier jobs.  Users do not set this variable, and we did not measure its effect on a whole reconstruction.
+
+**mbirtorch itself did not crash.**  It records such events when a reconstruction runs on several GPUs.  We therefore
+ran mbirtorch's tests and the nightly's VCD test on two MI210s with the library (jobs 48449216 and 48449598), and all of
+them finished.  The errors differed from run to run, so these two jobs do not prove that a crash is impossible.  If a
+user reports such a crash, we recommend trying the variable first.
 
 ## How to run it
 
@@ -456,3 +487,37 @@ This command submits the job for the H100 on gautschi:
 sbatch mbirtorch_plans/plans/faster_projections/experiments/run_on_gautschi.sh \
     final_cone_back_blocks final_multiaxis_back_masks shared_memory_in_vcd
 ```
+
+These jobs ran the tests:
+
+| Job | GPU | Content |
+|---|---|---|
+| 48440038 | MI210 | mbirtorch's test suite with the first two versions |
+| 48440039 | MI210 | Single projections of the first two versions |
+| 48440040 | MI210 | Reconstructions of the first two versions in cone beam |
+| 48441295 | MI210 | Versions of the back kernel |
+| 48442189 | MI210 | Versions that read the rows of one channel together |
+| 48441623 | MI210 | The forward kernel with the GPU's own add instruction |
+| 48443968, 48444212 | MI210 | The forward kernel with the same instruction as assembly code |
+| 48441296 | MI210 | The C++ kernels with the settings for an H100 |
+| 48444638 | MI210 | The C++ kernels with other settings |
+| 48442997 | MI210 | Reconstructions with test versions of both changes and with the C++ kernels |
+| 48444696 | MI210 | mbirtorch's test suite and ordinary parallel beam with commit bf8740e |
+| 48445457 | MI210 | mbirtorch's test suite with commit 83730f1, and reconstructions of the first three versions in cone beam |
+| 48445459 | MI210 | Reconstructions of the first three versions in both parallel beam geometries |
+| 48445458 | MI210 | Reconstructions with commit 83730f1 and with the fastest C++ kernels |
+| 48449216 | two MI210s | mbirtorch's test suite with commit 83730f1 |
+| 48449598 | two MI210s | The nightly's VCD test in cone beam and ordinary parallel beam with commit 83730f1 |
+| 48467506 | MI210 | mbirtorch's test suite with commit 05c5302, and ordinary parallel beam at several sizes |
+| 48467507 | two MI210s | mbirtorch's test suite and the nightly's VCD test in all geometries, with commit 05c5302 |
+| 48467508 | MI210 | Cone beam at several sizes with commit 05c5302 |
+| 48467509 | MI210 | Multi-axis parallel beam at several sizes with commit 05c5302 |
+| 48470446 | MI210 | Cone beam and multi-axis parallel beam with 16, 32, and 64 detector rows, with commit d18f4a7 |
+| 48471178 | two MI210s | mbirtorch's test suite with commit 862ba8c, and ordinary parallel beam with 16 to 1008 detector rows |
+| 48481026 | MI210 | Forward projections of 16.9 and 33.8 million pixel columns with commit 862ba8c |
+| 21461076 | H100 | Versions of the back kernel |
+
+`time_final_version.md` lists the jobs with commit 6310a78, and `time_block_sizes.md` lists the jobs that compare the
+sizes of the programs.
+
+The files are in `results/`.  Each file name starts with the GPU and the number of the job.
