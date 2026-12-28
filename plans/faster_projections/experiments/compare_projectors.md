@@ -5,7 +5,7 @@ and for several settings of each geometry?
 
 **Answer.** Yes.  In all settings, the largest difference is 1.9e-4 of the largest value.  This is the size of the
 rounding errors: both versions differ from double precision by about as much.  The new Triton kernels differ from those
-of 0.2.1 by at most 2.4e-5 on an H100, and their back projections are almost always identical.
+of 0.2.1 by at most 2.4e-5 on an H100 and 3.9e-5 on an MI210.  Their back projections are almost always identical.
 
 ## Method
 
@@ -37,7 +37,7 @@ rows, channels.
 | | | cone | 1.8e-6 | 0 | 0 |
 | | | multi-axis | 1.6e-6 | 0 | 0 |
 | Triton kernels, MI210 | 32 x 400 x 160 | parallel | 6.2e-7 | 0 | 0 |
-| | | cone, 7 of 12 settings | 2.8e-5 | 0 | 0 |
+| | | cone | 3.9e-5 | 1.1e-7 | 8.5e-8 |
 | | | multi-axis | 2.4e-5 | 0 | 0 |
 | Triton kernels, MI210 | 8 x 24 x 32 | parallel | 2.4e-7 | 0 | 0 |
 | | | cone | 2.3e-6 | 9.6e-8 | 6.9e-8 |
@@ -103,27 +103,26 @@ so mbirtorch does not reconstruct it by default.
 
 ## Runs that did not finish on the MI210
 
-**Five cone beam settings have no result for the kernels with 32 x 400 x 160:** "default", "offsets", "pitches",
-"aspects", and "large voxels".  The script stopped their processes after 4 minutes.
+**In the second job on Negishi, five cone beam settings stopped at the time limit of 4 minutes.**  A third job repeated
+only these settings: "default", "offsets", "pitches", "aspects", and "large voxels".  All of them finished within 42 s, and
+the table contains their results.
 
-**The likely cause is the time to load PyTorch, and not a kernel.**  The Python environment is on a file system that all
-nodes share.  A node must first read about 1 GB of libraries from there, and it then keeps them in its memory.  The five
-settings were the first ones of the job, so their ten processes started at once and all read these files.  These
-observations support this cause:
+**The kernels were therefore not the cause.  The likely cause is the time to load PyTorch.**  The Python environment is on
+a file system that all nodes share.  A node must first read about 1 GB of libraries from there, and it then keeps them in
+its memory.  The five settings were the first ones of the job, so their ten processes started at once and all read these
+files.
 
-- On a login node, the first import of torch took 63 s, with 4 s of computation.  The second import took 2.7 s.
-- In the first job on the same node, Triton compiled its first kernel 146 s after the start of the job.  Later in that
-  job, processes compiled their first kernels after 7 s.
-- The comparison took 268 s.  This is the time limit of 240 s plus 28 s for the other 14 processes.  Therefore, all ten
-  first processes were probably stopped, those of `greg_dev` as well as those of 0.2.1.
-- "slice offset", "curved detector", and "helical" use the same programs as "default", and they finished.  During this
-  comparison, Triton wrote no new kernel into its cache, so the job had no kernel left to compile.
+- In the third job, one process needed 65 s to import torch and Triton, with 4 s of computation.  The job did this before
+  it started the comparison.
+- The comparison in the second job took 268 s.  This is the time limit of 240 s plus 28 s for the other 14 processes.
+  Therefore, all ten first processes were probably stopped, those of `greg_dev` as well as those of 0.2.1.
+- In both jobs, Triton wrote no new kernel into its cache during these comparisons.  All kernels were already compiled.
 
-No experiment has confirmed this yet.  The job script now imports torch once before the first comparison.  With
-`--time-limit`, the Python script also prints the function in which a stopped process waits.
+The job script now imports torch once before the first comparison.  With `--time-limit`, the Python script also prints the
+function in which a stopped process waits.
 
-In the torch functions, the setting "all" of cone beam has no result either.  The script stopped the process of 0.2.1
-after 4 minutes.  On an H100, this setting finished.
+In the torch functions, the setting "all" of cone beam has no result on the MI210.  The script stopped the process of
+0.2.1 after 4 minutes.  On an H100, this setting finished.
 
 ## Adjoint errors
 
@@ -191,3 +190,4 @@ describe how to submit it.  These jobs ran on 2026-12-28:
 | gautschi | H100 | 21616623 | Kernels for cone beam and multi-axis parallel beam |
 | Negishi | MI210 | 48514565 | Kernels and torch functions for parallel beam |
 | Negishi | MI210 | 48516500 | Kernels for cone beam and multi-axis parallel beam, and the other torch functions |
+| Negishi | MI210 | 48521137 | Kernels for the five cone beam settings that the job before did not finish |
