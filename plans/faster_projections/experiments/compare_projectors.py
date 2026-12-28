@@ -8,7 +8,7 @@ Usage: python compare_projectors.py <checkout of 0.2.1> <checkout of the new ver
     --kernels-on-cpu            Also run the Triton kernels of the new version on the CPU, in Triton's interpreter.
     --times N                   Also time N more runs of each projection, and print the smallest times.  Use one job.
 
-Every setting changes one part of the geometry, and the setting "all" changes everything at once.  For each setting,
+Most settings change one part of the geometry, and the setting "all" changes everything at once.  For each setting,
 the script projects random voxel values and a random sinogram.  It uses half of the pixels, in random order.  It also
 runs the back projection with squared weights, which mbirtorch uses for the diagonal of the Hessian.
 
@@ -63,6 +63,8 @@ SETTINGS = {
         'helical': {'helical': True},
         'wide cone': {'wide': True},
         'few rows': {'rows': 5},
+        'all but wide cone': {**OFFSETS, **PITCHES, **ASPECTS, **SLICE_OFFSET, 'delta_voxel': 0.7, 'curved': True,
+                              'helical': True},
         'all': {**OFFSETS, **PITCHES, **ASPECTS, **SLICE_OFFSET, 'delta_voxel': 0.7, 'curved': True, 'helical': True,
                 'wide': True}},
     'multiaxis': {
@@ -87,6 +89,14 @@ SETTINGS = {
         'few rows': {'rows': 5},
         'all': {**OFFSETS, **PITCHES, **ASPECTS, 'delta_voxel': 0.7, 'wide': True}},
 }
+# In this setting, the footprint of a pixel covers about 1000 detector pixels, which takes too long in the interpreter.
+TOO_SLOW_IN_THE_INTERPRETER = ('cone', 'all')
+
+
+def settings_of(geometry, functions):
+    """This function returns the names of the settings that run with these functions."""
+    return [name for name in SETTINGS[geometry]
+            if functions != 'interpreter' or (geometry, name) != TOO_SLOW_IN_THE_INTERPRETER]
 
 
 def make_model(geometry, size, device, rows=None, curved=False, helical=False, wide=False, steep=False, **params):
@@ -296,7 +306,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         workers = {}
         for _, geometry, *functions in comparisons:
-            for setting in SETTINGS[geometry]:
+            for setting in settings_of(geometry, functions[1]):
                 for checkout, name in zip((args.old, args.new), functions):
                     key = checkout, name, geometry, setting
                     if key not in workers:
@@ -304,7 +314,7 @@ def main():
         for title, geometry, old_functions, new_functions in comparisons:
             results = {setting: (workers[args.old, old_functions, geometry, setting].result(),
                                  workers[args.new, new_functions, geometry, setting].result())
-                       for setting in SETTINGS[geometry]}
+                       for setting in settings_of(geometry, new_functions)}
             print_comparison(f'{geometry}, {title}, {args.device}, {"x".join(map(str, args.size))}', results)
 
 
