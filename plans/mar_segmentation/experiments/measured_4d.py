@@ -22,12 +22,20 @@ the weights.  Every arm uses transmission-root weights unless its name starts wi
     weights_otsu_<g>   the measured sinogram with the weights of gen_weights_mar for gamma = <g>.
                        The metal rays come from Otsu's mask of each frame of the no_mar arm.
     weights_fixed_<g>  the same, with the metal mask of fixed_masks.
+    both_fixed_<g>     the sinogram of the arm fixed with the weights of the arm weights_fixed_<g>.
 
 A measured scan has no true image, so the script leaves out every HELD_OUT_STEP-th view.  Each arm
-then predicts these views, and the script compares the prediction with the measurement on the rays
-that miss the metal.  These rays have little beam hardening, so an error there comes from
-artifacts, from motion within the frame, or from noise.  The rays that miss the metal are the same
-for all arms.  They come from the metal mask of fixed_masks.
+then predicts these views, and the script compares the prediction with the measurement.  It uses two
+measures, and the rays of each measure are the same for all arms:
+
+    rays that miss the metal   These rays have little beam hardening, so an error there comes from
+                               artifacts, from motion within the frame, or from noise.  This
+                               measure does not see the voxels that lie behind metal in almost all
+                               views.
+    rays through the metal     The measured value of such a ray is a smooth function of its plastic
+                               and metal attenuation.  The script fits this function to each arm.
+                               The rest of the error comes from a wrong metal shape or from wrong
+                               values of the voxels behind the metal.
 """
 import argparse
 import json
@@ -58,6 +66,7 @@ HELD_OUT_STEP = 8            # One view in eight is held out.
 OBJECT_RAY = 0.05            # A ray with a larger attenuation meets the object.
 NEAR_METAL_MM = 1.5          # The width of the band of rays next to the metal, at the isocenter.
 SMOOTHING_PIXELS = 5         # The width of the average that reduces the noise of the residual.
+BLOCKED_SHARE = 0.1          # A voxel is blocked if a smaller share of its rays misses the metal.
 
 HISTOGRAM_STEP = 0.0025      # The bin width of the value histogram, in 1/mm.
 QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
@@ -240,11 +249,20 @@ def fill_held_out(sino, held_out):
     return filled
 
 
+def fit_hardening(plastic_part, metal_part, measured):
+    """This function fits the measured attenuation of rays through metal by a polynomial in their
+    plastic and metal attenuation.  It returns the fitted attenuation of each ray."""
+    p, m = plastic_part.astype(np.float64), metal_part.astype(np.float64)
+    terms = np.stack([p, m, m ** 2, m ** 3, p * m, p * m ** 2], axis=1)
+    coefficients = np.linalg.lstsq(terms.T @ terms, terms.T @ measured, rcond=None)[0]
+    return terms @ coefficients
+
+
 class HeldOutRays:
     """The measured rays of the held-out views, and the classes of rays that the measures use."""
 
     def __init__(self, case, held_out, metal):
-        self.case = case
+        self.case, self.metal = case, metal
         self.views, self.measured, self.classes = {}, {}, {}
         near = NEAR_METAL_MM / case.voxel_mm
         # The first and last frames have a neighbor on one side only, so they are left out.
@@ -275,11 +293,13 @@ class HeldOutRays:
 
     def measure(self, recon):
         """This function returns the errors of a reconstruction at the held-out rays, in percent of
-        the mean attenuation of the rays that miss the metal.  It also returns the predicted over
-        the measured attenuation at the rays that meet the metal."""
-        squares, scale, metal_sums = {}, [], np.zeros(2)
+        the mean attenuation of the class of rays.  It also returns the predicted over the measured
+        attenuation at the rays that meet the metal."""
+        squares, scale, metal_rays = {}, [], []
         for t, views in self.views.items():
-            predicted = self.case.project(t, recon[t])[views]
+            metal_part = self.case.project(t, np.where(self.metal[t], recon[t], 0))[views]
+            plastic_part = self.case.project(t, np.where(self.metal[t], 0, recon[t]))[views]
+            predicted = metal_part + plastic_part
             residual, classes = predicted - self.measured[t], self.classes[t]
             scale.append((self.measured[t][classes['free']].sum(dtype=np.float64),
                           classes['free'].sum()))
@@ -289,8 +309,8 @@ class HeldOutRays:
                     (np.square(residual[rays], dtype=np.float64).sum(), rays.sum()))
                 smooth = np.square(self.smooth(residual, rays), dtype=np.float64)
                 squares.setdefault(name + '_smooth', []).append((smooth.sum(), rays.sum()))
-            metal_sums += [predicted[classes['metal']].sum(dtype=np.float64),
-                           self.measured[t][classes['metal']].sum(dtype=np.float64)]
+            metal_rays.append([a[classes['metal']]
+                               for a in (plastic_part, metal_part, self.measured[t])])
         total, count = np.sum(scale, axis=0)
         percent = 100 * count / total
         out = {k: float(percent * np.sqrt(np.sum(v, axis=0)[0] / max(np.sum(v, axis=0)[1], 1)))
@@ -298,7 +318,12 @@ class HeldOutRays:
         for name in ('free_smooth', 'near_smooth'):
             out[name + '_per_frame'] = [float(percent * np.sqrt(a / max(n, 1)))
                                         for a, n in squares[name]]
-        out['metal_rays_predicted_over_measured'] = float(metal_sums[0] / max(metal_sums[1], 1e-30))
+        plastic_part, metal_part, measured = [np.concatenate(a) for a in zip(*metal_rays)]
+        out['metal_rays_predicted_over_measured'] = float((plastic_part + metal_part).sum()
+                                                          / measured.sum())
+        out['metal_rays_fitted'] = 100 * (rms(measured - fit_hardening(plastic_part, metal_part,
+                                                                       measured))
+                                          / float(measured.mean()))
         return out
 
     def repeat_difference(self):
@@ -321,15 +346,17 @@ class HeldOutRays:
 
 
 def rays_without_metal(case, plastic, metal):
-    """This function returns, for each frame, the 5%, 25% and 50% quantiles over the plastic voxels
-    of the share of views in which the ray through the voxel misses the metal."""
-    out = []
+    """This function finds, for each plastic voxel, the share of the views in which the ray through
+    the voxel misses the metal.  It returns the median share of each frame, and the part of the
+    plastic voxels whose share is below BLOCKED_SHARE."""
+    out = dict(median_share=[], blocked_part=[])
     for t in range(1, len(case.slices) - 1):
         misses = (case.project(t, metal[t]) == 0).astype(np.float32)
         hits = np.asarray(case.projectors[t].back_project(misses))
         everything = np.asarray(case.projectors[t].back_project(np.ones_like(misses)))
         share = hits[plastic[t]] / everything[plastic[t]]
-        out.append([float(q) for q in np.quantile(share, (0.05, 0.25, 0.5))])
+        out['median_share'].append(float(np.median(share)))
+        out['blocked_part'].append(float(np.mean(share < BLOCKED_SHARE)))
     return out
 
 
@@ -386,17 +413,18 @@ def compare_arms(case, plastic_value, arms, save_stem=None):
 
     report('no_mar', no_mar, info)
     for arm in arms:
-        frames, weights = case.in_frames(sino), root
         if arm == 'no_mar':
             continue
-        elif arm == 'otsu':
+        frames, weights = case.in_frames(sino), root
+        kind, _, rest = arm.partition('_')
+        if kind == 'otsu':
             frames = correct_with_masks(case, sino, no_mar, otsu_plastic, otsu_metal)
-        elif arm == 'fixed':
+        elif kind in ('fixed', 'both'):
             frames = correct_with_masks(case, sino, no_mar, plastic, metal)
-        elif arm == 'weights_none':
+        if arm == 'weights_none':
             weights = mar_weights(case, sino, None, 0)
-        else:
-            _, mask_name, gamma = arm.split('_')
+        elif kind in ('weights', 'both'):
+            mask_name, gamma = rest.split('_')
             mask = {'otsu': otsu_metal, 'fixed': metal}[mask_name]
             weights = mar_weights(case, sino, mask, float(gamma))
         report(arm, *case.reconstruct(frames, weights, held_out))
