@@ -5,6 +5,7 @@ Usage: python compare_projectors.py <checkout of 0.2.1> <checkout of the new ver
     --device cpu|mps|cuda       The device of the projections.  The default is cpu.
     --size VIEWS ROWS CHANNELS  The size of the sinograms.
     --jobs N                    The number of processes that run at the same time.
+    --functions torch triton    The functions that run on a CUDA or AMD GPU.  The default is both.
     --kernels-on-cpu            Also run the Triton kernels of the new version on the CPU, in Triton's interpreter.
     --times N                   Also time N more runs of each projection, and print the smallest times.  Use one job.
 
@@ -284,6 +285,7 @@ def main():
     parser.add_argument('--size', type=int, nargs=3, default=list(SIZE))
     parser.add_argument('--jobs', type=int, default=1)
     parser.add_argument('--times', type=int, default=0)
+    parser.add_argument('--functions', nargs='+', choices=['torch', 'triton'], default=['torch', 'triton'])
     parser.add_argument('--kernels-on-cpu', action='store_true')
     parser.add_argument('--geometry', choices=list(SETTINGS))
     parser.add_argument('--setting')
@@ -297,9 +299,11 @@ def main():
     geometries = [args.geometry] if args.geometry else list(SETTINGS)
     with_kernels = [name for name in geometries if name != 'translation']
     # Each comparison consists of a title, a geometry, and the functions of the older and of the newer version.
-    comparisons = [('torch functions', name, 'torch', 'torch') for name in geometries]
-    if args.device.startswith('cuda'):
+    comparisons = []
+    if args.device.startswith('cuda') and 'triton' in args.functions:
         comparisons += [('Triton kernels', name, 'triton', 'triton') for name in with_kernels]
+    if 'torch' in args.functions:
+        comparisons += [('torch functions', name, 'torch', 'torch') for name in geometries]
     if args.kernels_on_cpu:
         comparisons += [('torch functions of the older version and Triton kernels of the new one', name, 'torch',
                          'interpreter') for name in with_kernels]
@@ -311,11 +315,19 @@ def main():
                     key = checkout, name, geometry, setting
                     if key not in workers:
                         workers[key] = pool.submit(start_worker, args, folder, *key)
+        failures = []
         for title, geometry, old_functions, new_functions in comparisons:
-            results = {setting: (workers[args.old, old_functions, geometry, setting].result(),
-                                 workers[args.new, new_functions, geometry, setting].result())
-                       for setting in settings_of(geometry, new_functions)}
-            print_comparison(f'{geometry}, {title}, {args.device}, {"x".join(map(str, args.size))}', results)
+            results = {}
+            for setting in settings_of(geometry, new_functions):
+                try:
+                    results[setting] = (workers[args.old, old_functions, geometry, setting].result(),
+                                        workers[args.new, new_functions, geometry, setting].result())
+                except RuntimeError as error:
+                    failures.append(str(error))
+            if results:
+                print_comparison(f'{geometry}, {title}, {args.device}, {"x".join(map(str, args.size))}', results)
+    if failures:
+        sys.exit('\n'.join(['These settings failed:', *failures]))
 
 
 if __name__ == '__main__':
