@@ -6,6 +6,7 @@ Usage: python compare_projectors.py <checkout of 0.2.1> <checkout of the new ver
     --size VIEWS ROWS CHANNELS  The size of the sinograms.
     --jobs N                    The number of processes that run at the same time.
     --kernels-on-cpu            Also run the Triton kernels of the new version on the CPU, in Triton's interpreter.
+    --times N                   Also time N more runs of each projection, and print the smallest times.  Use one job.
 
 Every setting changes one part of the geometry, and the setting "all" changes everything at once.  For each setting,
 the script projects random voxel values and a random sinogram.  It uses half of the pixels, in random order.  It also
@@ -22,6 +23,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 import numpy as np
 
@@ -129,6 +131,17 @@ def adjoint_error(values, projection, sinogram, back):
     return float(abs(difference) / (np.linalg.norm(projection) * np.linalg.norm(sinogram)))
 
 
+def time_of(project, device):
+    """This function returns the time of one projection in ms."""
+    import torch
+    synchronize = {'mps': torch.mps.synchronize, 'cuda': torch.cuda.synchronize}.get(device, lambda: None)
+    synchronize()
+    start = time.perf_counter()
+    project()
+    synchronize()
+    return 1000 * (time.perf_counter() - start)
+
+
 def run_worker(args):
     """This function computes the projections of one setting with one version, and it writes them into one file."""
     if args.worker == 'interpreter':
@@ -146,16 +159,19 @@ def run_worker(args):
     values = random.standard_normal((len(pixels), recon_shape[2]), dtype=np.float32)
     indices, sinogram_on_device, values_on_device = (
         torch.as_tensor(array, device=args.device) for array in (pixels, sinogram, values))
-    outputs = {
-        'forward': model.sparse_forward_project(values_on_device, indices),
-        'back': model.sparse_back_project(sinogram_on_device, indices),
-        'squared back': model.sparse_back_project(sinogram_on_device, indices, coeff_power=2)}
-    arrays = {key: value.detach().cpu().numpy() for key, value in outputs.items()}
+    projections = {
+        'forward': lambda: model.sparse_forward_project(values_on_device, indices),
+        'back': lambda: model.sparse_back_project(sinogram_on_device, indices),
+        'squared back': lambda: model.sparse_back_project(sinogram_on_device, indices, coeff_power=2)}
+    arrays, times = {}, {}
+    for name, project in projections.items():
+        arrays[name] = project().detach().cpu().numpy()
+        times[name] = [time_of(project, args.device) for _ in range(args.times)]
     np.savez(args.worker_output, **arrays)
     print(RESULT_MARK + json.dumps({
         'adjoint': adjoint_error(values, arrays['forward'], sinogram, arrays['back']),
         'functions': [function.__name__ for function in model._view_batch_bodies()],
-        'compile_errors': [str(error)[:300] for error in getattr(projectors, '_COMPILE_ERRORS', [])],
+        'compile_errors': dict(getattr(projectors, '_COMPILE_ERRORS', {})), 'times': times,
         'torch': torch.__version__, 'package': os.path.dirname(mbirtorch.__file__)}), flush=True)
 
 
@@ -203,7 +219,7 @@ def start_worker(args, folder, checkout, functions, geometry, setting):
     environment['MBIRTORCH_DISABLE_TRITON'] = '1' if functions == 'torch' else '0'
     command = [sys.executable, os.path.abspath(__file__), checkout, checkout, '--worker', functions,
                '--worker-output', output, '--geometry', geometry, '--setting', setting, '--device', args.device,
-               '--size', *map(str, args.size)]
+               '--size', *map(str, args.size), '--times', str(args.times)]
     # The current directory must not contain a folder named mbirtorch.
     done = subprocess.run(command, env=environment, cwd=folder, text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT)
@@ -221,7 +237,7 @@ def print_comparison(title, results):
     functions = [sorted({name for pair in results.values() for name in pair[i][1]['functions']}) for i in (0, 1)]
     print(f'\n{title}\n  older version: {", ".join(functions[0])}\n  new version: {", ".join(functions[1])}')
     print(f'  {"setting":18s}{"forward":>10s}{"back":>10s}{"squared":>10s}{"adjoint, old":>14s}{"new":>10s}')
-    rows, compile_errors = [], set()
+    rows, compile_errors = [], []
     for setting, ((old_path, old_result), (new_path, new_result)) in results.items():
         row = []
         with np.load(old_path) as old_arrays, np.load(new_path) as new_arrays:
@@ -231,11 +247,23 @@ def print_comparison(title, results):
                 assert np.abs(old).max() > 0, (setting, key)
                 row.append(np.abs(old - new).max() / np.abs(old).max())
         rows.append(row + [old_result['adjoint'], new_result['adjoint']])
-        compile_errors |= set(old_result['compile_errors'] + new_result['compile_errors'])
+        for version, result in (('older', old_result), ('new', new_result)):
+            compile_errors += [f'{setting}, {version} version, {function}: {" ".join(error.split())}'
+                               for function, error in result['compile_errors'].items()]
         torch_version = new_result['torch']
     for setting, row in zip([*results, 'largest'], rows + [np.max(rows, axis=0)]):
         print(f'  {setting:18s}{row[0]:10.1e}{row[1]:10.1e}{row[2]:10.1e}{row[3]:14.1e}{row[4]:10.1e}')
-    print(f'  torch {torch_version}; compile errors: {sorted(compile_errors) or "none"}', flush=True)
+    print(f'  torch {torch_version}; compile errors: {len(compile_errors) or "none"}')
+    print(''.join(f'    {error}\n' for error in compile_errors), end='')
+    if any(result['times']['forward'] for _, result in next(iter(results.values()))):
+        print(f'  {"smallest time in ms":22s}{"forward":>9s}{"new":>9s}{"back":>16s}{"new":>9s}')
+        for setting, ((_, old), (_, new)) in results.items():
+            line = ''
+            for name in ('forward', 'back'):
+                old_ms, new_ms = min(old['times'][name]), min(new['times'][name])
+                line += f'{old_ms:9.1f}{new_ms:9.1f} {100 * new_ms / old_ms:4.0f}%  '
+            print(f'  {setting:22s}{line}')
+    sys.stdout.flush()
 
 
 def main():
@@ -245,6 +273,7 @@ def main():
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--size', type=int, nargs=3, default=list(SIZE))
     parser.add_argument('--jobs', type=int, default=1)
+    parser.add_argument('--times', type=int, default=0)
     parser.add_argument('--kernels-on-cpu', action='store_true')
     parser.add_argument('--geometry', choices=list(SETTINGS))
     parser.add_argument('--setting')
