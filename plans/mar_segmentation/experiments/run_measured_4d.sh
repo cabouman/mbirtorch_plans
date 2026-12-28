@@ -21,11 +21,12 @@ conda activate mbirtorch_regression
 export PYTHONPATH=$ROOT/mbirtorch
 export TRITON_CACHE_DIR=$ROOT/triton_cache
 
+set -o pipefail
 nvidia-smi
 git -C $ROOT/mbirtorch log --oneline -1
 git -C $ROOT/mbirtorch_plans log --oneline -1
 cd $ROOT/mbirtorch_plans/plans/mar_segmentation/experiments
-python -u measured_4d.py "$@" | tee $ROOT/output_$SLURM_JOB_ID.txt
+python -u measured_4d.py "$@" | tee $ROOT/output_$SLURM_JOB_ID.txt || exit 1
 # The command arms ends with the name of its json file.
 JSON=$(sed -n 's/^wrote //p' $ROOT/output_$SLURM_JOB_ID.txt)
 if [[ $1 == arms && -n $JSON ]]; then
