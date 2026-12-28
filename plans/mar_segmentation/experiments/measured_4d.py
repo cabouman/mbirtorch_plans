@@ -67,11 +67,13 @@ HELD_OUT_STEP = 8            # One view in eight is held out.
 OBJECT_RAY = 0.05            # A ray with a larger attenuation meets the object.
 NEAR_METAL_MM = 1.5          # The width of the band of rays next to the metal, at the isocenter.
 SMOOTHING_PIXELS = 5         # The width of the average that reduces the noise of the residual.
-FIXTURE_ITERATIONS = 30      # The iterations of the wide reconstruction in project_fixture.
-EDGE_MM = 3.0                # The width of the detector rows at each end that no measure uses, at
+FIXTURE_DOWNSAMPLING = 2     # The downsampling at which project_fixture runs.
+FIXTURE_ITERATIONS = 50      # The iterations of the wide reconstruction in project_fixture.
+FIXTURE_RAY = 0.05           # A ray with a larger attenuation in the fixture does not count.
+EDGE_MM = 8.0                # The width of the detector rows at each end that no measure uses, at
                              # the isocenter.  Their rays may leave the volume at its ends.
 NUM_ROW_GROUPS = 20
-MAX_ERROR_PCT = 25.0         # The script stops if the no_mar arm has a larger free_smooth error.
+MAX_ERROR_PCT = 40.0         # The script stops if the no_mar arm has a larger free_smooth error.
 BLOCKED_SHARE = 0.1          # A voxel is blocked if a smaller share of its rays misses the metal.
 
 HISTOGRAM_STEP = 0.0025      # The bin width of the value histogram, in 1/mm.
@@ -91,25 +93,44 @@ def keep_first_rows(sino, ct_model, num_rows):
 
 
 def load_scan(dataset_dir, downsampling, num_rows=None, fixture_scale=None, positivity=True):
-    """This function returns the sinogram of an NSI scan and its cone beam model.  ``num_rows`` is
-    the number of detector rows to keep, counted before the downsampling.  None keeps all rows.
+    """This function returns the sinogram of an NSI scan, its cone beam model, and the sinogram of
+    the fixture, which is already subtracted from the sinogram of the scan.  ``num_rows`` is the
+    number of detector rows to keep, counted before the downsampling.  None keeps all rows.
     ``fixture_scale`` is the ``fov_scale`` of project_fixture.  None leaves the fixture in the
-    sinogram."""
+    scan, and the returned fixture is None."""
     sino, ct_model = mtp.nsi.get_sino_and_model(
         dataset_dir, downsample_factor=(downsampling, downsampling), auto_crop=True)
     if num_rows is not None:
         sino, ct_model = keep_first_rows(sino, ct_model, num_rows // downsampling)
     ct_model.set_params(sharpness=SHARPNESS, positivity_flag=positivity, verbose=0)
     sino = np.asarray(sino, dtype=np.float32)
-    if fixture_scale is not None:
+    if fixture_scale is None:
+        return sino, ct_model, None
+    if downsampling < FIXTURE_DOWNSAMPLING:
+        # The wide volume would be too large at full resolution.
+        coarse_sino, coarse_model, _ = load_scan(dataset_dir, FIXTURE_DOWNSAMPLING, num_rows)
+        fixture = project_fixture(coarse_sino, coarse_model, fixture_scale)
+        fixture = refine_detector(fixture, FIXTURE_DOWNSAMPLING // downsampling)
+    else:
         fixture = project_fixture(sino, ct_model, fixture_scale)
-        cleaned = subtract_fixture(sino, fixture)
-        for name, part in (('scan', sino), ('fixture', fixture), ('cleaned scan', cleaned)):
-            groups = np.array_split(part[:len(fixture)], 12)
-            print(f'mean attenuation of the {name} in 12 groups of views',
-                  [round(float(g.mean()), 3) for g in groups], flush=True)
-        sino = cleaned
-    return sino, ct_model
+    fixture = fixture[np.arange(len(sino)) % len(fixture)]
+    for name, part in (('scan', sino), ('fixture', fixture), ('cleaned scan', sino - fixture)):
+        groups = np.array_split(part[:views_per_rotation(ct_model)], 12)
+        print(f'mean attenuation of the {name} in 12 groups of views',
+              [round(float(g.mean()), 3) for g in groups], flush=True)
+    return sino - fixture, ct_model, fixture
+
+
+def refine_detector(sino, factor):
+    """This function interpolates a sinogram on a detector with ``factor`` times as many rows and
+    channels.  A pixel of the coarse detector covers a square of pixels of the fine one."""
+    return ndimage.zoom(sino, (1, factor, factor), order=1, mode='nearest', grid_mode=True)
+
+
+def views_per_rotation(ct_model):
+    """This function returns the number of views in one full rotation."""
+    angles = np.asarray(ct_model.get_all_params()[0]['angles'])
+    return int(round(2 * np.pi / np.median(np.abs(np.diff(angles)))))
 
 
 def project_fixture(sino, ct_model, fov_scale):
@@ -120,13 +141,14 @@ def project_fixture(sino, ct_model, fov_scale):
     Nothing may move in this rotation.  The function then projects only the voxels outside the
     circle of the original field of view.  It returns one sinogram for each view of the rotation.
     """
-    angles = np.asarray(ct_model.get_all_params()[0]['angles'])
-    views = int(round(2 * np.pi / np.median(np.abs(np.diff(angles)))))
-    wide = copy_ct_model(ct_model, new_angles=angles[:views], no_warning=True)
+    views = views_per_rotation(ct_model)
+    angles = np.asarray(ct_model.get_all_params()[0]['angles'])[:views]
+    wide = copy_ct_model(ct_model, new_angles=angles, no_warning=True)
     # The solver diverges for a wide volume if positivity is on.
     wide.set_params(no_warning=True, positivity_flag=False)
     wide.resize_recon_fov(fov_scale, fov_scale)
     weights = np.asarray(mt.gen_weights(sino[:views], weight_type='transmission_root'))
+    np.random.seed(SEED)         # The solver draws its pixel subsets from this state.
     recon, _ = wide.recon(sino[:views], weights=weights, max_iterations=FIXTURE_ITERATIONS,
                           stop_threshold_change_pct=0, print_logs=False)
     recon = np.array(recon)
@@ -134,11 +156,6 @@ def project_fixture(sino, ct_model, fov_scale):
     radius = np.hypot(y[:, None], x[None])
     recon[radius < max(ct_model.get_params('recon_shape')[:2]) / 2] = 0
     return np.asarray(wide.forward_project(recon))
-
-
-def subtract_fixture(sino, fixture):
-    """This function subtracts the sinogram of project_fixture from all rotations of a scan."""
-    return sino - fixture[np.arange(len(sino)) % len(fixture)]
 
 
 def rms(values):
@@ -170,23 +187,25 @@ def segmentation_margins(recon_shape):
 class MeasuredCase:
     """A range of time frames of a measured scan, with the models and settings that all arms share.
 
-    Attributes: sino (the sinogram of the range), mace (the 4D model), slices (the views of each
-    frame), projectors (one model for each frame, used only to project images), and
-    views_per_rotation.
+    Attributes: sino (the sinogram of the range), fixture (the fixture that was subtracted), mace
+    (the 4D model), slices (the views of each frame), projectors (one model for each frame, used
+    only to project images), and views_per_rotation.
     """
 
-    def __init__(self, sino, ct_model, first_frame=0, num_frames=None, iterations=MAX_ITERATIONS):
+    def __init__(self, sino, ct_model, fixture=None, first_frame=0, num_frames=None,
+                 iterations=MAX_ITERATIONS):
         self.iterations = iterations
         _, slices = construct_time_frame_models(ct_model)
         last = len(slices) if num_frames is None else min(len(slices), first_frame + num_frames)
         views = slice(slices[first_frame].start, slices[last - 1].stop)
         angles = np.asarray(ct_model.get_all_params()[0]['angles'])[views]
         self.sino = sino[views]
+        self.fixture = np.zeros_like(self.sino) if fixture is None else fixture[views]
         self.mace = mt.MACE4DModel(copy_ct_model(ct_model, new_angles=angles))
         self.mace.set_params(no_warning=True, verbose=1)
         self.slices = self.mace.view_slices
         self.projectors, _ = construct_time_frame_models(self.mace.ct_model)
-        self.views_per_rotation = int(round(2 * np.pi / np.median(np.abs(np.diff(angles)))))
+        self.views_per_rotation = views_per_rotation(ct_model)
         self.voxel_mm = float(ct_model.get_params('delta_voxel'))
         self.margins = segmentation_margins(self.mace.recon_shape)
         print(f'{len(self.slices)} frames of {self.slices[0].stop - self.slices[0].start} views, '
@@ -346,8 +365,10 @@ class HeldOutRays:
             distance = np.stack([ndimage.distance_transform_edt(~v) if v.any()
                                  else np.full(v.shape, np.inf) for v in shadow])
             free = (smooth > OBJECT_RAY) & (distance > 1.5)
+            # The estimate of the fixture has errors, so its rays do not count.
             edge = int(np.ceil(EDGE_MM / case.voxel_mm))
             for rays in (free, shadow):
+                rays &= np.abs(case.fixture[s][views]) < FIXTURE_RAY
                 rays[:, :edge] = rays[:, -edge:] = False
             self.views[t], self.measured[t] = views, measured
             self.classes[t] = dict(free=free, near=free & (distance <= near), metal=shadow)

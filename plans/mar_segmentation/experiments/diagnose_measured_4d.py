@@ -7,10 +7,10 @@ The script uses only the first rotation, in which nothing moves, so a 3D reconst
 enough.  It holds out views as measured_4d.py does, and it reports the errors at the rays that miss
 the metal, for the views of the fit and for the held-out views.
 
-The first step subtracts the fixture that measured_4d.project_fixture finds, for each scale in
-FIXTURE_SCALES.  The scale 0 means that the fixture stays in the scan.  The script prints the scale
-with the smallest held-out error.  The second step uses this scale and changes one property of the
-model in each case:
+The first step subtracts the fixture that measured_4d.project_fixture finds from all views, for each
+scale in FIXTURE_SCALES.  The scale 0 means that the fixture stays in the scan.  The script prints
+the scale with the smallest held-out error.  The second step uses this scale and changes one
+property of the model in each case:
 
     reversed          the rotation has the opposite direction.
     channel_<d>       the detector is shifted by <d> pixels along its channels.
@@ -28,11 +28,11 @@ import mbirtorch as mt
 from mbirtorch.utilities import copy_ct_model
 
 from measured_4d import (HELD_OUT_STEP, OBJECT_RAY, SMOOTHING_PIXELS, fill_held_out, load_scan,
-                         project_fixture, rms, subtract_fixture)
+                         project_fixture, rms, views_per_rotation)
 
 METAL_THRESHOLD = 0.06       # In 1/mm, as in measured_4d.py.
 ITERATIONS = 20
-FIXTURE_SCALES = (0, 1.5, 2, 2.5, 3)
+FIXTURE_SCALES = (0, 2, 3, 4, 5, 6)
 CASES = ('reversed', 'channel_-2', 'channel_-1', 'channel_1', 'channel_2')
 NUM_ANGLE_GROUPS = 12
 NUM_CHANNEL_GROUPS = 26
@@ -42,7 +42,8 @@ def model_of_case(ct_model, angles, case):
     """This function returns the model of one case for the given angles."""
     model = copy_ct_model(ct_model, new_angles=-angles if case == 'reversed' else angles,
                           no_warning=True)
-    model.set_params(no_warning=True, verbose=1)
+    # The solver converges better without positivity.  See positivity_divergence.py.
+    model.set_params(no_warning=True, verbose=1, positivity_flag=False)
     kind, _, value = case.partition('_')
     if kind == 'channel':
         offset, pitch = model.get_params(['det_channel_offset', 'delta_det_channel'])
@@ -98,9 +99,8 @@ def edge_attenuation(sino):
 
 def diagnose(sino, ct_model, scales=FIXTURE_SCALES, cases=CASES):
     """This function runs both steps on the first rotation of a scan."""
-    angles = np.asarray(ct_model.get_all_params()[0]['angles'])
-    views = int(round(2 * np.pi / np.median(np.abs(np.diff(angles)))))
-    sino, angles = sino[:views], angles[:views]
+    views = views_per_rotation(ct_model)
+    sino, angles = sino[:views], np.asarray(ct_model.get_all_params()[0]['angles'])[:views]
     held_out = np.arange(views) % HELD_OUT_STEP == HELD_OUT_STEP // 2
     out = dict(edges=edge_attenuation(sino), scales={}, cases={})
     print('edges', {k: np.round(v, 3).tolist() for k, v in out['edges'].items()}, flush=True)
@@ -113,9 +113,9 @@ def diagnose(sino, ct_model, scales=FIXTURE_SCALES, cases=CASES):
         # The percentages of two scales do not compare, because the mean attenuation differs.
         return result['held_out_error']
 
-    # The held-out views must not enter the estimate of the fixture.
-    filled = fill_held_out(sino, held_out)
-    cleaned = {scale: sino - project_fixture(filled, ct_model, scale) if scale else sino
+    # The estimate of the fixture uses all views, as in measured_4d.py.  The later rotations have
+    # the same angles, so the comparison of the arms never needs the fixture at an unseen angle.
+    cleaned = {scale: sino - project_fixture(sino, ct_model, scale) if scale else sino
                for scale in scales}
     errors = {scale: run('as_loaded', f'fixture_{scale:g}', cleaned[scale], out['scales'])
               for scale in scales}
@@ -135,7 +135,7 @@ def main():
     parser.add_argument('--num_rows', type=int, default=None)
     args = parser.parse_args()
     print('library under test:', mt.__file__, flush=True)
-    sino, ct_model = load_scan(args.dataset_dir, args.downsampling, args.num_rows)
+    sino, ct_model, _ = load_scan(args.dataset_dir, args.downsampling, args.num_rows)
     print({k: v for k, v in ct_model.get_all_params()[1].items() if np.size(v) < 10}, flush=True)
     out = diagnose(sino, ct_model)
     with open(args.output_json, 'w') as f:

@@ -10,7 +10,9 @@
 # This job runs the experiments of measured_4d.md on one H100 of gautschi.  The first argument
 # selects the work:
 #   diagnose    diagnose_measured_4d.py, which checks the model of the scan and the fixture
-#   compare     the same, then the overview and the comparisons of the arms
+#   half        the same, then the overview and the comparisons of the arms with voxels of 0.30 mm
+#   full        the comparison of the arms with voxels of 0.15 mm.  It needs the output of the work
+#               diagnose or half.
 #
 # The folder ROOT holds these items:
 #   mbirtorch          a clone of mbirtorch at commit 07bf857 of the branch 4dbhc
@@ -33,12 +35,16 @@ conda activate mbirtorch_regression
 export PYTHONPATH=$ROOT/mbirtorch
 export TRITON_CACHE_DIR=$ROOT/triton_cache
 
-# This function checks the model of the scan.  It sets FIXTURE_SCALE to the width of the volume that
-# describes the fixture best, in units of the field of view.
+# This function checks the model of the scan.  It writes the width of the volume that describes the
+# fixture best, in units of the field of view, to a file that all jobs read.
 diagnose() {
     python -u diagnose_measured_4d.py $SCAN $RESULTS/diagnose_ds2.json --downsampling 2 \
-        --num_rows $NUM_ROWS | tee $ROOT/diagnose_$SLURM_JOB_ID.txt || exit 1
-    FIXTURE_SCALE=$(sed -n 's/^best fixture scale //p' $ROOT/diagnose_$SLURM_JOB_ID.txt)
+        --num_rows $NUM_ROWS | tee $RESULTS/diagnose.txt || exit 1
+}
+
+read_fixture_scale() {
+    FIXTURE_SCALE=$(sed -n 's/^best fixture scale //p' $RESULTS/diagnose.txt)
+    [[ -n $FIXTURE_SCALE && $FIXTURE_SCALE != 0 ]] || { echo 'No fixture scale.'; exit 1; }
 }
 
 # This function compares arms.  Its arguments are the downsampling, the iterations, the positivity
@@ -59,14 +65,17 @@ cd $PLANS/plans/mar_segmentation/experiments
 case $1 in
 diagnose)
     diagnose ;;
-compare)
+half)
     diagnose
+    read_fixture_scale
     compare_arms 2 10 on no_mar otsu fixed weights_none weights_otsu_3 weights_otsu_10 \
         weights_fixed_3 weights_fixed_10 both_fixed_3 both_fixed_10
     python -u measured_4d.py overview $SCAN $RESULTS --downsampling 2 --num_rows $NUM_ROWS \
         --fixture_scale $FIXTURE_SCALE --tag _no_fixture || exit 1
-    compare_arms 1 10 on no_mar otsu fixed weights_otsu_10 weights_fixed_3 weights_fixed_10 \
-        both_fixed_3
-    compare_arms 2 10 off no_mar fixed weights_fixed_3 weights_fixed_10 both_fixed_3
+    compare_arms 2 10 off no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3
     compare_arms 2 30 on no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
+full)
+    read_fixture_scale
+    compare_arms 1 10 on no_mar otsu fixed weights_otsu_10 weights_fixed_3 weights_fixed_10 \
+        both_fixed_3 ;;
 esac
