@@ -67,6 +67,7 @@ HELD_OUT_STEP = 8            # One view in eight is held out.
 OBJECT_RAY = 0.05            # A ray with a larger attenuation meets the object.
 NEAR_METAL_MM = 1.5          # The width of the band of rays next to the metal, at the isocenter.
 SMOOTHING_PIXELS = 5         # The width of the average that reduces the noise of the residual.
+FIXTURE_ITERATIONS = 30      # The iterations of the wide reconstruction in project_fixture.
 EDGE_MM = 3.0                # The width of the detector rows at each end that no measure uses, at
                              # the isocenter.  Their rays may leave the volume at its ends.
 NUM_ROW_GROUPS = 20
@@ -89,15 +90,55 @@ def keep_first_rows(sino, ct_model, num_rows):
     return sino[:, :num_rows], mt.build_model(required, optional, regularization)
 
 
-def load_scan(dataset_dir, downsampling, num_rows=None):
+def load_scan(dataset_dir, downsampling, num_rows=None, fixture_scale=None, positivity=True):
     """This function returns the sinogram of an NSI scan and its cone beam model.  ``num_rows`` is
-    the number of detector rows to keep, counted before the downsampling.  None keeps all rows."""
+    the number of detector rows to keep, counted before the downsampling.  None keeps all rows.
+    ``fixture_scale`` is the ``fov_scale`` of project_fixture.  None leaves the fixture in the
+    sinogram."""
     sino, ct_model = mtp.nsi.get_sino_and_model(
         dataset_dir, downsample_factor=(downsampling, downsampling), auto_crop=True)
     if num_rows is not None:
         sino, ct_model = keep_first_rows(sino, ct_model, num_rows // downsampling)
-    ct_model.set_params(sharpness=SHARPNESS, positivity_flag=True, verbose=0)
-    return np.asarray(sino, dtype=np.float32), ct_model
+    ct_model.set_params(sharpness=SHARPNESS, positivity_flag=positivity, verbose=0)
+    sino = np.asarray(sino, dtype=np.float32)
+    if fixture_scale is not None:
+        fixture = project_fixture(sino, ct_model, fixture_scale)
+        cleaned = subtract_fixture(sino, fixture)
+        for name, part in (('scan', sino), ('fixture', fixture), ('cleaned scan', cleaned)):
+            groups = np.array_split(part[:len(fixture)], 12)
+            print(f'mean attenuation of the {name} in 12 groups of views',
+                  [round(float(g.mean()), 3) for g in groups], flush=True)
+        sino = cleaned
+    return sino, ct_model
+
+
+def project_fixture(sino, ct_model, fov_scale):
+    """This function estimates the attenuation of the parts of the fixture that lie outside the
+    field of view.  These parts turn with the object and do not move otherwise.
+
+    The function reconstructs a volume that is ``fov_scale`` times as wide, from the first rotation.
+    Nothing may move in this rotation.  The function then projects only the voxels outside the
+    circle of the original field of view.  It returns one sinogram for each view of the rotation.
+    """
+    angles = np.asarray(ct_model.get_all_params()[0]['angles'])
+    views = int(round(2 * np.pi / np.median(np.abs(np.diff(angles)))))
+    wide = copy_ct_model(ct_model, new_angles=angles[:views], no_warning=True)
+    # The solver diverges for a wide volume if positivity is on.
+    wide.set_params(no_warning=True, positivity_flag=False)
+    wide.resize_recon_fov(fov_scale, fov_scale)
+    weights = np.asarray(mt.gen_weights(sino[:views], weight_type='transmission_root'))
+    recon, _ = wide.recon(sino[:views], weights=weights, max_iterations=FIXTURE_ITERATIONS,
+                          stop_threshold_change_pct=0, print_logs=False)
+    recon = np.array(recon)
+    y, x = [np.arange(n) - (n - 1) / 2 for n in recon.shape[:2]]
+    radius = np.hypot(y[:, None], x[None])
+    recon[radius < max(ct_model.get_params('recon_shape')[:2]) / 2] = 0
+    return np.asarray(wide.forward_project(recon))
+
+
+def subtract_fixture(sino, fixture):
+    """This function subtracts the sinogram of project_fixture from all rotations of a scan."""
+    return sino - fixture[np.arange(len(sino)) % len(fixture)]
 
 
 def rms(values):
@@ -492,6 +533,10 @@ def main():
     parser.add_argument('--downsampling', type=int, default=1)
     parser.add_argument('--num_rows', type=int, default=None,
                         help='The number of detector rows to keep, before the downsampling.')
+    parser.add_argument('--fixture_scale', type=float, default=None,
+                        help='The scale of the wide volume that finds the fixture.')
+    parser.add_argument('--positivity', choices=['on', 'off'], default='on',
+                        help='Lilly_recon_4d.py sets it on.')
     parser.add_argument('--first_frame', type=int, default=0)
     parser.add_argument('--num_frames', type=int, default=None)
     parser.add_argument('--thresholds', type=float, nargs=2, default=[0.006, 0.06],
@@ -505,8 +550,9 @@ def main():
     print('library under test:', mt.__file__, flush=True)
     assert torch.cuda.is_available(), 'This run needs a GPU.'
     os.makedirs(args.output_dir, exist_ok=True)
-    case = MeasuredCase(*load_scan(args.dataset_dir, args.downsampling, args.num_rows),
-                        args.first_frame, args.num_frames, args.iterations)
+    scan = load_scan(args.dataset_dir, args.downsampling, args.num_rows, args.fixture_scale,
+                     args.positivity == 'on')
+    case = MeasuredCase(*scan, args.first_frame, args.num_frames, args.iterations)
     stem = f'{args.output_dir}/{args.command}_ds{args.downsampling}{args.tag}'
     if args.command == 'overview':
         out, recon = overview(case, args.thresholds)

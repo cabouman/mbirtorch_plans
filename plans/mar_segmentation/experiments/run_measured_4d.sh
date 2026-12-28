@@ -9,10 +9,8 @@
 #SBATCH --output=/scratch/gautschi/%u/mar_4d/%x-%j.log
 # This job runs the experiments of measured_4d.md on one H100 of gautschi.  The first argument
 # selects the work:
-#   diagnose    diagnose_measured_4d.py, which finds the wide holder below the device
-#   half        the overview and the comparison of the arms with voxels of 0.30 mm
-#   full        the comparison of the arms with voxels of 0.15 mm
-# The other arguments are the arms of the work full.
+#   diagnose    diagnose_measured_4d.py, which checks the model of the scan and the fixture
+#   compare     the same, then the overview and the comparisons of the arms
 #
 # The folder ROOT holds these items:
 #   mbirtorch          a clone of mbirtorch at commit 07bf857 of the branch 4dbhc
@@ -35,11 +33,21 @@ conda activate mbirtorch_regression
 export PYTHONPATH=$ROOT/mbirtorch
 export TRITON_CACHE_DIR=$ROOT/triton_cache
 
-# This function compares arms.  Its arguments are the downsampling, the iterations, and the arms.
+# This function checks the model of the scan.  It sets FIXTURE_SCALE to the width of the volume that
+# describes the fixture best, in units of the field of view.
+diagnose() {
+    python -u diagnose_measured_4d.py $SCAN $RESULTS/diagnose_ds2.json --downsampling 2 \
+        --num_rows $NUM_ROWS | tee $ROOT/diagnose_$SLURM_JOB_ID.txt || exit 1
+    FIXTURE_SCALE=$(sed -n 's/^best fixture scale //p' $ROOT/diagnose_$SLURM_JOB_ID.txt)
+}
+
+# This function compares arms.  Its arguments are the downsampling, the iterations, the positivity
+# setting, and the arms.
 compare_arms() {
-    local tag=_rows${NUM_ROWS}_it$2
-    python -u measured_4d.py arms $SCAN $RESULTS --downsampling $1 --iterations $2 --tag $tag \
-        --num_rows $NUM_ROWS --num_frames $NUM_FRAMES --arms "${@:3}" || exit 1
+    local tag=_it$2_positivity_$3
+    python -u measured_4d.py arms $SCAN $RESULTS --downsampling $1 --iterations $2 \
+        --positivity $3 --tag $tag --num_rows $NUM_ROWS --fixture_scale $FIXTURE_SCALE \
+        --num_frames $NUM_FRAMES --arms "${@:4}" || exit 1
     python summarize_measured_4d.py $RESULTS/arms_ds$1$tag.json | tee $RESULTS/arms_ds$1$tag.md
 }
 
@@ -50,13 +58,15 @@ git -C $PLANS log --oneline -1
 cd $PLANS/plans/mar_segmentation/experiments
 case $1 in
 diagnose)
-    python -u diagnose_measured_4d.py $SCAN $RESULTS/diagnose_ds2.json --downsampling 2 ;;
-half)
-    python -u measured_4d.py overview $SCAN $RESULTS --downsampling 2 --num_rows $NUM_ROWS \
-        --tag _rows$NUM_ROWS || exit 1
-    compare_arms 2 10 no_mar otsu fixed weights_none weights_otsu_3 weights_otsu_10 \
+    diagnose ;;
+compare)
+    diagnose
+    compare_arms 2 10 on no_mar otsu fixed weights_none weights_otsu_3 weights_otsu_10 \
         weights_fixed_3 weights_fixed_10 both_fixed_3 both_fixed_10
-    compare_arms 2 30 no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
-full)
-    compare_arms 1 10 "${@:2}" ;;
+    python -u measured_4d.py overview $SCAN $RESULTS --downsampling 2 --num_rows $NUM_ROWS \
+        --fixture_scale $FIXTURE_SCALE --tag _no_fixture || exit 1
+    compare_arms 1 10 on no_mar otsu fixed weights_otsu_10 weights_fixed_3 weights_fixed_10 \
+        both_fixed_3
+    compare_arms 2 10 off no_mar fixed weights_fixed_3 weights_fixed_10 both_fixed_3
+    compare_arms 2 30 on no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
 esac

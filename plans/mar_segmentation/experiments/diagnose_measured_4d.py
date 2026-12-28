@@ -1,20 +1,22 @@
-"""Find why the reconstructions of a measured 4D scan do not predict its rays.
+"""Check that the model of a measured 4D scan predicts its rays, and find the fixture around it.
 
 Usage:
-    python diagnose_measured_4d.py <dataset_dir> <output_json> --downsampling 2
+    python diagnose_measured_4d.py <dataset_dir> <output_json> --downsampling 2 --num_rows 520
 
 The script uses only the first rotation, in which nothing moves, so a 3D reconstruction by MBIR is
-enough.  It holds out views as measured_4d.py does.  Each case changes one property of the model:
+enough.  It holds out views as measured_4d.py does, and it reports the errors at the rays that miss
+the metal, for the views of the fit and for the held-out views.
 
-    as_loaded         the model of the NSI loader.
-    wider_<s>         the field of view is <s> times as wide.  This tests whether a part of the
-                      object lies outside the reconstructed volume.
+The first step subtracts the fixture that measured_4d.project_fixture finds, for each scale in
+FIXTURE_SCALES.  The scale 0 means that the fixture stays in the scan.  The script prints the scale
+with the smallest held-out error.  The second step uses this scale and changes one property of the
+model in each case:
+
     reversed          the rotation has the opposite direction.
     channel_<d>       the detector is shifted by <d> pixels along its channels.
 
-For each case, the script prints the errors at the rays that miss the metal, for the views of the
-fit and for the held-out views.  It writes these errors, the mean residual for each view angle and
-for groups of channels, and the mean attenuation of each channel to <output_json>.
+The output file holds these errors, the mean residual for each view angle and for groups of
+channels, and the mean attenuation at the edges of the detector.
 """
 import argparse
 import json
@@ -25,12 +27,13 @@ from scipy import ndimage
 import mbirtorch as mt
 from mbirtorch.utilities import copy_ct_model
 
-from measured_4d import HELD_OUT_STEP, OBJECT_RAY, SMOOTHING_PIXELS, fill_held_out, load_scan, rms
+from measured_4d import (HELD_OUT_STEP, OBJECT_RAY, SMOOTHING_PIXELS, fill_held_out, load_scan,
+                         project_fixture, rms, subtract_fixture)
 
 METAL_THRESHOLD = 0.06       # In 1/mm, as in measured_4d.py.
 ITERATIONS = 20
-CASES = ('as_loaded', 'wider_1.5', 'wider_2', 'reversed', 'channel_-4', 'channel_-2', 'channel_-1',
-         'channel_1', 'channel_2', 'channel_4')
+FIXTURE_SCALES = (0, 1.5, 2, 2.5, 3)
+CASES = ('reversed', 'channel_-2', 'channel_-1', 'channel_1', 'channel_2')
 NUM_ANGLE_GROUPS = 12
 NUM_CHANNEL_GROUPS = 26
 
@@ -41,9 +44,7 @@ def model_of_case(ct_model, angles, case):
                           no_warning=True)
     model.set_params(no_warning=True, verbose=1)
     kind, _, value = case.partition('_')
-    if kind == 'wider':
-        model.resize_recon_fov(float(value), float(value))
-    elif kind == 'channel':
+    if kind == 'channel':
         offset, pitch = model.get_params(['det_channel_offset', 'delta_det_channel'])
         model.set_params(no_warning=True, det_channel_offset=offset + float(value) * pitch)
     return model
@@ -69,10 +70,13 @@ def test_case(model, sino, held_out):
     misses = np.asarray(model.forward_project(metal)) == 0
     rays = misses & (ndimage.uniform_filter(sino, (0, SMOOTHING_PIXELS, SMOOTHING_PIXELS))
                      > OBJECT_RAY)
+    if not rays.any():
+        raise ValueError('No ray misses the metal.  The reconstruction has probably diverged.')
     scale = 100 / float(sino[rays].mean())
     return dict(recon_shape=recon.shape, mean_attenuation=float(sino[rays].mean()),
                 fit_error_pct=scale * rms(residual[~held_out][rays[~held_out]]),
                 held_out_error_pct=scale * rms(residual[held_out][rays[held_out]]),
+                held_out_error=rms(residual[held_out][rays[held_out]]),
                 all_rays_error_pct=100 * rms(residual) / float(sino.mean()),
                 largest_value=float(recon.max()),
                 residual_by_angle=group_means(residual, rays, 0, NUM_ANGLE_GROUPS),
@@ -92,19 +96,33 @@ def edge_attenuation(sino):
                 last_channel_by_angle=[float(g[:, :, -1].mean()) for g in by_angle])
 
 
-def diagnose(sino, ct_model, cases=CASES):
-    """This function tests all cases on the first rotation of a scan."""
+def diagnose(sino, ct_model, scales=FIXTURE_SCALES, cases=CASES):
+    """This function runs both steps on the first rotation of a scan."""
     angles = np.asarray(ct_model.get_all_params()[0]['angles'])
     views = int(round(2 * np.pi / np.median(np.abs(np.diff(angles)))))
     sino, angles = sino[:views], angles[:views]
     held_out = np.arange(views) % HELD_OUT_STEP == HELD_OUT_STEP // 2
-    out = dict(edges=edge_attenuation(sino), cases={})
+    out = dict(edges=edge_attenuation(sino), scales={}, cases={})
     print('edges', {k: np.round(v, 3).tolist() for k, v in out['edges'].items()}, flush=True)
+
+    def run(case, name, data, group):
+        result = test_case(model_of_case(ct_model, angles, case), data, held_out)
+        group[name] = result
+        print(name, {k: np.round(v, 3).tolist() for k, v in result.items()
+                     if not (isinstance(v, list) and None in v)}, flush=True)
+        # The percentages of two scales do not compare, because the mean attenuation differs.
+        return result['held_out_error']
+
+    # The held-out views must not enter the estimate of the fixture.
+    filled = fill_held_out(sino, held_out)
+    cleaned = {scale: sino - project_fixture(filled, ct_model, scale) if scale else sino
+               for scale in scales}
+    errors = {scale: run('as_loaded', f'fixture_{scale:g}', cleaned[scale], out['scales'])
+              for scale in scales}
+    out['best_scale'] = min(errors, key=errors.get)
+    print('best fixture scale', out['best_scale'], flush=True)
     for case in cases:
-        result = test_case(model_of_case(ct_model, angles, case), sino, held_out)
-        out['cases'][case] = result
-        print(case, {k: np.round(v, 3).tolist() for k, v in result.items() if v is not None
-                     and not (isinstance(v, list) and None in v)}, flush=True)
+        run(case, case, cleaned[out['best_scale']], out['cases'])
     return out
 
 
@@ -114,9 +132,10 @@ def main():
     parser.add_argument('dataset_dir')
     parser.add_argument('output_json')
     parser.add_argument('--downsampling', type=int, default=2)
+    parser.add_argument('--num_rows', type=int, default=None)
     args = parser.parse_args()
     print('library under test:', mt.__file__, flush=True)
-    sino, ct_model = load_scan(args.dataset_dir, args.downsampling)
+    sino, ct_model = load_scan(args.dataset_dir, args.downsampling, args.num_rows)
     print({k: v for k, v in ct_model.get_all_params()[1].items() if np.size(v) < 10}, flush=True)
     out = diagnose(sino, ct_model)
     with open(args.output_json, 'w') as f:
