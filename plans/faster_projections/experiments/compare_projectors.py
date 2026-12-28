@@ -4,7 +4,9 @@ Usage: python compare_projectors.py <checkout of 0.2.1> <checkout of the new ver
 
     --device cpu|mps|cuda       The device of the projections.  The default is cpu.
     --size VIEWS ROWS CHANNELS  The size of the sinograms.
+    --geometry parallel cone    The geometries.  The default is all four.
     --jobs N                    The number of processes that run at the same time.
+    --time-limit SECONDS        Stop a process after this time.  The script reports its setting as not finished.
     --functions torch triton    The functions that run on a CUDA or AMD GPU.  The default is both.
     --kernels-on-cpu            Also run the Triton kernels of the new version on the CPU, in Triton's interpreter.
     --times N                   Also time N more runs of each projection, and print the smallest times.  Use one job.
@@ -90,14 +92,15 @@ SETTINGS = {
         'few rows': {'rows': 5},
         'all': {**OFFSETS, **PITCHES, **ASPECTS, 'delta_voxel': 0.7, 'wide': True}},
 }
-# In this setting, the footprint of a pixel covers about 1000 detector pixels, which takes too long in the interpreter.
-TOO_SLOW_IN_THE_INTERPRETER = ('cone', 'all')
+# In this setting, the footprint of a pixel covers about 1000 detector pixels.  Triton needs more than 4 minutes to
+# compile one back kernel for it, in both versions, and the interpreter also takes too long.
+TOO_SLOW_FOR_KERNELS = ('cone', 'all')
 
 
 def settings_of(geometry, functions):
     """This function returns the names of the settings that run with these functions."""
     return [name for name in SETTINGS[geometry]
-            if functions != 'interpreter' or (geometry, name) != TOO_SLOW_IN_THE_INTERPRETER]
+            if functions == 'torch' or (geometry, name) != TOO_SLOW_FOR_KERNELS]
 
 
 def make_model(geometry, size, device, rows=None, curved=False, helical=False, wide=False, steep=False, **params):
@@ -231,12 +234,16 @@ def start_worker(args, folder, checkout, functions, geometry, setting):
     command = [sys.executable, os.path.abspath(__file__), checkout, checkout, '--worker', functions,
                '--worker-output', output, '--geometry', geometry, '--setting', setting, '--device', args.device,
                '--size', *map(str, args.size), '--times', str(args.times)]
-    # The current directory must not contain a folder named mbirtorch.
-    done = subprocess.run(command, env=environment, cwd=folder, text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT)
+    name = f'{functions} functions, {geometry}, {setting}, {checkout}'
+    try:
+        # The current directory must not contain a folder named mbirtorch.
+        done = subprocess.run(command, env=environment, cwd=folder, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=args.time_limit)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f'{name}: stopped after {args.time_limit} s')
     lines = [line for line in done.stdout.splitlines() if line.startswith(RESULT_MARK)]
     if done.returncode or not lines:
-        raise RuntimeError(f'{functions} functions, {geometry}, {setting}, {checkout}:\n{done.stdout[-3000:]}')
+        raise RuntimeError(f'{name}:\n{done.stdout[-3000:]}')
     result = json.loads(lines[-1][len(RESULT_MARK):])
     assert result['package'].startswith(os.path.realpath(checkout)), result['package']
     return output, result
@@ -287,23 +294,24 @@ def main():
     parser.add_argument('--times', type=int, default=0)
     parser.add_argument('--functions', nargs='+', choices=['torch', 'triton'], default=['torch', 'triton'])
     parser.add_argument('--kernels-on-cpu', action='store_true')
-    parser.add_argument('--geometry', choices=list(SETTINGS))
+    parser.add_argument('--time-limit', type=float)
+    parser.add_argument('--geometry', nargs='+', choices=list(SETTINGS), default=list(SETTINGS))
     parser.add_argument('--setting')
     parser.add_argument('--worker')
     parser.add_argument('--worker-output')
     args = parser.parse_args()
     if args.worker:
+        args.geometry, = args.geometry
         run_worker(args)
         return
 
-    geometries = [args.geometry] if args.geometry else list(SETTINGS)
-    with_kernels = [name for name in geometries if name != 'translation']
+    with_kernels = [name for name in args.geometry if name != 'translation']
     # Each comparison consists of a title, a geometry, and the functions of the older and of the newer version.
     comparisons = []
     if args.device.startswith('cuda') and 'triton' in args.functions:
         comparisons += [('Triton kernels', name, 'triton', 'triton') for name in with_kernels]
     if 'torch' in args.functions:
-        comparisons += [('torch functions', name, 'torch', 'torch') for name in geometries]
+        comparisons += [('torch functions', name, 'torch', 'torch') for name in args.geometry]
     if args.kernels_on_cpu:
         comparisons += [('torch functions of the older version and Triton kernels of the new one', name, 'torch',
                          'interpreter') for name in with_kernels]

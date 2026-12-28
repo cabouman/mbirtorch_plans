@@ -2,10 +2,10 @@
 # This job runs compare_projectors.py on one GPU, with mbirtorch 0.2.1 and one other commit.
 #
 # Usage on gautschi (H100):
-#   sbatch -A bouman -p ai --nodes=1 --gres=gpu:1 --cpus-per-task=14 --time=00:30:00 \
+#   sbatch -A bouman -p ai --nodes=1 --gres=gpu:1 --cpus-per-task=14 --time=00:20:00 \
 #       compare_projectors_on_gpu.sh <folder>
 # Usage on Negishi (MI210):
-#   sbatch -A bouman-n -p gpu -q normal --nodes=1 --gres=gpu:1 --cpus-per-task=10 --time=00:30:00 \
+#   sbatch -A bouman-n -p gpu -q normal --nodes=1 --gres=gpu:1 --cpus-per-task=10 --time=00:20:00 \
 #       compare_projectors_on_gpu.sh <folder>
 #
 # The folder contains three checkouts: "old" and "new" of mbirtorch, and "plans" of mbirtorch_plans.
@@ -29,18 +29,18 @@ git -C "$FOLDER/new" log --oneline -1
 
 compare() {
     echo "=== $* ($(date +%T))"
-    # The time limits together are shorter than the limit of the job.
-    timeout "$LIMIT" python -u "$FOLDER/plans/plans/faster_projections/experiments/compare_projectors.py" \
-        "$FOLDER/old" "$FOLDER/new" --device cuda --jobs "${SLURM_CPUS_PER_TASK:-8}" "$@"
+    python -u "$FOLDER/plans/plans/faster_projections/experiments/compare_projectors.py" "$FOLDER/old" "$FOLDER/new" \
+        --device cuda --jobs "${SLURM_CPUS_PER_TASK:-8}" --time-limit 240 "$@"
     echo "exit code $?"
 }
 
+# The first job on 2026-12-28 compared parallel beam, and on the H100 also the torch functions of all geometries.
 # With 400 rows, the back projections compute enough voxels to use the large programs of the kernels.
-LIMIT=12m compare --functions triton --size 32 400 160
-# This variable selects the simpler forward kernel of parallel beam.
-export MBIRTORCH_SORTED_FORWARD=0
-LIMIT=3m compare --functions triton --geometry parallel --size 32 400 160
-unset MBIRTORCH_SORTED_FORWARD
-LIMIT=5m compare --functions triton --size 8 24 32
-LIMIT=8m compare --functions torch --size 32 400 160
+for geometry in cone multiaxis; do
+    compare --functions triton --geometry $geometry --size 32 400 160
+done
+compare --functions triton --geometry cone multiaxis --size 8 24 32
+if [[ -e /opt/rocm ]]; then
+    compare --functions torch --geometry cone multiaxis translation --size 32 400 160
+fi
 echo "end ($(date +%T))"
