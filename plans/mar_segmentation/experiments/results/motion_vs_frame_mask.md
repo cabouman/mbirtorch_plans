@@ -73,11 +73,21 @@ rows.  In those cases, part of the measured region lies between the teeth.
 |---|---|---|---|---|---|---|
 | gear | 150kV_Al1mm | 0 | Otsu | 0.53 | 7.28 | 99% |
 | gear | 150kV_Al1mm | 0 | lower thresholds | 0.44 | 1.40 | 100% |
+| gear | 150kV_Al1mm | 0 | fixed threshold | - | 3.00 | 100% |
+| gear | 150kV_Al1mm | 0 | fixed threshold, grown by one voxel | - | 3.00 | 100% |
 | gear | 150kV_Al1mm | 4 | Otsu | 0.48 | 6.35 | 99% |
 | gear | 150kV_Al1mm | 4 | lower thresholds | 0.42 | 1.52 | 100% |
+| gear | 150kV_Al1mm | 4 | fixed threshold | - | 3.00 | 99% |
+| gear | 150kV_Al1mm | 4 | fixed threshold, grown by one voxel | - | 3.00 | 100% |
 | spring | 150kV_Al1mm | 0 | Otsu | 1.77 | 11.83 | 56% |
 | spring | 150kV_Al1mm | 0 | lower thresholds | 0.42 | 1.55 | 100% |
+| spring | 150kV_Al1mm | 0 | fixed threshold | - | 3.00 | 100% |
+| spring | 150kV_Al1mm | 0 | fixed threshold, grown by one voxel | - | 3.00 | 100% |
 | spring | 150kV_Al1mm | 2 | Otsu | 4.80 | 17.59 | 31% |
 | spring | 150kV_Al1mm | 2 | lower thresholds | 0.46 | 1.53 | 99% |
+| spring | 150kV_Al1mm | 2 | fixed threshold | - | 3.00 | 93% |
+| spring | 150kV_Al1mm | 2 | fixed threshold, grown by one voxel | - | 3.00 | 100% |
 | spring | 150kV_Al1mm | 4 | Otsu | 3.93 | 16.54 | 20% |
 | spring | 150kV_Al1mm | 4 | lower thresholds | 0.49 | 1.52 | 96% |
+| spring | 150kV_Al1mm | 4 | fixed threshold | - | 3.00 | 88% |
+| spring | 150kV_Al1mm | 4 | fixed threshold, grown by one voxel | - | 3.00 | 98% |

@@ -15,12 +15,15 @@ each class, so a class with few voxels keeps its own threshold.  With the word m
 repeats only the measures, on the saved reconstructions.
 
 The script also writes, for each segmentation, the share of the true metal inside the metal mask
-and the thresholds in units of the plastic value.
+and the thresholds in units of the plastic value.  Two more segmentations appear only here.  Their
+metal threshold is FIXED_THRESHOLD times the plastic value, and the second one grows the metal mask
+by one voxel.
 """
 import json
 import sys
 
 import numpy as np
+from scipy import ndimage
 
 import mbirtorch.preprocess.beam_hardening_4d as bh4
 from mbirtorch.preprocess.recon_utils import apply_cylindrical_mask, multi_threshold_otsu
@@ -30,6 +33,7 @@ from motion_vs_frame_mask import MARGIN, MovingMetalCase
 RADIAL_MARGIN = 5            # The value that segment_plastic_metal_4d uses for 128 channels.
 NUM_BINS = 1024
 MIN_CLASS_VOXELS = 10        # A class needs this many voxels to have a variance.
+FIXED_THRESHOLD = 3.0        # Above the bright streaks of nsi_arms.md, which reach 2.7.
 VARIANCE_FLOOR = 0.02        # The smallest standard deviation of a class, over the plastic value.
 
 
@@ -99,13 +103,16 @@ def main(name, spectrum_name, voxels_per_frame, output_dir, measure_only=False):
         'kittler': kittler_thresholds(masked[:, inside], 3, VARIANCE_FLOOR * sim['plastic_value'])}
 
     true_metal = [case.metal_images[s].mean(axis=0) for s in slices]
+    fixed = [None, FIXED_THRESHOLD * sim['plastic_value']]
     segmentation = {}
-    for method, (low, high) in thresholds.items():
-        metal = masked > high
-        shares = [true_metal[t][metal[t][:, :, num_slices // 2]].sum() / true_metal[t].sum()
+    for method, (low, high) in dict(thresholds, fixed=fixed, fixed_grown=fixed).items():
+        metal = masked[..., num_slices // 2] > high
+        if method == 'fixed_grown':
+            metal = np.stack([ndimage.binary_dilation(m) for m in metal])
+        shares = [true_metal[t][metal[t]].sum() / true_metal[t].sum()
                   for t in range(1, len(slices) - 1)]
         segmentation[method] = dict(
-            thresholds=[low / sim['plastic_value'], high / sim['plastic_value']],
+            thresholds=[t and t / sim['plastic_value'] for t in (low, high)],
             share_of_metal_in_mask=float(np.mean(shares)))
         print(method, segmentation[method], flush=True)
 

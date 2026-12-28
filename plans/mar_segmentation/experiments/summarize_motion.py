@@ -18,7 +18,8 @@ ARMS = [('no_mar', 'no MAR'), ('otsu', 'Otsu'),
         ('true_center', 'true metal, middle of frame'), ('true_mean', 'true metal, mean over frame'),
         ('true_view', 'true metal, each view'), ('weights', 'ray weights, no correction'),
         ('kittler_weights', 'ray weights with lower thresholds, no correction')]
-SEGMENTATIONS = {'otsu': 'Otsu', 'kittler': 'lower thresholds'}
+SEGMENTATIONS = {'otsu': 'Otsu', 'kittler': 'lower thresholds', 'fixed': 'fixed threshold',
+                 'fixed_grown': 'fixed threshold, grown by one voxel'}
 TABLES = [('artifact_part', 'Artifact in the plastic part', ARMS),
           ('artifact_hole', 'Artifact in the hole, more than 2 voxels from the metal', ARMS),
           ('metal_content', 'Metal content',
@@ -50,9 +51,9 @@ def main(paths):
     print('|---' * 7 + '|')
     for r in runs:
         for method, found in r.get('segmentation', {}).items():
-            low, high = found['thresholds']
+            low, high = ['-' if t is None else f'{t:.2f}' for t in found['thresholds']]
             print(f"| {r['object']} | {r['spectrum']} | {r['voxels_per_frame']:g} | "
-                  f"{SEGMENTATIONS[method]} | {low:.2f} | {high:.2f} | "
+                  f"{SEGMENTATIONS[method]} | {low} | {high} | "
                   f"{100 * found['share_of_metal_in_mask']:.0f}% |")
 
 

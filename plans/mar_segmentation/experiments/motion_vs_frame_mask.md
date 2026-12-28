@@ -13,9 +13,9 @@ single mask causes.  It also compares this error with the error of Otsu's segmen
 
 ## Summary
 
-On these simulated scans, the largest error for the spring comes from Otsu's masks.  The error of the
-single mask per frame is smaller.  It becomes large only for fast motion.  The main measures are RMS
-values in the plastic part, in percent of the plastic attenuation.
+On these simulated scans, the largest error for the spring comes from Otsu's masks.  The error of
+the single mask per frame is smaller.  It becomes large only for fast motion.  The main measures are
+RMS values in the plastic part, in percent of the plastic attenuation.
 
 * **Otsu's method fails for the spring.**  Its metal mask holds 56% of the metal when the spring is
   at rest, and 20% when the spring moves by 4 voxels per frame.  In the second case, the correction
@@ -26,9 +26,9 @@ values in the plastic part, in percent of the plastic attenuation.
 * **The single mask per frame costs little up to 2 voxels per frame.**  With the true metal, it
   adds at most 0.3 points to the artifact in the plastic part.  It adds 0.4 to 0.5 points at 4
   voxels and 1.7 points at 8 voxels per frame.  Next to the metal, the cost is larger (section 2).
-* **Motion itself also causes streaks, and the beam hardening correction does not remove them.**  For the
-  spring, the error against the true image is 6.5% at rest and 10.9% at 4 voxels per frame.  These
-  two values hold for a scan without any beam hardening of the metal (section 3).
+* **Motion itself also causes streaks, and the beam hardening correction does not remove them.**
+  For the spring, the error against the true image is 6.5% at rest and 10.9% at 4 voxels per frame.
+  These two values hold for a scan without any beam hardening of the metal (section 3).
 * **Low ray weights with a complete metal mask have the lowest error in the plastic for the
   spring.**  Their error is 5.9 to 7.3%.  This is less than the error of a scan without beam
   hardening of the metal.  The cost is in the metal, which keeps only 53 to 76% of its content
@@ -150,6 +150,13 @@ it.
 
 The lower thresholds are not better for every object.  For the gear at rest, they label the spaces
 between the teeth as metal.  The artifact in the hole is then 135%, against 69% with Otsu's masks.
+Such low thresholds may also fail in real scans.  In the measured scan of `nsi_arms.md`, the bright
+streaks reach 2.7 times the plastic value, and the lower thresholds are at 1.4 to 1.6 times.  That
+record is on the branch `claude/project-thread-vva9zj`.
+
+A fixed threshold above such streaks still finds the spring.  With a metal threshold of 3 times the
+plastic value, the mask holds 88 to 100% of the metal of the spring.  After growth by one voxel, it
+holds 98 to 100%.  No reconstruction used these masks.
 
 ### 2. One mask per frame
 
@@ -222,8 +229,9 @@ all seven cases.  It is 0.4 to 1.6%, against 2.6 to 4.2% for the correction with
 ## What the results suggest
 
 1. A metal mask for 4D scans should use a threshold that does not depend on the range of the metal
-   values.  A threshold just above the known value of the plastic is one option.  It needs the list
-   of materials that Greg accepted as an optional input.
+   values.  A fixed threshold above the streaks, with growth by one voxel, is one option.  It needs
+   the value of the plastic, which can come from the list of materials that Greg accepted as an
+   optional input.
 2. The ray weights with such a mask should be tested on a measured 4D scan.  The metal content then
    needs a separate step, as it does for the 3D scans.
 3. A fit of the moving gear or spring matters less for the plastic than these two steps.  It matters
