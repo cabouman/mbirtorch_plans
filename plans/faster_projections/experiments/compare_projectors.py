@@ -111,8 +111,9 @@ def make_model(geometry, size, device, rows=None, curved=False, helical=False, w
         translations = random.uniform(-0.2, 0.2, (views, 3)) * [channels, 0, rows]
         model = mbirtorch.TranslationModel(shape, translations, source_detector_dist=source_detector_dist,
                                            source_iso_dist=0.6 * source_detector_dist)
-    params.setdefault('delta_voxel', 1.0)
-    params.setdefault('delta_det_channel', 1.0)
+    # Without these values, the model can choose others, such as long voxels in translation CT.
+    for name in ('delta_voxel', 'delta_det_channel', 'voxel_row_aspect', 'voxel_slice_aspect'):
+        params.setdefault(name, 1.0)
     # The translation model has few rows of voxels, because they lie between the source and the detector.
     num_recon_rows = NUM_RECON_ROWS * channels // SIZE[2] // (4 if geometry == 'translation' else 1)
     params['recon_shape'] = (num_recon_rows, NUM_RECON_COLS * channels // SIZE[2], rows)
