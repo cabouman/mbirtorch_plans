@@ -27,10 +27,11 @@ from mbirtorch.preprocess.recon_utils import segment_plastic_metal
 import mar_measures
 from otsu_vs_true import labeled_region
 
-IMAGE_ARMS = ['fbp', 'mbir', 'weights_otsu', 'weights_true', 'otsu_mar_weights', 'otsu',
-              'otsu_seed1', 'otsu_dilated', 'otsu_dilated2', 'best_thresholds',
-              'otsu_metal_true_plastic', 'true_metal_otsu_plastic', 'true_binary', 'dilated',
-              'eroded', 'true_soft', 'true_values', 'ideal']
+IMAGE_ARMS = ['fbp', 'mbir', 'transmission', 'weights_otsu', 'weights_otsu_gamma10',
+              'weights_otsu_gamma30', 'weights_true', 'otsu_mar_weights', 'otsu', 'otsu_seed1',
+              'otsu_dilated', 'otsu_dilated2', 'best_thresholds', 'otsu_metal_true_plastic',
+              'true_metal_otsu_plastic', 'true_binary', 'dilated', 'eroded', 'true_soft',
+              'true_values', 'ideal']
 
 # The volumes of the table of Otsu's segmentation with and without beam hardening.
 OTSU_VOLUMES = [('recon_fbp', 'direct, measured sinogram'),
@@ -38,8 +39,8 @@ OTSU_VOLUMES = [('recon_fbp', 'direct, measured sinogram'),
                 ('recon_ideal', 'MBIR, ideal sinogram'), ('true_image', 'true image')]
 
 # The reconstructions of the table of the values inside each metal.
-VALUE_ARMS = ['fbp', 'mbir', 'otsu', 'true_soft', 'true_values', 'ideal', 'weights_otsu',
-              'otsu_mar_weights']
+VALUE_ARMS = ['fbp', 'mbir', 'otsu', 'true_soft', 'true_values', 'ideal', 'transmission',
+              'weights_otsu', 'weights_otsu_gamma10', 'weights_otsu_gamma30', 'otsu_mar_weights']
 
 # A voxel holds only one metal if the fraction of that metal exceeds this value.
 FULL_FRACTION = 0.999
@@ -187,8 +188,9 @@ def image_table(data, masks):
     plastic_value = data['attenuation_of'][data['plastics'][0]]
     reference = data['recon_ideal']
     head = ('| reconstruction | artifact, all (%) | artifact, near (%) | artifact, far (%) | '
-            'artifact, streaks (%) | bias, near (%) | error vs truth (%) |')
-    lines = [head, '|---|---|---|---|---|---|---|']
+            'artifact, streaks (%) | bias, near (%) | error vs truth (%) | '
+            'error vs truth, edge (%) |')
+    lines = [head, '|---|---|---|---|---|---|---|---|']
     for arm in IMAGE_ARMS:
         key = f'recon_{arm}'
         if key not in data:
@@ -198,7 +200,7 @@ def image_table(data, masks):
         s = mar_measures.image_scores(data[key], own, data['true_image'], plastic_value, masks)
         lines.append(f"| {arm} | {s['artifact_all']:.2f} | {s['artifact_near']:.2f} | "
                      f"{s['artifact_far']:.2f} | {s['artifact_streaks']:.2f} | "
-                     f"{s['bias_near']:+.2f} | {s['error_all']:.2f} |")
+                     f"{s['bias_near']:+.2f} | {s['error_all']:.2f} | {s['error_edge']:.2f} |")
     return '\n'.join(lines)
 
 

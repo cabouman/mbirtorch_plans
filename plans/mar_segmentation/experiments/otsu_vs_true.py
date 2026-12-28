@@ -37,12 +37,15 @@ or in the correction itself:
 Every arm except true_soft and true_values passes the masks through the same cylinder and
 margins that segment_plastic_metal applies.  All arms use the same seed, except otsu_seed1.
 
-The script also makes four references: the direct (FBP) reconstruction, MBIR without metal
-artifact reduction, and MBIR with the weights of gen_weights_mar computed from Otsu's metal
-mask (weights_otsu) and from the true metal mask (weights_true).  The MBIR references run as
-many iterations in total as the three passes of recon_plastic_metal.  Each MBIR reference also
-reconstructs the ideal sinogram with the same weights (recon_<arm>_ideal), which is the
-reference of its artifact measures.
+The script also makes five references: the direct (FBP) reconstruction, MBIR without metal
+artifact reduction, MBIR with the weights of gen_weights_mar computed from Otsu's metal mask
+(weights_otsu) and from the true metal mask (weights_true), and MBIR with transmission weights
+(transmission).  Transmission weights are the weights of gen_weights_mar without a metal mask.
+Two more arms, weights_otsu_gamma10 and weights_otsu_gamma30, are weights_otsu with gamma 10 and
+30 in place of 3.  They lower the weights of the rays through metal further.
+The MBIR references run as many iterations in total as the three passes of recon_plastic_metal.
+Each MBIR reference also reconstructs the ideal sinogram with the same weights
+(recon_<arm>_ideal), which is the reference of its artifact measures.
 
 The output is <output_dir>/<phantom>_<spectrum>_<photons>.npz, with the reconstructions, the
 segmentations of each pass, and the simulation.  measure_otsu_vs_true.py computes the error
@@ -66,7 +69,8 @@ import mar_sim
 ALL_ARMS = ['otsu', 'true_binary', 'true_soft', 'true_values', 'dilated', 'eroded',
             'true_metal_otsu_plastic', 'otsu_metal_true_plastic', 'best_thresholds',
             'otsu_dilated', 'otsu_dilated2', 'ideal',
-            'otsu_seed1', 'fbp', 'mbir', 'weights_otsu', 'weights_true', 'otsu_mar_weights']
+            'otsu_seed1', 'fbp', 'mbir', 'weights_otsu', 'weights_true',
+            'weights_otsu_gamma10', 'weights_otsu_gamma30', 'transmission', 'otsu_mar_weights']
 
 # The arms whose masks depend on the reconstruction of each pass.
 OTSU_ARMS = ('otsu', 'otsu_seed1')
@@ -77,6 +81,12 @@ SEED = 0
 # The settings of gen_weights_mar in the demo nsi/demo_fdk_mar_compare.py.
 MAR_WEIGHTS_BETA = 1.0
 MAR_WEIGHTS_GAMMA = 3.0
+# The arms that run MBIR with the weights of gen_weights_mar and no correction.  Each entry holds
+# the source of the metal mask and gamma.
+MAR_WEIGHTS_ARMS = {'weights_otsu': ('otsu', MAR_WEIGHTS_GAMMA),
+                    'weights_true': ('true', MAR_WEIGHTS_GAMMA),
+                    'weights_otsu_gamma10': ('otsu', 10.0),
+                    'weights_otsu_gamma30': ('otsu', 30.0)}
 NUM_PASSES = 3          # The default num_BH_iterations of recon_plastic_metal.
 ITERATIONS_PER_PASS = 15  # The default max_iterations of recon_plastic_metal.
 
@@ -286,18 +296,21 @@ def run_mar_arm(model, sim, weights, arm):
     return np.asarray(recon, dtype=np.float32), record
 
 
-def mar_weights(model, sim, source):
+def mar_weights(model, sim, source, gamma=MAR_WEIGHTS_GAMMA):
     """This function returns the weights of gen_weights_mar with the settings of the demo
     nsi/demo_fdk_mar_compare.py.  The metal mask comes from Otsu's segmentation of the direct
-    reconstruction if ``source`` is 'otsu', or from the true labels if it is 'true'."""
+    reconstruction if ``source`` is 'otsu', or from the true labels if it is 'true'.  The source
+    'true_shrunk' is the true metal shrunk by one voxel.  A larger ``gamma`` lowers the weights
+    of the rays through metal."""
     sino = sim['measured']
     if source == 'otsu':
         return mt.gen_weights_mar(model, sino, init_recon=model.recon_direct(sino),
-                                  beta=MAR_WEIGHTS_BETA, gamma=MAR_WEIGHTS_GAMMA)
-    labels = mar_measures.true_labels(sim['fractions'], sim['plastics'], sim['metals'])
-    return mt.gen_weights_mar(model, sino, init_recon=(labels >= 2).astype(np.float32),
-                              metal_threshold=0.5, beta=MAR_WEIGHTS_BETA,
-                              gamma=MAR_WEIGHTS_GAMMA)
+                                  beta=MAR_WEIGHTS_BETA, gamma=gamma)
+    metal = mar_measures.true_labels(sim['fractions'], sim['plastics'], sim['metals']) >= 2
+    if source == 'true_shrunk':
+        metal = ndimage.binary_erosion(metal, structure=growth_shape(sim))
+    return mt.gen_weights_mar(model, sino, init_recon=metal.astype(np.float32),
+                              metal_threshold=0.5, beta=MAR_WEIGHTS_BETA, gamma=gamma)
 
 
 def run_reference(model, sim, weights, arm):
@@ -308,10 +321,10 @@ def run_reference(model, sim, weights, arm):
     sino = sim['measured']
     if arm == 'fbp':
         return np.asarray(model.recon_direct(sino), dtype=np.float32), None
-    if arm == 'weights_otsu':
-        weights = mar_weights(model, sim, 'otsu')
-    elif arm == 'weights_true':
-        weights = mar_weights(model, sim, 'true')
+    if arm in MAR_WEIGHTS_ARMS:
+        weights = mar_weights(model, sim, *MAR_WEIGHTS_ARMS[arm])
+    elif arm == 'transmission':
+        weights = mt.gen_weights(sino, weight_type='transmission')
     recons = []
     for data in (sino, sim['ideal']):
         np.random.seed(SEED)
@@ -332,7 +345,7 @@ def main(phantom, spectrum, photons, output_dir, arms):
     results = {}
     for arm in arms:
         start = time.time()
-        if arm in ('fbp', 'mbir', 'weights_otsu', 'weights_true'):
+        if arm in ('fbp', 'mbir', 'transmission') or arm in MAR_WEIGHTS_ARMS:
             recon, recon_ideal = run_reference(model, sim, weights, arm)
             results[f'recon_{arm}'] = recon
             if recon_ideal is not None:

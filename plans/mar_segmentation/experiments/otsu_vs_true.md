@@ -38,6 +38,9 @@ and the reconstruction of an ideal sinogram, in percent of the attenuation of th
   has converged.  With the transmission-root weights, this changes the artifact RMS by at most 0.3
   points (part 7).
 
+`nsi_arms.md` repeats the comparisons of parts 1, 2, and 6 on a measured scan.  The main results
+hold there as well.
+
 ## Where the segmentation enters
 
 The MAR method is `TomographyModel.recon_plastic_metal` (mbirtorch/tomography_model.py:469).  It
@@ -154,15 +157,24 @@ the same weights.
 Every arm uses the same seed for the random voxel partitions of the solver.  The arm `otsu_seed1`
 repeats `otsu` with another seed.  It shows how much two runs differ for this reason alone.
 
-Four references do not use `recon_plastic_metal`: the direct reconstruction (`fbp`), MBIR without
-MAR (`mbir`), and MBIR with the weights of `gen_weights_mar`.  The weights come from Otsu's
-segmentation of the direct reconstruction (`weights_otsu`) or from the true metal mask
-(`weights_true`), with `beta=1` and `gamma=3` as in the demo.  The MBIR references run up to 45
-iterations, which is the limit of the three passes together.
+The references do not use `recon_plastic_metal`:
 
-All reconstructions use `ParallelBeamModel` with `sharpness=1.0`, positivity on, and
-`transmission_root` weights.  `recon_plastic_metal` runs with its defaults: 3 passes of up to 15
-iterations, a stop threshold of 0.2%, degree 3, `alpha=1`, `beta=0.002`, and `gamma=0.1`.
+* `fbp` is the direct reconstruction.
+* `mbir` is MBIR without MAR.
+* `transmission` is MBIR with transmission weights, exp(-y) for the sinogram value y.  These are the
+  weights of `gen_weights_mar` without a metal mask.
+* `weights_otsu` is MBIR with the weights of `gen_weights_mar`, with `beta=1` and `gamma=3` as in
+  the demo.  The metal mask is Otsu's segmentation of the direct reconstruction.
+* `weights_true` is `weights_otsu` with the true metal mask.
+* `weights_otsu_gamma10` and `weights_otsu_gamma30` are `weights_otsu` with gamma 10 and 30.  A
+  larger gamma lowers the weights of the rays through metal.
+
+The MBIR references run up to 45 iterations, which is the limit of the three passes together.
+
+All reconstructions use `ParallelBeamModel` with `sharpness=1.0` and positivity on.  The weights are
+transmission-root weights, exp(-y/2), if the arm does not name other weights.  `recon_plastic_metal`
+runs with its defaults: 3 passes of up to 15 iterations, a stop threshold of 0.2%, degree 3,
+`alpha=1`, `beta=0.002`, and `gamma=0.1`.
 
 ### Measures
 
@@ -203,6 +215,7 @@ The full tables are in the folder `results`:
 * `otsu_vs_true_cases.md` gives each case, with the segmentation of each pass.
 * `other_steps.md` holds the results of part 5.
 * `early_stops.md` holds the results of part 7.
+* `metal_rays.md` gives the sinogram values of the rays through metal in each scan.
 
 The tables below give the noisy cases.  The four noise-free cases agree with them to within 0.13
 points of artifact RMS.  The exception is the arm `best_thresholds` of the wires at 200 kV, with
@@ -447,6 +460,15 @@ With the true metal mask in its place, the error changes by at most 0.34 points 
 the wires, it rises by 1.2 points at 200 kV and by 2.5 points at 150 kV.  The true mask leaves out
 the voxels that hold less than half metal, as in part 2.
 
+**The metal mask and gamma.**  The low weights of the rays through metal cause most of the gain.
+With transmission weights, which have no metal mask, the error is 7.3 to 26.8%.  This is close to
+the 7.4 to 29.2% of `recon_plastic_metal` with Otsu.  Gamma sets how low the weights are.  With
+gamma 10 in place of 3, the error changes by -0.08 to +0.05 points.  Gamma 30 gives the same errors
+as gamma 10.  The reason is that gamma 3 already gives these rays almost no weight.  It multiplies
+their weights by exp(-3y), which is at most 0.013 for 90% of the rays through metal
+(`results/metal_rays.md`).  The metal of the measured scan in `nsi_arms.md` attenuates less.  There,
+gamma 10 leaves a lower error than gamma 3.
+
 **Cost inside the metal.**  The error leaves out the metal and the voxels within 2 voxels of it.
 With the MAR weights, the iron has 50 to 89% of its true value.  With `recon_plastic_metal` and
 Otsu, it has 70 to 94%.
@@ -533,10 +555,11 @@ correction with a perfect segmentation), and `ideal` (the reference).
 The set needs three additions before it is fixed:
 
 1. **Cases with stronger streaks.**  In this record, streaks reach a metal class only in the iron
-   and aluminum, and only in a few voxels (Results, part 3).  Streaks in real scans may be stronger,
-   because the simulation has no scatter and no detector blur.  The next step is to measure the
-   streaks in the direct reconstruction of a measured NSI scan.  Scatter can then be added to
-   `mar_sim.py` until the simulated streaks match.
+   and aluminum, and only in a few voxels (Results, part 3).  The streaks of the measured scan in
+   `nsi_arms.md` are about as strong as the strongest simulated ones.  They reach 2.3 to 2.7 times
+   the plastic attenuation, against 1.5 to 2.7 times in the simulation.  Scans of larger metal parts
+   may have stronger streaks, because they have more scatter.  Scatter can be added to `mar_sim.py`
+   for such cases.
 2. **Shapes that a shape prior does not assume.**  The phantoms are disks.  A method that assumes
    simple shapes would fit them exactly.  Such a method needs other shapes or the measured scans.
 3. **Moving metal, for the 4D scans.**  Greg said on 2026-12-28 that the metal in these scans is
@@ -551,21 +574,19 @@ Greg named the target scans on 2026-12-28: NSI scans and the 4D scans of the bra
 Photon-counting scans are left out for now.  He also said that CAD models can be assumed absent, and
 that a list of the object's materials may be an optional input.
 
-The NSI artifact phantom JB-033 was scanned with vertical metal parts and without them.  Both scans
-are public on the data depot, as `demo_nsi_vert_metal_all_views.tgz` and
-`demo_nsi_vert_no_metal_all_views.tgz`.  `mar_demo_data.tgz` is an older export of the scan with
-metal.  The scan without metal gives a reference for the plastic after the two volumes are
-registered.  The depot also holds a horizontal pair of the same phantom, with 2300 views, as a
-second measured case.
+**The NSI artifact phantom JB-033.**  This phantom was scanned with vertical metal parts and without
+them.  The scan without metal gives a reference for the plastic and a metal mask.
+`nsi_scan_pair.py` loads, reconstructs, and aligns the two scans, and `nsi_arms.md` gives the first
+results.  One arm takes about 8 minutes on one CPU thread with voxels of 0.58 mm.  Both scans are
+public on the data depot, as `demo_nsi_vert_metal_all_views.tgz` and
+`demo_nsi_vert_no_metal_all_views.tgz`.  `nsi_arms.md` uses smaller exports of both.  The cloud
+workspace cannot reach the data depot, so the files must come from Greg's Mac or from gautschi.  The
+depot also holds a horizontal pair of the same phantom, with 2300 views, as a second measured case.
 
-The branch `4dbhc` was tested on the 4D scan Tella_15cP, with 24 frames.  A crop of this scan would
-test the 4D segmentation, which applies one set of Otsu thresholds to all frames.
+**The 4D scan Tella_15cP.**  The branch `4dbhc` was tested on this scan, with 24 frames.  A crop of
+the scan would test the 4D segmentation, which applies one set of Otsu thresholds to all frames.
 
-
-
-The scans are large, and the cloud workspace cannot reach the data depot.  So a crop of about 16
-slices should be prepared once, on Greg's Mac or on gautschi, and stored where cloud threads can
-read it.  The Lilly autoinjector scans are private, so their results can appear only as tables.
+The Lilly autoinjector scans are private, so their results can appear only as tables.
 
 ### Error measures
 
@@ -595,8 +616,8 @@ The results have these limits:
 * The scans are small: parallel beam, 256 views, 128 channels, and 8 slices.  The NSI scans are cone
   beam.
 * The voxel of 0.75 mm is large in comparison with the metal parts, which are 1 to 14 mm wide.  The
-  mismatch at the metal edges depends on the voxel size and on the blur of the scanner.  So the
-  results of parts 5 and 6 need a test on a measured scan.
+  mismatch at the metal edges depends on the voxel size and on the blur of the scanner.
+  `nsi_arms.md` tests part 6 on a measured scan.  Part 5 still needs such a test.
 * The simulation has no scatter, no detector blur, no focal spot blur, and no electronic noise.
 * All noisy cases use one photon count, 10^5 per ray.
 * The phantoms are disks of iron and aluminum in one plastic, PMMA.
@@ -624,4 +645,5 @@ python other_steps.py rods 200kV_Cu0.9mm wires 150kV_Al1mm      # the other step
 python other_steps.py --settings base,projector_data rods 200kV_Cu0.9mm   # chosen settings
 python early_stops.py large_metal 150kV_Al1mm 1e5 out/large_metal_150kV_Al1mm_1e5.npz
 python early_stops.py large_metal 150kV_Al1mm 1e5 out/large_metal_150kV_Al1mm_1e5.npz no_correction:mar
+python metal_rays.py out                                        # sinogram values on the rays through metal
 ```

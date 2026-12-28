@@ -32,7 +32,11 @@ COLUMNS = [('mbir', 'MBIR, no MAR'), ('otsu', 'Otsu'), ('otsu_seed1', 'Otsu, see
            ('true_binary', 'true labels'), ('dilated', 'true, metal dilated'),
            ('eroded', 'true, metal eroded'), ('true_soft', 'true fractions'),
            ('true_values', 'true fractions and metal values'),
-           ('weights_otsu', 'MAR weights, Otsu'), ('weights_true', 'MAR weights, true'),
+           ('transmission', 'transmission weights'),
+           ('weights_otsu', 'MAR weights, Otsu'),
+           ('weights_otsu_gamma10', 'MAR weights, gamma 10'),
+           ('weights_otsu_gamma30', 'MAR weights, gamma 30'),
+           ('weights_true', 'MAR weights, true'),
            ('otsu_mar_weights', 'Otsu with MAR weights')]
 
 # The counts of the table that compares the first segmentation with and without beam hardening.

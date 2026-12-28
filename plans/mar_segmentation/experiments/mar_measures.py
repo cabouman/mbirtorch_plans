@@ -68,15 +68,18 @@ def streak_voxels(streak_image, plastic_value):
 
 def evaluation_masks(labeled_region, distance, slices, streaks=None):
     """This function returns the masks of the image measures: 'all' (every voxel farther than
-    BOUNDARY_DISTANCE from metal), 'near', and 'far'.  ``slices`` is the list of evaluation
-    slices.  If ``streaks`` is given, the masks also include 'streaks' and 'no_streaks', which
-    split 'all' by the streak region."""
+    BOUNDARY_DISTANCE from metal), 'near', and 'far'.  The mask 'edge' is not part of 'all'.  It
+    holds the voxels without metal that lie at most BOUNDARY_DISTANCE from metal.  ``slices`` is
+    the list of evaluation slices.  If ``streaks`` is given, the masks also include 'streaks' and
+    'no_streaks', which split 'all' by the streak region."""
     in_slices = np.zeros(labeled_region.shape, dtype=bool)
     in_slices[:, :, slices] = True
     base = labeled_region & in_slices & (distance > BOUNDARY_DISTANCE)
     masks = {'all': base,
              'near': base & (distance <= NEAR_DISTANCE),
-             'far': base & (distance > NEAR_DISTANCE)}
+             'far': base & (distance > NEAR_DISTANCE),
+             'edge': (labeled_region & in_slices & (distance > 0)
+                      & (distance <= BOUNDARY_DISTANCE))}
     if streaks is not None:
         masks['streaks'] = base & streaks
         masks['no_streaks'] = base & ~streaks
@@ -150,7 +153,7 @@ def image_scores(recon, reference, true_image, plastic_value, masks):
     The returned values are percentages of ``plastic_value``, the attenuation of the plastic:
     artifact_X is the RMS of recon - reference over mask X of evaluation_masks;
     bias_X is the mean of recon - reference over mask X;
-    error_all is the RMS of recon - true_image over mask 'all'.
+    error_X is the RMS of recon - true_image over mask X.
     The reference is the reconstruction from the ideal sinogram, so the artifact values measure
     what the metal artifact reduction leaves, without the noise and blur that both volumes share.
     """
@@ -160,5 +163,5 @@ def image_scores(recon, reference, true_image, plastic_value, masks):
         difference = (recon - reference)[mask]
         out[f'artifact_{name}'] = float(np.sqrt(np.mean(difference ** 2)) * scale)
         out[f'bias_{name}'] = float(np.mean(difference) * scale)
-    out['error_all'] = float(np.sqrt(np.mean((recon - true_image)[masks['all']] ** 2)) * scale)
+        out[f'error_{name}'] = float(np.sqrt(np.mean((recon - true_image)[mask] ** 2)) * scale)
     return out
