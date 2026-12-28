@@ -921,16 +921,16 @@ We would add two things to the try clause:
 
 ### State of the branch
 
-**The branch `claude/faster-projections` ends at commit 9a6f8f2, and all its tests pass.**  It starts at mbirtorch 0.2.1
-(commit ae82c8f).  The last two commits change only comments, so we ran the tests with the commit before them, 6310a78.
-All 593 tests passed on two MI210s.  On one H100, all 562 tests that need only one GPU passed.  On two H100s, all 549
-tests of the earlier commit ec4f780 passed.  `experiments/time_final_version.md` and `experiments/time_on_amd.md` give
-the results.
+**The branch `claude/faster-projections` ends at commit 6bdcc9c, and all its tests pass.**  It starts at mbirtorch 0.2.1
+(commit ae82c8f).  The last three commits change only comments and tests, so we ran the tests with the commit before
+them, 6310a78.  All 593 tests passed on two MI210s.  On one H100, all 562 tests that need only one GPU passed.  On two
+H100s, all 549 tests of the earlier commit ec4f780 passed.  `experiments/time_final_version.md` and
+`experiments/time_on_amd.md` give the results.
 
-**The branch `greg_dev` contains all these changes (merge 687707a).**  The nightly runs `greg_dev`, and it measured this
-merge in the evening of 2026-12-27.  All 601 GPU tests passed on H100s, including those that need two GPUs.  This number
-includes tests of other changes in `greg_dev`.  The times on one and two H100s agree with those of Section 4, which also
-gives the times on four.  The branch is not merged into `prerelease` or `main`.
+**The branch `greg_dev` contains all these changes.**  The nightly runs `greg_dev`, and it measured commit 9a6f8f2
+(merge 687707a) in the evening of 2026-12-27.  All 601 GPU tests passed on H100s, including those that need two GPUs.
+This number includes tests of other changes in `greg_dev`.  The times on one and two H100s agree with those of
+Section 4, which also gives the times on four.  The branch is not merged into `prerelease` or `main`.
 
 Greg wants no pull request before more discussion and testing (2026-12-25).
 

@@ -410,6 +410,12 @@ Claude agents that had not written the code then reviewed the last ten commits. 
 | 6310a78 | The check of each kernel at its first use has 400 detector rows and 56 channels (Section 2.5) |
 | 3b88a42, 9a6f8f2 | Two comments |
 
+One more commit changes only the tests.  Greg approved it on 2026-12-27:
+
+| Commit | Content |
+|---|---|
+| 6bdcc9c | Fewer tests, without those that check only details of the code (Section 2.7) |
+
 These files change:
 
 | File | Change |
@@ -1197,7 +1203,8 @@ report the device `cuda:0`.  Commit 7fe8ee0 therefore looks up the number of the
 
 ### 2.7 Tests
 
-The branch adds tests to mbirtorch's test suite.
+The branch adds tests to mbirtorch's test suite.  Commit 6bdcc9c removed some of them again.  The remaining tests check
+for wrong results, crashes, and lost gains in speed or memory.
 
 - **The kernel order** (`tests/test_vcd_sinograms.py`).  The tests compare projections and reconstructions in both
   orders, for all three geometries and on one and two GPUs.  Other tests count the copies of the VCD loop.  The loop
@@ -1205,14 +1212,13 @@ The branch adds tests to mbirtorch's test suite.
 - **The choice of the order** (the same file).  VCD keeps the usual order in three cases: few detector rows, too little
   memory on one of the GPUs, and a replaced method (Section 2.4).  VCD also runs for a geometry without projection
   kernels of its own.  Another test checks that prepared weights need no more memory than today.
-- **The 32-bit indices** (the same file).  One test fails if someone raises the limit of a batch above 6.4 GiB.  Another
-  test allows fewer values in a batch and expects an error from each of the four launch functions.  These tests need no
-  GPU.
+- **The 32-bit indices** (the same file).  One test allows fewer values in a batch and expects an error from each of the
+  four launch functions.  It needs no GPU.
 - **The back kernels** (`tests/test_triton_cone.py`, `tests/test_triton_multiaxis.py`, and
   `tests/test_triton_parallel.py`).  In the new tests, the volume extends past the detector rows or the detector
   channels at both ends.  One test uses a batch of views with more than 2^31 values.
 - **The sizes of the programs** (`tests/test_triton_cone.py` and `tests/test_triton_multiaxis.py`).  Two tests compare
-  the back kernels with mbirtorch's torch code for 10 to 1000 slices.  They run the programs of launches with few voxels
+  the back kernels with mbirtorch's torch code for 40 to 600 slices.  They run the programs of launches with few voxels
   and those of launches with many voxels.  Two more tests compare the forward kernels with it for 12 to 150 detector
   rows.  Another test checks that the ranges contain each slice exactly once, for 32 and 64 threads in a warp and for
   several footprints.  Two tests check the number of warps and the number of threads of a forward projection.  One test
@@ -1222,9 +1228,8 @@ The branch adds tests to mbirtorch's test suite.
   a footprint weight of exactly zero.  In cone beam, one test has pixel columns behind the source.
 - **The new forward kernel of ordinary parallel beam** (`tests/test_triton_parallel.py`).  The detector has several
   blocks of channels, and some pixel columns project outside the detector.  Other tests replace the values of a stored
-  sinogram, compare both forward kernels, and start the kernel twice.  Both starts must give identical results.  Two
-  tests run with few and with many detector rows.  They cover programs that read 16 pixel columns at once and programs
-  that read one.
+  sinogram and start the kernel twice.  Both starts must give identical results.  Two tests run with few and with many
+  detector rows.  They cover programs that read 16 pixel columns at once and programs that read one.
 
 The older tests of the kernels compare them with mbirtorch's torch code.  Most of them run without a change for the new
 kernels.  The tests of today's forward kernel for ordinary parallel beam are gone, because they tested parts that the
