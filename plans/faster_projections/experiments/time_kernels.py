@@ -411,6 +411,11 @@ for geometry in ('cone', 'multiaxis_parallel', 'parallel'):
                                                 for kernel in ('today', 'corrected', 'best_sizes')]
         VOXELS[f'{name}_larger_voxels'] = VOXELS[f'larger_voxels_{geometry}']
     GEOMETRIES.update({key: geometry for key in EXPERIMENTS if key.startswith(name)})
+# This experiment does the same as few_rows_rounding for multi-axis parallel beam and the version best_sizes.
+name = 'few_rows_rounding_multiaxis_parallel'
+EXPERIMENTS[name] = [*(('today', workload) for workload in ('recon', 'recon', 'recon', *RECONS_WITH_OTHER_ROUNDING)),
+                     *(('best_sizes', workload) for workload in ('recon', 'recon', *RECONS_WITH_OTHER_ROUNDING))]
+GEOMETRIES[name], SIZES[name] = 'multiaxis_parallel', FEW_ROWS
 REPEATS = 5                     # The number of timed runs of a projection, after one run that compiles the kernel.
 RECON_REPEATS = 2               # The same number for a reconstruction.
 SMALLER_SIZE_REPEATS = 10       # The same number for every workload at one of the sizes in SIZES.
