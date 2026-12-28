@@ -39,7 +39,8 @@ and the reconstruction of an ideal sinogram, in percent of the attenuation of th
   points (part 7).
 
 `nsi_arms.md` repeats the comparisons of parts 1, 2, and 6 on a measured scan.  The main results
-hold there as well.
+hold there as well.  A perfect metal mask lowers the error there by 3% with voxels of 0.58 mm and by
+14% with voxels of 0.29 mm.
 
 ## Where the segmentation enters
 

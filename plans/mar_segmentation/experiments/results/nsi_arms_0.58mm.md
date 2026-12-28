@@ -122,6 +122,37 @@ RMS difference from the scan without metal, in percent of the plastic attenuatio
 | otsu_no_positivity | 9.45 | 13.24 | 4.07 | 15.92 | 9.41 | 8.07 | 6.67 | 20.71 | 3.13 | 46.41 | 1.98 | +0.78 |
 | mbir_mar_weights_no_positivity | 5.95 | 8.01 | 3.33 | 9.14 | 8.48 | 4.62 | 3.39 | 12.08 | 3.39 | 33.19 | 1.94 | +0.66 |
 
+The same difference for ranges of the distance from metal, for the voxels farther than 1.2 mm from air, over [86528, 7096, 21261, 58171] voxels:
+
+| arm | 1.2 to 20 mm | 1.2 to 2.4 mm | 2.4 to 5 mm | 5 to 20 mm |
+|---|---|---|---|---|
+| direct | 20.26 | 47.25 | 24.77 | 10.69 |
+| mbir | 20.55 | 47.22 | 25.86 | 10.58 |
+| otsu | 11.22 | 28.59 | 13.19 | 4.89 |
+| otsu_seed1 | 11.27 | 28.69 | 13.30 | 4.89 |
+| otsu_grown | 9.95 | 25.81 | 11.29 | 4.40 |
+| otsu_grown2 | 10.54 | 27.39 | 12.05 | 4.53 |
+| pocket | 10.92 | 27.92 | 12.77 | 4.78 |
+| pocket_soft | 12.31 | 31.42 | 14.55 | 5.26 |
+| pocket_grown | 9.94 | 25.75 | 11.31 | 4.38 |
+| pocket_shrunk | 20.07 | 49.18 | 25.24 | 8.45 |
+| mbir_transmission | 19.00 | 46.53 | 23.63 | 8.29 |
+| mbir_mar_weights_gamma1 | 15.27 | 40.66 | 17.83 | 5.39 |
+| mbir_mar_weights | 6.71 | 18.07 | 6.68 | 3.30 |
+| mbir_mar_weights_gamma10 | 3.83 | 8.07 | 3.38 | 3.11 |
+| mbir_mar_weights_gamma30 | 4.08 | 8.89 | 3.73 | 3.17 |
+| mbir_mar_weights_gamma10_pocket | 3.99 | 8.40 | 3.69 | 3.17 |
+| mbir_mar_weights_gamma10_pocket_shrunk | 8.78 | 23.22 | 9.52 | 3.96 |
+| mbir_mar_weights_pocket | 6.79 | 18.18 | 6.83 | 3.33 |
+| mbir_mar_weights_otsu_start | 6.76 | 18.22 | 6.74 | 3.30 |
+| no_correction_mar_weights | 7.12 | 19.11 | 7.25 | 3.41 |
+| otsu_mar_weights | 5.60 | 14.57 | 5.43 | 3.17 |
+| otsu_grown_mar_weights | 5.20 | 13.28 | 4.89 | 3.15 |
+| pocket_mar_weights | 5.55 | 14.41 | 5.35 | 3.16 |
+| mbir_no_positivity | 22.04 | 54.39 | 26.97 | 9.79 |
+| otsu_no_positivity | 11.21 | 28.75 | 13.15 | 4.78 |
+| mbir_mar_weights_no_positivity | 7.44 | 20.29 | 7.56 | 3.35 |
+
 Mean value (standard deviation) inside each metal part, divided by the plastic attenuation, over [1010, 228, 45, 23] voxels:
 
 | arm | part 1 | part 2 | part 3 | part 4 |
@@ -152,6 +183,37 @@ Mean value (standard deviation) inside each metal part, divided by the plastic a
 | mbir_no_positivity | 11.2 (1.7) | 12.8 (1.2) | 15.8 (1.6) | 18.2 (2.5) |
 | otsu_no_positivity | 10.7 (0.8) | 10.2 (0.4) | 11.7 (0.7) | 13.1 (1.4) |
 | mbir_mar_weights_no_positivity | 11.6 (2.6) | 12.8 (1.2) | 16.0 (0.6) | 19.3 (0.8) |
+
+Volume of each metal part divided by the volume of its pocket (Dice coefficient of the two):
+
+| arm | part 1 | part 2 | part 3 | part 4 |
+|---|---|---|---|---|
+| direct | 1.00 (0.96) | 0.88 (0.92) | 0.81 (0.90) | 0.78 (0.91) |
+| mbir | 0.91 (0.93) | 0.87 (0.91) | 0.81 (0.90) | 0.79 (0.92) |
+| otsu | 0.78 (0.86) | 0.75 (0.85) | 0.78 (0.86) | 0.79 (0.92) |
+| otsu_seed1 | 0.78 (0.86) | 0.75 (0.85) | 0.80 (0.87) | 0.79 (0.92) |
+| otsu_grown | 0.90 (0.93) | 0.82 (0.91) | 0.78 (0.88) | 0.78 (0.91) |
+| otsu_grown2 | 0.92 (0.94) | 0.84 (0.91) | 0.80 (0.90) | 0.78 (0.91) |
+| pocket | 0.79 (0.87) | 0.80 (0.89) | 0.77 (0.88) | 0.78 (0.91) |
+| pocket_soft | 0.73 (0.83) | 0.81 (0.88) | 0.81 (0.89) | 0.80 (0.92) |
+| pocket_grown | 0.87 (0.92) | 0.81 (0.90) | 0.77 (0.88) | 0.78 (0.91) |
+| pocket_shrunk | 1.37 (0.65) | 1.27 (0.69) | 1.50 (0.61) | 10.04 (0.12) |
+| mbir_transmission | 0.86 (0.90) | 0.85 (0.91) | 0.81 (0.90) | 0.79 (0.92) |
+| mbir_mar_weights_gamma1 | 0.78 (0.86) | 0.83 (0.90) | 0.81 (0.90) | 0.79 (0.92) |
+| mbir_mar_weights | 0.78 (0.87) | 0.80 (0.89) | 0.77 (0.88) | 0.75 (0.89) |
+| mbir_mar_weights_gamma10 | 1.13 (0.93) | 1.03 (0.95) | 0.88 (0.90) | 0.72 (0.85) |
+| mbir_mar_weights_gamma30 | 1.18 (0.91) | 1.15 (0.90) | 1.02 (0.94) | 0.92 (0.90) |
+| mbir_mar_weights_gamma10_pocket | 1.14 (0.93) | 1.02 (0.95) | 0.83 (0.91) | 0.69 (0.85) |
+| mbir_mar_weights_gamma10_pocket_shrunk | 0.81 (0.89) | 0.86 (0.93) | 0.60 (0.76) | 0.69 (0.85) |
+| mbir_mar_weights_pocket | 0.78 (0.87) | 0.80 (0.89) | 0.77 (0.88) | 0.75 (0.89) |
+| mbir_mar_weights_otsu_start | 0.79 (0.87) | 0.81 (0.89) | 0.77 (0.88) | 0.75 (0.89) |
+| no_correction_mar_weights | 0.82 (0.89) | 0.80 (0.89) | 0.78 (0.88) | 0.76 (0.90) |
+| otsu_mar_weights | 0.77 (0.86) | 0.78 (0.88) | 0.71 (0.83) | 0.68 (0.84) |
+| otsu_grown_mar_weights | 0.82 (0.89) | 0.79 (0.88) | 0.73 (0.85) | 0.69 (0.85) |
+| pocket_mar_weights | 0.78 (0.87) | 0.77 (0.88) | 0.73 (0.85) | 0.72 (0.87) |
+| mbir_no_positivity | 0.92 (0.94) | 0.87 (0.92) | 0.81 (0.90) | 0.79 (0.92) |
+| otsu_no_positivity | 0.78 (0.86) | 0.75 (0.85) | 0.79 (0.87) | 0.79 (0.92) |
+| mbir_mar_weights_no_positivity | 0.83 (0.89) | 0.84 (0.91) | 0.79 (0.89) | 0.76 (0.90) |
 
 Otsu's segmentation of each reconstruction, compared with the pockets:
 

@@ -11,9 +11,11 @@ script prints tables in Markdown:
 2. the segmentation of each pass of each arm, compared with the pockets, with Otsu's thresholds;
 3. the RMS difference between each reconstruction and the reference, in percent of the plastic
    attenuation;
-4. the mean value inside each metal part, divided by the plastic attenuation;
-5. Otsu's segmentation of each reconstruction, compared with the pockets, which shows how well the
-   reconstruction keeps the shape of the metal.
+4. the same difference for ranges of the distance from metal in mm, which allows a comparison of
+   reconstructions with different voxel sizes;
+5. the mean value inside each metal part, divided by the plastic attenuation;
+6. the volume and the shape of each metal part, compared with its pocket;
+7. Otsu's segmentation of each reconstruction, compared with the pockets.
 
 The measures use the plastic voxels that lie farther than EDGE_DISTANCE voxels from air and
 farther than BOUNDARY_DISTANCE voxels (mar_measures.py) from metal.  The two scans differ in
@@ -49,9 +51,16 @@ EDGE_DISTANCE = 2
 # The values inside a metal part are averaged over the voxels farther than this many voxels from
 # the voxels outside the part.
 CORE_DISTANCE = 1
+# The metal of a part is looked for within this distance of its pocket, in mm.
+METAL_SEARCH_MM = 2.4
 # The ranges of distance from a pocket, in voxels, in the table of the direct reconstruction.
 SHELLS = [(1, 2), (2, 3)]
 PERCENTILES = [0, 0.1, 1, 50, 99, 99.9, 100]
+# The ranges of distance from a pocket, in mm, in the table for the comparison of voxel sizes.  The
+# table leaves out the voxels within AIR_DISTANCE_MM of air.  The value 1.2 mm is 2 voxels of the
+# coarser voxel size.
+DISTANCE_RANGES_MM = [(1.2, 20), (1.2, 2.4), (2.4, 5), (5, 20)]
+AIR_DISTANCE_MM = 1.2
 
 
 def grown(mask, steps):
@@ -133,6 +142,25 @@ def rms_table(arms, reference, plastic, masks):
     return '\n'.join(lines)
 
 
+def distance_table(arms, pair, voxel):
+    """This function returns the table of the RMS difference from the reference for ranges of the
+    distance from metal.  ``voxel`` is the voxel size in mm."""
+    label, reference, plastic = pair['pocket_label'], pair['reference'], float(pair['plastic'])
+    distance = voxel * ndimage.distance_transform_edt(label == 0)
+    solid = (reference >= 0.5 * plastic) | (label > 0)
+    inside = (labeled_region(label.shape)
+              & (voxel * ndimage.distance_transform_edt(solid) > AIR_DISTANCE_MM))
+    masks = [inside & (distance > a) & (distance <= b) for a, b in DISTANCE_RANGES_MM]
+    lines = ['| arm | ' + ' | '.join(f'{a} to {b} mm' for a, b in DISTANCE_RANGES_MM) + ' |',
+             '|---|' + '---|' * len(masks)]
+    for arm, data in arms.items():
+        difference = 100 * (data['recon'] - reference) / plastic
+        lines.append(f'| {arm} | '
+                     + ' | '.join(f'{np.sqrt(np.mean(difference[m] ** 2)):.2f}' for m in masks)
+                     + ' |')
+    return '\n'.join(lines), [int(m.sum()) for m in masks]
+
+
 def segmentation_table(arms, sim, masks, plastic):
     """This function returns the table of the segmentation of each pass, compared with the
     pockets.  A pass has two rows if the arm does not use Otsu's masks as they are."""
@@ -178,6 +206,31 @@ def metal_table(arms, label, plastic):
                  f"({data['recon'][c].std() / plastic:.1f})" for c in cores]
         lines.append(f'| {arm} | ' + ' | '.join(cells) + ' |')
     return '\n'.join(lines), [int(c.sum()) for c in cores]
+
+
+def volume_table(arms, pair, voxel):
+    """This function returns the table of the size of each metal part.  A cell gives the volume of
+    the part divided by the volume of its pocket, and in parentheses the Dice coefficient of the
+    part and the pocket.  A voxel belongs to the part if its value is above the middle between the
+    value of the plastic and the mean value inside the part.  ``voxel`` is the voxel size in mm."""
+    label, plastic = pair['pocket_label'], float(pair['plastic'])
+    distance, nearest = ndimage.distance_transform_edt(label == 0, return_indices=True)
+    closest = np.where(voxel * distance <= METAL_SEARCH_MM, label[tuple(nearest)], 0)
+    parts = range(1, label.max() + 1)
+    lines = ['| arm | ' + ' | '.join(f'part {k}' for k in parts) + ' |',
+             '|---|' + '---|' * len(parts)]
+    for arm, data in arms.items():
+        cells = []
+        for k in parts:
+            pocket = label == k
+            core = ndimage.distance_transform_edt(pocket) > CORE_DISTANCE
+            level = 0.5 * (plastic + data['recon'][core].mean())
+            metal = (closest == k) & (data['recon'] > level)
+            volume = metal.sum() / pair['pocket_fraction'][closest == k].sum()
+            dice = 2 * (metal & pocket).sum() / (metal.sum() + pocket.sum())
+            cells.append(f'{volume:.2f} ({dice:.2f})')
+        lines.append(f'| {arm} | ' + ' | '.join(cells) + ' |')
+    return '\n'.join(lines)
 
 
 def shape_table(arms, sim):
@@ -238,10 +291,18 @@ def main(work):
     print(table + '\n')
     print('RMS difference from the scan without metal, in percent of the plastic attenuation:\n')
     print(rms_table(arms, reference, plastic, masks) + '\n')
+    voxel = float(model.get_params('delta_voxel'))
+    table, counts = distance_table(arms, pair, voxel)
+    print('The same difference for ranges of the distance from metal, for the voxels farther than '
+          f'{AIR_DISTANCE_MM} mm from air, over {counts} voxels:\n')
+    print(table + '\n')
     table, counts = metal_table(arms, pair['pocket_label'], plastic)
     print('Mean value (standard deviation) inside each metal part, divided by the plastic '
           f'attenuation, over {counts} voxels:\n')
     print(table + '\n')
+    print('Volume of each metal part divided by the volume of its pocket (Dice coefficient of the '
+          'two):\n')
+    print(volume_table(arms, pair, voxel) + '\n')
     print("Otsu's segmentation of each reconstruction, compared with the pockets:\n")
     print(shape_table(arms, sim))
 
