@@ -50,3 +50,9 @@ reconstruction.  Commit d37f4d6 keeps these tensors between projections, and the
 
 **Limits.**  Each case ran on one node, and each version ran in two processes.  The data are synthetic.  All timing used one
 GPU.  Jobs: 21444040 (cone, denoise, cone_large, and translation with 11fe097) and 21445023 (translation with d37f4d6).
+
+**Correction of 2026-12-28.**  The script sets the same random seed before each scan, so each scan uses the same random
+partitions of the pixels.  A review found that a new partition could still cause a compilation, because the length of the
+lists of neighboring pixels depended on it.  On a CPU, three of five denoiser calls without a seed compiled again.  With
+mbirtorch commit 58efc44, the length is the same for every partition, and later calls no longer compile.  The table above
+comes from the code before this correction.
