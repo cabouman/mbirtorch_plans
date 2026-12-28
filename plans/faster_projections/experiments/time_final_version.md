@@ -15,9 +15,9 @@ today's version, and do mbirtorch's tests pass?
 
 ## Method
 
-The last version is commit 6310a78.  The branch has three more commits.  3b88a42 and 9a6f8f2 change only comments, and
-6bdcc9c reduces the number of tests.  Section 2.1 of `changes.md` lists all commits.  Today's version is mbirtorch
-0.2.1, commit ae82c8f.  The tables call these two versions "Last version" and "Today".
+The last version is commit 6310a78.  The branch has four more commits, which change only comments and tests.
+Section 2.1 of `changes.md` lists all commits.  Today's version is mbirtorch 0.2.1, commit ae82c8f.  The tables call
+these two versions "Last version" and "Today".
 
 The case is the nightly's largest one: 1024 views, 1008 detector rows, and 992 channels.  The page uses these workloads:
 

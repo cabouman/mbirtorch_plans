@@ -133,7 +133,8 @@ this takes 2.57 ms.
 
 - **More slices per thread save work.**  The kernel computes the channels and their weights once for each pixel column,
   and more slices share this work.
-- **Groups of fewer than 16 slices are slow.**  The threads of a warp then read rows that are far apart.
+- **Groups of fewer than 16 slices are slow.**  The threads of a warp then read rows that are far apart.  With groups of
+  8 slices, the cone beam kernel took 33% longer for 32 slices on an H100 and 36% longer on an MI210.
 - **We do not know why 16 slices per thread are slow in multi-axis parallel beam on an H100.**  We tested one
   explanation.  With many slices, the L1 cache could lose the detector rows between the reads of the three rows of a
   footprint.  The kernel should then be faster if it reads the three rows of one channel together.  It is slower.  For

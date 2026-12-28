@@ -410,11 +410,13 @@ Claude agents that had not written the code then reviewed the last ten commits. 
 | 6310a78 | The check of each kernel at its first use has 400 detector rows and 56 channels (Section 2.5) |
 | 3b88a42, 9a6f8f2 | Two comments |
 
-One more commit changes only the tests.  Greg approved it on 2026-12-27:
+Two more commits change no code of mbirtorch.  Greg asked for a review of the comments on 2026-12-28, and he approved
+the smaller set of tests on 2026-12-27:
 
 | Commit | Content |
 |---|---|
 | 6bdcc9c | Fewer tests, without those that check only details of the code (Section 2.7) |
+| 541534b | Shorter and more exact comments, docstrings, and documentation, and another number of rows in one test |
 
 These files change:
 

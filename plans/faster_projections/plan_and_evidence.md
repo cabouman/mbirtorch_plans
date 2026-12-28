@@ -1,7 +1,7 @@
 # Faster projections: plan and evidence
 
 Status: ACTIVE
-Updated: 2026-12-27
+Updated: 2026-12-28
 Code: mbirtorch branch claude/faster-projections (on main ae82c8f, merged into greg_dev, not into prerelease)
 Next step: Greg reviews the branch claude/faster-projections and decides the open points at the end of Section 1.
 
@@ -65,7 +65,7 @@ differ by at most 9.0e-5 of the largest value.  We compared every 15th pixel col
 - With at most 64 detector rows on an H100, 15 iterations take 96% to 106% of today's time.
 - At the smallest sizes of the nightly, the VCD test takes up to 7% or 26 ms longer.
 - At the middle sizes of the nightly, a second H100 no longer saves time in cone beam and multi-axis parallel beam.
-- With four H100s, ordinary parallel beam takes 92% of today's time at the largest size of the nightly.
+- With four H100s, ordinary parallel beam takes 86% to 92% of today's time at the largest size of the nightly.
 - Reconstructions with at most 128 views on each GPU, or with weights that are already on the GPU, need more memory
   (Section 8).
 
@@ -320,21 +320,21 @@ faster than one.  The table shows that they are not faster on the branch.
 | Multi-axis parallel beam | Today | 1.89 s | 1.59 s |
 | Multi-axis parallel beam | Branch | 1.17 s | 1.39 s |
 
-**With four H100s, the branch saves less time, and in ordinary parallel beam it saves only 8%.**  At the largest size,
-mbirtorch uses four GPUs by default if the computer has them.  This table gives the times of the VCD test in the
-nightly.  Each time belongs to one run of the nightly, so it is less certain than the other times of this section.
+**With four H100s, the branch saves less time, and in ordinary parallel beam it saves only 8% to 14%.**  At the largest
+size, mbirtorch uses four GPUs by default if the computer has them.  This table gives the times of the VCD test in the
+nightly.  The nightly has run the changed kernels twice, and the table shows both times.
 
-| Geometry | H100s | Today | Branch | Branch relative to today |
+| Geometry | H100s | Today | Branch, two runs | Branch relative to today |
 |---|---|---|---|---|
-| Cone beam | 2 | 24.0 s | 13.6 s | 57% |
-| Cone beam | 4 | 14.5 s | 9.5 s | 65% |
-| Ordinary parallel beam | 2 | 8.4 s | 5.4 s | 65% |
-| Ordinary parallel beam | 4 | 5.7 s | 5.2 s | 92% |
+| Cone beam | 2 | 24.0 s | 13.6 s and 13.6 s | 57% and 56% |
+| Cone beam | 4 | 14.5 s | 9.5 s and 9.2 s | 65% and 63% |
+| Ordinary parallel beam | 2 | 8.4 s | 5.4 s and 5.2 s | 65% and 63% |
+| Ordinary parallel beam | 4 | 5.7 s | 5.2 s and 4.9 s | 92% and 86% |
 
-In ordinary parallel beam, the branch is hardly faster on four H100s than on two.  The new forward kernel brings no gain
-there.  The version before it (commit 83730f1) also took 5.2 s on four H100s, although it took 12.3 s instead of 9.7 s
-on one.  We do not know the reason.  The new kernel sorts the pixels, so it needs more calls of torch functions for each
-launch.  The CPU may therefore limit the time.  We have not tested this.
+In ordinary parallel beam, four H100s save only 3% and 7% of the time of two.  The new forward kernel brings little gain
+there.  The version before it (commit 83730f1) took 5.2 s on four H100s.  On one H100, the new kernel saves 21%.  We do
+not know the reason for the difference.  The new kernel sorts the pixels, so it needs more calls of torch functions for
+each launch.  The CPU may therefore limit the time.  We have not tested this.
 
 The file `_min_problem_sizes.py` contains the smallest sizes at which mbirtorch uses two or four GPUs.  They were
 measured in August 2026, and mbirtorch already reports that they may be out of date.  They should be measured again
@@ -921,16 +921,17 @@ We would add two things to the try clause:
 
 ### State of the branch
 
-**The branch `claude/faster-projections` ends at commit 6bdcc9c, and all its tests pass.**  It starts at mbirtorch 0.2.1
-(commit ae82c8f).  The last three commits change only comments and tests, so we ran the tests with the commit before
+**The branch `claude/faster-projections` ends at commit 541534b, and all its tests pass.**  It starts at mbirtorch 0.2.1
+(commit ae82c8f).  The last four commits change only comments and tests, so we ran the tests with the commit before
 them, 6310a78.  All 593 tests passed on two MI210s.  On one H100, all 562 tests that need only one GPU passed.  On two
 H100s, all 549 tests of the earlier commit ec4f780 passed.  `experiments/time_final_version.md` and
 `experiments/time_on_amd.md` give the results.
 
 **The branch `greg_dev` contains all these changes.**  The nightly runs `greg_dev`, and it measured commit 9a6f8f2
 (merge 687707a) in the evening of 2026-12-27.  All 601 GPU tests passed on H100s, including those that need two GPUs.
-This number includes tests of other changes in `greg_dev`.  The times on one and two H100s agree with those of
-Section 4, which also gives the times on four.  The branch is not merged into `prerelease` or `main`.
+The next nightly, on 2026-12-28, ran the smaller set of tests, and all 389 passed.  These numbers include tests of other
+changes in `greg_dev`.  The times on one and two H100s agree with those of Section 4, which also gives the times on
+four.  The branch is not merged into `prerelease` or `main`.
 
 Greg wants no pull request before more discussion and testing (2026-12-25).
 
