@@ -25,8 +25,9 @@ and the reconstruction of an ideal sinogram, in percent of the attenuation of th
   to true metal.  It adds many wrong labels of air and plastic in the streaks (part 3).
 * Beam hardening can also make Otsu lose the aluminum class next to a large iron part.  This costs
   0.8 points in one case (part 4).
-* With a perfect segmentation, 16 to 56% of the remaining artifact comes from the mismatch between
-  the data and the voxel model.  The correction step itself causes the rest (part 5).
+* With a perfect segmentation, part of the remaining artifact comes from the mismatch between the
+  data and the voxel model.  Data without this mismatch lower the artifact RMS by 16 to 56%.  The
+  correction step itself causes the rest (part 5).
 * The weights of the rays change the error more than the segmentation does.  MBIR with the weights
   of `gen_weights_mar` and no correction has a lower error against the true image than
   `recon_plastic_metal` with any segmentation.  This holds in all ten cases.  The metal values are
@@ -184,11 +185,12 @@ of the effective attenuation of PMMA.
   without a metal label, in percent of the whole metal image.  The true metal image is the metal
   fraction of each voxel times the effective attenuation of the metal.  This measure counts the
   voxels that hold less than half metal, which the true labels assign to plastic.
-* **The streak region** holds the voxels where the direct reconstruction of the measured sinogram
-  minus the ideal sinogram exceeds 10% of the plastic attenuation.  These are the bright streaks
-  that beam hardening and the nonlinear partial volume effect cause in the first reconstruction of
-  the MAR.  Wrong labels of air and plastic are counted inside and outside this region, for voxels
-  farther than 2 voxels from metal.
+* **The streak region** holds the voxels with a strong streak in the first reconstruction of the
+  MAR.  The streaks are the direct reconstruction of the measured sinogram minus the ideal sinogram.
+  They come from beam hardening and from the nonlinear partial volume effect.  A voxel belongs to
+  the region if the magnitude of this difference exceeds 10% of the plastic attenuation.  Wrong
+  labels of air and plastic are counted inside and outside this region, for voxels farther than 2
+  voxels from metal.
 
 ## Results
 
@@ -567,8 +569,8 @@ The results have these limits:
 * The simulation has no scatter, no detector blur, no focal spot blur, and no electronic noise.
 * All noisy cases use one photon count, 10^5 per ray.
 * The phantoms are disks of iron and aluminum in one plastic, PMMA.
-* The true labels assign a voxel to the material that fills most of it.  Other definitions of a true
-  segmentation are possible.
+* The nine other segmentations are not every possible mask.  A mask that is chosen to minimize the
+  artifact could do better than all of them.
 * The ideal sinogram assumes that a perfect MAR keeps the beam hardening of the plastic and makes
   the metal attenuate linearly.
 * All arms use the reconstruction settings of the NSI demo.  Other settings, such as a lower

@@ -26,6 +26,9 @@ NEAR_DISTANCE = 10.0
 # attenuation form the streak region.
 STREAK_LEVEL = 10.0
 
+# A voxel and its four neighbors in the slice.  Masks grow and shrink by this shape.
+IN_PLANE_CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)[:, :, None]
+
 
 def true_labels(fractions, plastics, metals):
     """This function returns the label of the material that fills most of each voxel."""
@@ -57,8 +60,9 @@ def metal_distance(fractions, metals):
 def streak_voxels(streak_image, plastic_value):
     """This function returns the voxels where the magnitude of ``streak_image`` exceeds
     STREAK_LEVEL percent of ``plastic_value``.  The streak image is the direct reconstruction of
-    the measured sinogram minus the ideal sinogram.  It shows the streaks that beam hardening
-    puts in the first reconstruction of the metal artifact reduction."""
+    the measured sinogram minus the ideal sinogram.  It shows the bright and dark streaks that
+    beam hardening and the nonlinear partial volume effect put in the first reconstruction of the
+    metal artifact reduction."""
     return np.abs(streak_image) > STREAK_LEVEL / 100.0 * plastic_value
 
 
@@ -117,10 +121,8 @@ def segmentation_scores(labels, truth, labeled_region, slices, num_metal, masks=
 
     true_metal = truth >= 2
     labeled_metal = labels >= 2
-    cross = np.zeros((3, 3, 1), dtype=bool)
-    cross[1, :, 0] = cross[:, 1, 0] = True
-    near_metal = ndimage.binary_dilation(true_metal, structure=cross)
-    metal_edge = true_metal & ~ndimage.binary_erosion(true_metal, structure=cross)
+    near_metal = ndimage.binary_dilation(true_metal, structure=IN_PLANE_CROSS)
+    metal_edge = true_metal & ~ndimage.binary_erosion(true_metal, structure=IN_PLANE_CROSS)
     false_metal = labeled_metal & ~true_metal & region
     missed_metal = true_metal & ~labeled_metal & region
     scores.update(
@@ -146,7 +148,7 @@ def image_scores(recon, reference, true_image, plastic_value, masks):
     """This function compares a reconstruction with a reference volume and with the true image.
 
     The returned values are percentages of ``plastic_value``, the attenuation of the plastic:
-    artifact_X is the RMS of recon - reference over mask X ('all', 'near', 'far');
+    artifact_X is the RMS of recon - reference over mask X of evaluation_masks;
     bias_X is the mean of recon - reference over mask X;
     error_all is the RMS of recon - true_image over mask 'all'.
     The reference is the reconstruction from the ideal sinogram, so the artifact values measure

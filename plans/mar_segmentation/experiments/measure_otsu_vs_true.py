@@ -27,9 +27,10 @@ from mbirtorch.preprocess.recon_utils import segment_plastic_metal
 import mar_measures
 from otsu_vs_true import labeled_region
 
-IMAGE_ARMS = ['fbp', 'mbir', 'weights_otsu', 'weights_true', 'otsu_mar_weights', 'otsu', 'otsu_seed1',
-              'otsu_dilated', 'otsu_dilated2', 'best_thresholds', 'otsu_metal_true_plastic', 'true_metal_otsu_plastic',
-              'true_binary', 'dilated', 'eroded', 'true_soft', 'true_values', 'ideal']
+IMAGE_ARMS = ['fbp', 'mbir', 'weights_otsu', 'weights_true', 'otsu_mar_weights', 'otsu',
+              'otsu_seed1', 'otsu_dilated', 'otsu_dilated2', 'best_thresholds',
+              'otsu_metal_true_plastic', 'true_metal_otsu_plastic', 'true_binary', 'dilated',
+              'eroded', 'true_soft', 'true_values', 'ideal']
 
 # The volumes of the table of Otsu's segmentation with and without beam hardening.
 OTSU_VOLUMES = [('recon_fbp', 'direct, measured sinogram'),
@@ -40,8 +41,12 @@ OTSU_VOLUMES = [('recon_fbp', 'direct, measured sinogram'),
 VALUE_ARMS = ['fbp', 'mbir', 'otsu', 'true_soft', 'true_values', 'ideal', 'weights_otsu',
               'otsu_mar_weights']
 
+# A voxel holds only one metal if the fraction of that metal exceeds this value.
+FULL_FRACTION = 0.999
+
 
 def load(path):
+    """This function reads an npz file of otsu_vs_true.py and returns its contents as a dict."""
     data = dict(np.load(path, allow_pickle=False))
     materials = [str(m) for m in data['materials']]
     data['fractions'] = {m: data[f'fraction_{m}'] for m in materials}
@@ -102,7 +107,7 @@ def metal_values(data, region, slices):
     in_slices[:, :, slices] = True
     values = {}
     for m in data['metals']:
-        filled = region & in_slices & (data['fractions'][m] > 0.999)
+        filled = region & in_slices & (data['fractions'][m] > FULL_FRACTION)
         values[m] = {'true': data['attenuation_of'][m] / plastic_value}
         for arm in VALUE_ARMS:
             if f'recon_{arm}' in data:
@@ -178,6 +183,7 @@ def metal_value_table(data, region, slices):
 
 
 def image_table(data, masks):
+    """This function returns a table of the image measures of each reconstruction."""
     plastic_value = data['attenuation_of'][data['plastics'][0]]
     reference = data['recon_ideal']
     head = ('| reconstruction | artifact, all (%) | artifact, near (%) | artifact, far (%) | '

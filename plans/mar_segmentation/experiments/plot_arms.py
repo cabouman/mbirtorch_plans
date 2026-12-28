@@ -28,6 +28,9 @@ NAMES = {'rods': 'iron rods, 7 and 5 mm', 'wires': 'iron wires, 1 mm, and rod, 3
 SPECTRA = {'200kV_Cu0.9mm': '200 kV', '150kV_Al1mm': '150 kV'}
 INK, SECONDARY, GRID = '#191919', '#666666', '#e4e4e4'
 
+# The title counts the scans in which the best segmentation gains less than this percentage.
+SMALL_GAIN = 10
+
 
 def read_table(path):
     """This function returns the first table of the summary file as {run: {column: value}}."""
@@ -76,9 +79,12 @@ def main(png_path):
     ax.xaxis.grid(True, color=GRID, linewidth=0.8, zorder=1)
     for side in ax.spines.values():
         side.set_visible(False)
-    fig.suptitle('A perfect segmentation leaves nearly as much artifact as Otsu', fontsize=13,
-                 fontweight='bold', color=INK, x=0.02, ha='left', y=0.985)
-    fig.text(0.02, 0.918, 'Ten simulated scans of metal parts in plastic.  Each row is one scan.',
+    # Columns 0 and 3 of a row hold the values of Otsu and of the best other segmentation.
+    small = sum(r[3] > (1 - SMALL_GAIN / 100) * r[0] for r in rows)
+    fig.suptitle(f'A better segmentation lowers the artifact by less than {SMALL_GAIN}% in {small} of '
+                 f'{len(rows)} scans', fontsize=13, fontweight='bold', color=INK, x=0.02, ha='left',
+                 y=0.985)
+    fig.text(0.02, 0.918, 'Simulated scans of metal parts in plastic.  Each row is one scan.',
              fontsize=9.5, color=SECONDARY)
     fig.legend(*ax.get_legend_handles_labels(), loc='upper left', bbox_to_anchor=(0.01, 0.912), ncol=2,
                frameon=False, fontsize=9.5, handletextpad=0.3, columnspacing=1.5)

@@ -130,9 +130,8 @@ def grow(metals, steps):
     """This function grows each binary metal mask by ``steps`` voxels in each slice.  A voxel
     that two grown masks share goes to the metal with the higher attenuation, which is the
     later mask."""
-    cross = np.zeros((3, 3, 1), dtype=bool)
-    cross[1, :, 0] = cross[:, 1, 0] = True
-    grown = [ndimage.binary_dilation(m, structure=cross, iterations=steps) for m in metals]
+    grown = [ndimage.binary_dilation(m, structure=mar_measures.IN_PLANE_CROSS, iterations=steps)
+             for m in metals]
     for k in range(len(grown)):
         for j in range(k + 1, len(grown)):
             grown[k] &= ~grown[j]
@@ -148,8 +147,7 @@ def true_masks(sim, arm):
         return plastic.astype(np.float32), [m.astype(np.float32) for m in metals]
     labels = mar_measures.true_labels(sim['fractions'], sim['plastics'], sim['metals'])
     metals = [labels == 2 + k for k in range(len(sim['metals']))]
-    cross = np.zeros((3, 3, 1), dtype=bool)
-    cross[1, :, 0] = cross[:, 1, 0] = True
+    cross = mar_measures.IN_PLANE_CROSS
     if arm == 'dilated':
         grown = []
         for k, metal in enumerate(metals):
