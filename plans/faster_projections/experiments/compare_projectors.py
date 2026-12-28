@@ -5,6 +5,7 @@ Usage: python compare_projectors.py <checkout of 0.2.1> <checkout of the new ver
     --device cpu|mps|cuda       The device of the projections.  The default is cpu.
     --size VIEWS ROWS CHANNELS  The size of the sinograms.
     --geometry parallel cone    The geometries.  The default is all four.
+    --setting default offsets   The settings, by their names in SETTINGS.  The default is all settings.
     --jobs N                    The number of processes that run at the same time.
     --time-limit SECONDS        Stop a process after this time.  The script reports its setting as not finished.
     --functions torch triton    The functions that run on a CUDA or AMD GPU.  The default is both.
@@ -100,9 +101,10 @@ SETTINGS = {
 TOO_SLOW_FOR_KERNELS = ('cone', 'all')
 
 
-def settings_of(geometry, functions):
-    """This function returns the names of the settings that run with these functions."""
-    return [name for name in SETTINGS[geometry]
+def settings_of(geometry, functions, chosen):
+    """This function returns the names of the settings that run with these functions.  If the list ``chosen`` is not
+    empty, only its settings run."""
+    return [name for name in chosen or SETTINGS[geometry]
             if functions in ('torch', 'double') or (geometry, name) != TOO_SLOW_FOR_KERNELS]
 
 
@@ -326,12 +328,13 @@ def main():
     parser.add_argument('--double-precision', action='store_true')
     parser.add_argument('--time-limit', type=float)
     parser.add_argument('--geometry', nargs='+', choices=list(SETTINGS), default=list(SETTINGS))
-    parser.add_argument('--setting')
+    parser.add_argument('--setting', nargs='+')
     parser.add_argument('--worker')
     parser.add_argument('--worker-output')
     args = parser.parse_args()
     if args.worker:
         args.geometry, = args.geometry
+        args.setting, = args.setting
         run_worker(args)
         return
 
@@ -350,7 +353,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         workers = {}
         for _, geometry, *functions in comparisons:
-            for setting in settings_of(geometry, functions[1]):
+            for setting in settings_of(geometry, functions[1], args.setting):
                 for checkout, name in zip((args.old, args.new), functions):
                     key = checkout, name, geometry, setting
                     if key not in workers:
@@ -358,7 +361,7 @@ def main():
         failures = []
         for title, geometry, old_functions, new_functions in comparisons:
             results = {}
-            for setting in settings_of(geometry, new_functions):
+            for setting in settings_of(geometry, new_functions, args.setting):
                 pair = (workers[args.old, old_functions, geometry, setting],
                         workers[args.new, new_functions, geometry, setting])
                 errors = [str(worker.exception()) for worker in pair if worker.exception()]

@@ -9,8 +9,10 @@
 #       compare_projectors_on_gpu.sh <folder>
 #
 # The folder contains three checkouts: "old" and "new" of mbirtorch, and "plans" of mbirtorch_plans.
+# With more arguments after the folder, the job runs one comparison with these arguments of compare_projectors.py.
 
 FOLDER=$1
+shift
 if [[ "$(hostname)" == *negishi* || -e /opt/rocm ]]; then
     source "/scratch/negishi/$USER/cone_back_kernels/python_rocm/bin/activate"
     # A profiler library of ROCm can crash programs that use PyTorch.  This variable prevents its use.
@@ -33,6 +35,15 @@ compare() {
         --device cuda --jobs "${SLURM_CPUS_PER_TASK:-8}" --time-limit 240 "$@"
     echo "exit code $?"
 }
+
+# On a node that has not used PyTorch recently, it takes minutes to read its libraries from the file system.  Without
+# this line, the first processes can reach their time limit before they start to compute.
+time python -c "import torch, triton"
+
+if (( $# )); then
+    compare "$@"
+    exit
+fi
 
 # The first job on 2026-12-28 compared parallel beam, and on the H100 also the torch functions of all geometries.
 # With 400 rows, the back projections compute enough voxels to use the large programs of the kernels.

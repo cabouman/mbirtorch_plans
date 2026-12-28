@@ -104,21 +104,26 @@ so mbirtorch does not reconstruct it by default.
 ## Runs that did not finish on the MI210
 
 **Five cone beam settings have no result for the kernels with 32 x 400 x 160:** "default", "offsets", "pitches",
-"aspects", and "large voxels".  The processes of 0.2.1 did not finish within 4 minutes.  The script did not look at the
-processes of `greg_dev` in this case, so we do not know if they finished.  It now reports both.
+"aspects", and "large voxels".  The script stopped their processes after 4 minutes.
 
-The cause is not known.  These facts limit it:
+**The likely cause is the time to load PyTorch, and not a kernel.**  The Python environment is on a file system that all
+nodes share.  A node must first read about 1 GB of libraries from there, and it then keeps them in its memory.  The five
+settings were the first ones of the job, so their ten processes started at once and all read these files.  These
+observations support this cause:
 
-- These settings were the first five of the job, so their processes started at the same time.
-- The later settings of the same comparison finished, although "slice offset", "curved detector", and "helical" use the
-  same programs as "default".
-- The same five settings finished for 8 x 24 x 32.  On the H100, all settings finished within 40 seconds.
-- The compilation of the default kernels of 0.2.1 for this GPU takes 2 s on a CPU core of the cloud computer.
-- Another program may have used the same GPU during the job.  We have not confirmed this.
+- On a login node, the first import of torch took 63 s, with 4 s of computation.  The second import took 2.7 s.
+- In the first job on the same node, Triton compiled its first kernel 146 s after the start of the job.  Later in that
+  job, processes compiled their first kernels after 7 s.
+- The comparison took 268 s.  This is the time limit of 240 s plus 28 s for the other 14 processes.  Therefore, all ten
+  first processes were probably stopped, those of `greg_dev` as well as those of 0.2.1.
+- "slice offset", "curved detector", and "helical" use the same programs as "default", and they finished.  During this
+  comparison, Triton wrote no new kernel into its cache, so the job had no kernel left to compile.
 
-With `--time-limit`, the script now prints the function in which a stopped process waits.
+No experiment has confirmed this yet.  The job script now imports torch once before the first comparison.  With
+`--time-limit`, the Python script also prints the function in which a stopped process waits.
 
-The torch functions of the setting "all" in cone beam also have no result there, for the same reason.
+In the torch functions, the setting "all" of cone beam has no result either.  The script stopped the process of 0.2.1
+after 4 minutes.  On an H100, this setting finished.
 
 ## Adjoint errors
 
