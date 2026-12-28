@@ -135,6 +135,8 @@ is 3.9e-5 of the largest value.  `time_on_amd.md` shows which changes bring thes
 
 The 31 skipped tests need two GPUs.  On two H100s, we ran the tests with the earlier commit ec4f780, and all 549
 passed.  The commits after it change the sizes of the back programs and the check at the first use, and they add tests.
+The nightly then ran the tests of `greg_dev` on H100s with the merge 687707a, which contains the last version.  All 601
+GPU tests passed, including those that need two GPUs.
 
 ## Measured scans
 

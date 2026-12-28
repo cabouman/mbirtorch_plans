@@ -60,11 +60,12 @@ differ by at most 9.0e-5 of the largest value.  We compared every 15th pixel col
 
 **The peak GPU memory of this test does not rise.**  Without sinogram weights, it falls by 3.1 to 3.5 GB on one GPU.
 
-**Some reconstructions do not gain.**  Section 4 gives the details:
+**Some reconstructions gain little or nothing.**  Section 4 gives the details:
 
 - With at most 64 detector rows on an H100, 15 iterations take 96% to 106% of today's time.
 - At the smallest sizes of the nightly, the VCD test takes up to 7% or 26 ms longer.
 - At the middle sizes of the nightly, a second H100 no longer saves time in cone beam and multi-axis parallel beam.
+- With four H100s, ordinary parallel beam takes 92% of today's time at the largest size of the nightly.
 - Reconstructions with at most 128 views on each GPU, or with weights that are already on the GPU, need more memory
   (Section 8).
 
@@ -318,6 +319,22 @@ faster than one.  The table shows that they are not faster on the branch.
 | Cone beam | Branch | 1.37 s | 1.40 s |
 | Multi-axis parallel beam | Today | 1.89 s | 1.59 s |
 | Multi-axis parallel beam | Branch | 1.17 s | 1.39 s |
+
+**With four H100s, the branch saves less time, and in ordinary parallel beam it saves only 8%.**  At the largest size,
+mbirtorch uses four GPUs by default if the computer has them.  This table gives the times of the VCD test in the
+nightly.  Each time belongs to one run of the nightly, so it is less certain than the other times of this section.
+
+| Geometry | H100s | Today | Branch | Branch relative to today |
+|---|---|---|---|---|
+| Cone beam | 2 | 24.0 s | 13.6 s | 57% |
+| Cone beam | 4 | 14.5 s | 9.5 s | 65% |
+| Ordinary parallel beam | 2 | 8.4 s | 5.4 s | 65% |
+| Ordinary parallel beam | 4 | 5.7 s | 5.2 s | 92% |
+
+In ordinary parallel beam, the branch is hardly faster on four H100s than on two.  The new forward kernel brings no gain
+there.  The version before it (commit 83730f1) also took 5.2 s on four H100s, although it took 12.3 s instead of 9.7 s
+on one.  We do not know the reason.  The new kernel sorts the pixels, so it needs more calls of torch functions for each
+launch.  The CPU may therefore limit the time.  We have not tested this.
 
 The file `_min_problem_sizes.py` contains the smallest sizes at which mbirtorch uses two or four GPUs.  They were
 measured in August 2026, and mbirtorch already reports that they may be out of date.  They should be measured again
@@ -910,13 +927,10 @@ All 593 tests passed on two MI210s.  On one H100, all 562 tests that need only o
 tests of the earlier commit ec4f780 passed.  `experiments/time_final_version.md` and `experiments/time_on_amd.md` give
 the results.
 
-**The branch `greg_dev` contains all these changes (merge 687707a).**  The nightly runs `greg_dev`.  The nightly of
-2026-12-28 is the first one that measures this merge, and it also runs the tests on several H100s.  The branch is not
-merged into `prerelease` or `main`.
-
-The nightly of 2026-12-27 measured the changes up to commit 83730f1 (merge c96c619).  All 522 GPU tests passed.  The VCD
-test for cone beam at the largest size took 24.8 s on one H100, 13.5 s on two, and 9.1 s on four.  The first two times
-agree with those of Section 4.
+**The branch `greg_dev` contains all these changes (merge 687707a).**  The nightly runs `greg_dev`, and it measured this
+merge in the evening of 2026-12-27.  All 601 GPU tests passed on H100s, including those that need two GPUs.  This number
+includes tests of other changes in `greg_dev`.  The times on one and two H100s agree with those of Section 4, which also
+gives the times on four.  The branch is not merged into `prerelease` or `main`.
 
 Greg wants no pull request before more discussion and testing (2026-12-25).
 
@@ -925,7 +939,8 @@ Greg wants no pull request before more discussion and testing (2026-12-25).
 1. Greg reviews the branch and the documents.  He then decides about a pull request into `prerelease`.
 2. Greg and Charlie decide about kernels in C++ (Section 9).
 3. After a merge, measure mbirtorch's minimum sizes for several GPUs again (Section 4).  The script
-   `dev_scripts/measure_min_problem_sizes.py` does this.
+   `dev_scripts/measure_min_problem_sizes.py` does this.  Before that, find out why four H100s are hardly faster than
+   two in ordinary parallel beam.
 4. Decide whether the automatic tests on GitHub should run the kernels.  They run without a GPU, so they skip all tests
    of the kernels today.  Triton can also interpret a kernel on a CPU, and we used this in the second review.  It would
    need about 240 lines of test code and 12 minutes for each run.
@@ -994,7 +1009,7 @@ plan had the name `faster_cone_back_projection` until 2026-12-26.  Older commits
 ## 11. Limits of the results
 
 - The tests ran on two GPU models, the H100 and the MI210.  They used at most two GPUs.  Only the nightly has run the
-  branch on four GPUs (Section 10).
+  branch on four GPUs (Section 4).
 - On the MI210, we timed only six to eight sizes of the sinogram in each geometry.
 - The times of the branch on the MI210 come from runs with `ROCPROFILER_REGISTER_ENABLED=0`, which users do not have.
   In ordinary parallel beam, the sorting of the pixel columns is faster with this variable.  We did not measure how much
