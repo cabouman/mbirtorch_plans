@@ -1,7 +1,7 @@
 """Time the projections of mbirtorch 0.2.1 and of greg_dev on a Mac, on the CPU and on the GPU (MPS).
 
 Usage: python time_projections_on_mac.py <empty folder for temporary files> [--devices cpu mps]
-           [--variants 0.2.1 tensors floats bag] [--groups projections recons others]
+           [--variants 0.2.1 tensors floats bag final] [--groups projections recons others final]
 
 The script compares these variants:
   0.2.1     mbirtorch at BASE_COMMIT.
@@ -9,6 +9,7 @@ The script compares these variants:
   floats    The same greg_dev, but the parallel back projection gets these values as floats.
   bag       The same greg_dev, but the parallel back projection uses torch's embedding_bag.  It
             is not compiled.
+  final     greg_dev at FINAL_COMMIT.  The group 'final' compares it with 0.2.1.
 
 Each run of a variant is its own process.  The processes run one after another.  Every round
 runs the variants in another order, so a slow period of the computer affects all of them.
@@ -23,24 +24,37 @@ import time
 REPOSITORY = 'https://github.com/cabouman/mbirtorch.git'
 BASE_COMMIT = 'ae82c8f'
 NEW_COMMIT = '5826e4b'
-VARIANTS = {'0.2.1': BASE_COMMIT, 'tensors': NEW_COMMIT, 'floats': NEW_COMMIT, 'bag': NEW_COMMIT}
+FINAL_COMMIT = '6491004'
+VARIANTS = {'0.2.1': BASE_COMMIT, 'tensors': NEW_COMMIT, 'floats': NEW_COMMIT, 'bag': NEW_COMMIT,
+            'final': FINAL_COMMIT}
 
 SMALL, LARGE = (128, 112, 96), (200, 208, 160)      # views x rows x channels
 # Each case is (geometry, operation, size, number of timed calls).  The nightly tests use a pixel
-# size of 1 and no detector offset.  The geometry 'parallel_scan' uses PIXEL_SIZE and OFFSET.
+# size of 1 and no detector offset.  The geometry 'parallel_scan' uses PIXEL_SIZE and OFFSET, and
+# 'cone_scan' uses OFFSET.  The size of the 'denoiser' is the shape of its volume.
 CASES = {
     'projections': [('parallel', 'back', SMALL, 10), ('parallel', 'back', LARGE, 6),
                     ('parallel_scan', 'back', SMALL, 10), ('parallel_scan', 'back', LARGE, 6),
                     ('parallel', 'forward', SMALL, 6)],
     # A 'recon' repeats the same scan.  Each 'new scan' has a new detector offset and pixel size.
+    # For the denoiser, it has a new noise level.
     'recons': [('parallel_scan', 'recon', SMALL, 3), ('parallel_scan', 'new scan', SMALL, 3)],
     # These cases compare 0.2.1 with greg_dev on MPS, where no nightly test runs.
     'others': [(geometry, op, size, 5)
                for geometry, size in (('cone', SMALL), ('multiaxis', SMALL),
                                       ('translation', (15, 257, 257)))
-               for op in ('forward', 'back')]}
+               for op in ('forward', 'back')],
+    'final': [(geometry, op, size, 4)
+              for geometry, size in (('parallel', SMALL), ('parallel', LARGE), ('cone', SMALL),
+                                     ('cone', LARGE), ('multiaxis', SMALL), ('multiaxis', LARGE),
+                                     ('translation', (15, 257, 257)))
+              for op in ('forward', 'back')]
+             + [(geometry, op, size, 3)
+                for geometry in ('parallel_scan', 'cone_scan', 'denoiser')
+                for size in (SMALL, LARGE) for op in ('recon', 'new scan')]}
 PIXEL_SIZE, OFFSET = 0.8, 1.3
 RECON_ITERATIONS = 3
+NOISE_LEVEL, DENOISER_ITERATIONS = 0.1, 10
 RESULT_MARK = 'RESULT '
 
 
@@ -57,11 +71,13 @@ def make_model(geometry, size, pixel_size=PIXEL_SIZE, offset=OFFSET):
                              delta_voxel=pixel_size, det_channel_offset=offset,
                              recon_shape=(channels, channels, rows), no_warning=True)
         return model
-    if geometry == 'cone':
+    if geometry in ('cone', 'cone_scan'):
         distance = 4.0 * channels
         model = mbirtorch.ConeBeamModel(size, angles, source_detector_dist=distance,
                                         source_iso_dist=distance / 2)
         model.set_params(recon_shape=(channels, channels, rows), no_warning=True)
+        if geometry == 'cone_scan':
+            model.set_params(det_channel_offset=offset, no_warning=True)
         return model
     if geometry == 'multiaxis':
         elevation = np.full(views, np.deg2rad(25.0))
@@ -131,6 +147,31 @@ def use_embedding_bag_in_parallel_back():
     parallel_beam._parallel_back_view_batch = back_project_with_embedding_bag
 
 
+def steps_of_new_scans(round_number):
+    """This function returns the changes of the parameter values of the new scans.  The compiled
+    code of each round stays on the disk, so every round needs other values."""
+    return (0.001 * number for number in range(100 * round_number, 100 * round_number + 100))
+
+
+def prepare_denoiser(op, size, device, round_number):
+    """This function returns a function that denoises a random volume once."""
+    import mbirtorch
+    import numpy as np
+    image = np.random.default_rng(0).random(size, dtype=np.float32)
+    denoiser = mbirtorch.QGGMRFDenoiser(size)
+    denoiser.set_params(verbose=0, no_warning=True)
+    denoiser.configure_devices(devices=[device])
+    steps = steps_of_new_scans(round_number)
+
+    def denoise():
+        np.random.seed(0)
+        sigma = NOISE_LEVEL + (next(steps) if op == 'new scan' else 0)
+        return denoiser.denoise(image, sigma_noise=sigma, max_iterations=DENOISER_ITERATIONS,
+                                stop_threshold_change_pct=0.0, print_logs=False,
+                                logfile_path=None)[0]
+    return denoise
+
+
 def prepare(geometry, op, size, device, round_number):
     """This function returns a function that runs the operation once."""
     import mbirtorch
@@ -147,6 +188,8 @@ def prepare(geometry, op, size, device, round_number):
         return model.recon(sinogram, weights=weights, max_iterations=RECON_ITERATIONS,
                            stop_threshold_change_pct=0.0, print_logs=False, logfile_path=None)[0]
 
+    if geometry == 'denoiser':
+        return prepare_denoiser(op, size, device, round_number)
     model = make()
     recon_shape = tuple(int(n) for n in model.get_params('recon_shape'))
     sinogram_shape = tuple(int(n) for n in model.get_params('sinogram_shape'))
@@ -164,11 +207,10 @@ def prepare(geometry, op, size, device, round_number):
     if op == 'recon':
         return lambda: recon(model)
 
-    # The compiled code of each round stays on the disk, so every round needs other values.
-    scans = iter(range(100 * round_number, 100 * round_number + 100))
+    steps = steps_of_new_scans(round_number)
 
     def new_scan():
-        step = 0.001 * next(scans)
+        step = next(steps)
         return recon(make(pixel_size=PIXEL_SIZE + step, offset=OFFSET + step))
     return new_scan
 
@@ -286,20 +328,22 @@ def main():
                    CASES[args.worker_cases], args.worker_output, args.worker_round)
         return
 
+    plans = [(device, 'projections', args.variants, 3) for device in args.devices]
+    plans += [(device, 'recons', args.variants, 2) for device in args.devices]
+    if 'mps' in args.devices:
+        plans.append(('mps', 'others', ['0.2.1', 'tensors'], 2))
+        plans.append(('mps', 'final', ['0.2.1', 'final'], 2))
+    plans = [plan for plan in plans if plan[1] in args.groups]
+
     clone = os.path.join(folder, 'clone')
     if not os.path.exists(clone):
         subprocess.run(['git', 'clone', '--quiet', '--no-checkout', REPOSITORY, clone], check=True)
-    for commit in (BASE_COMMIT, NEW_COMMIT):
+    for commit in dict.fromkeys(VARIANTS[variant] for plan in plans for variant in plan[2]):
         if not os.path.exists(os.path.join(folder, commit)):
             subprocess.run(['git', '-C', clone, 'worktree', 'add', '--quiet', '--detach',
                             os.path.join(folder, commit), commit], check=True)
 
     start = time.time()
-    plans = [(device, 'projections', args.variants, 3) for device in args.devices]
-    plans += [(device, 'recons', args.variants, 2) for device in args.devices]
-    if 'mps' in args.devices:
-        plans.append(('mps', 'others', ['0.2.1', 'tensors'], 2))
-    plans = [plan for plan in plans if plan[1] in args.groups]
     for device, cases_name, variants, rounds in plans:
         results = {}
         for round_number in range(rounds):
