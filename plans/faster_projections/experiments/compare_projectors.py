@@ -9,6 +9,8 @@ Usage: python compare_projectors.py <checkout of 0.2.1> <checkout of the new ver
     --time-limit SECONDS        Stop a process after this time.  The script reports its setting as not finished.
     --functions torch triton    The functions that run on a CUDA or AMD GPU.  The default is both.
     --kernels-on-cpu            Also run the Triton kernels of the new version on the CPU, in Triton's interpreter.
+    --double-precision          Compare the new version with double-precision projections of the older version, on the
+                                CPU.  Give the checkout of 0.2.1 twice to get the rounding errors of 0.2.1.
     --times N                   Also time N more runs of each projection, and print the smallest times.  Use one job.
 
 Most settings change one part of the geometry, and the setting "all" changes everything at once.  For each setting,
@@ -21,6 +23,7 @@ functions of 0.2.1.
 """
 import argparse
 import concurrent.futures
+import faulthandler
 import json
 import os
 import subprocess
@@ -100,7 +103,7 @@ TOO_SLOW_FOR_KERNELS = ('cone', 'all')
 def settings_of(geometry, functions):
     """This function returns the names of the settings that run with these functions."""
     return [name for name in SETTINGS[geometry]
-            if functions == 'torch' or (geometry, name) != TOO_SLOW_FOR_KERNELS]
+            if functions in ('torch', 'double') or (geometry, name) != TOO_SLOW_FOR_KERNELS]
 
 
 def make_model(geometry, size, device, rows=None, curved=False, helical=False, wide=False, steep=False, **params):
@@ -158,6 +161,9 @@ def time_of(project, device):
 
 def run_worker(args):
     """This function computes the projections of one setting with one version, and it writes them into one file."""
+    if args.time_limit:
+        # If the process is still running at the time limit, this call prints the function in which it waits.
+        faulthandler.dump_traceback_later(0.95 * args.time_limit, file=sys.stdout)
     if args.worker == 'interpreter':
         use_the_interpreter()
     import torch
@@ -177,6 +183,8 @@ def run_worker(args):
         'forward': lambda: model.sparse_forward_project(values_on_device, indices),
         'back': lambda: model.sparse_back_project(sinogram_on_device, indices),
         'squared back': lambda: model.sparse_back_project(sinogram_on_device, indices, coeff_power=2)}
+    if args.worker == 'double':
+        projections = double_projections(model, values_on_device, sinogram_on_device, indices)
     arrays, times = {}, {}
     for name, project in projections.items():
         arrays[name] = project().detach().cpu().numpy()
@@ -187,6 +195,22 @@ def run_worker(args):
         'functions': [function.__name__ for function in model._view_batch_bodies()],
         'compile_errors': dict(getattr(projectors, '_COMPILE_ERRORS', {})), 'times': times,
         'torch': torch.__version__, 'package': os.path.dirname(mbirtorch.__file__)}), flush=True)
+
+
+def double_projections(model, values, sinogram, indices):
+    """This function returns projections that compute with double precision and without compilation."""
+    import torch
+    torch.set_default_dtype(torch.float64)
+    for name, module in list(sys.modules.items()):
+        if name.startswith('mbirtorch') and hasattr(module, '_F32'):
+            module._F32 = torch.float64
+    forward, back = model._view_batch_bodies()
+    view_params = torch.as_tensor(np.asarray(model.get_params(model.get_params('view_params_name'))),
+                                  dtype=torch.float64)
+    geometry = model._view_batch_args()
+    return {'forward': lambda: forward(values.double(), indices, view_params, **geometry),
+            'back': lambda: back(sinogram.double(), indices, view_params, coeff_power=1, **geometry),
+            'squared back': lambda: back(sinogram.double(), indices, view_params, coeff_power=2, **geometry)}
 
 
 def use_the_interpreter():
@@ -234,13 +258,18 @@ def start_worker(args, folder, checkout, functions, geometry, setting):
     command = [sys.executable, os.path.abspath(__file__), checkout, checkout, '--worker', functions,
                '--worker-output', output, '--geometry', geometry, '--setting', setting, '--device', args.device,
                '--size', *map(str, args.size), '--times', str(args.times)]
+    if args.time_limit:
+        command += ['--time-limit', str(args.time_limit)]
     name = f'{functions} functions, {geometry}, {setting}, {checkout}'
     try:
         # The current directory must not contain a folder named mbirtorch.
         done = subprocess.run(command, env=environment, cwd=folder, text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=args.time_limit)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f'{name}: stopped after {args.time_limit} s')
+    except subprocess.TimeoutExpired as error:
+        printed = (error.stdout or b'').decode(errors='replace')
+        # The first lines name the innermost functions.
+        waits_in = printed[printed.find('Timeout ('):][:1500]
+        raise RuntimeError(f'{name}: stopped after {args.time_limit} s\n{waits_in}')
     lines = [line for line in done.stdout.splitlines() if line.startswith(RESULT_MARK)]
     if done.returncode or not lines:
         raise RuntimeError(f'{name}:\n{done.stdout[-3000:]}')
@@ -294,6 +323,7 @@ def main():
     parser.add_argument('--times', type=int, default=0)
     parser.add_argument('--functions', nargs='+', choices=['torch', 'triton'], default=['torch', 'triton'])
     parser.add_argument('--kernels-on-cpu', action='store_true')
+    parser.add_argument('--double-precision', action='store_true')
     parser.add_argument('--time-limit', type=float)
     parser.add_argument('--geometry', nargs='+', choices=list(SETTINGS), default=list(SETTINGS))
     parser.add_argument('--setting')
@@ -312,6 +342,8 @@ def main():
         comparisons += [('Triton kernels', name, 'triton', 'triton') for name in with_kernels]
     if 'torch' in args.functions:
         comparisons += [('torch functions', name, 'torch', 'torch') for name in args.geometry]
+    if args.double_precision:
+        comparisons = [('double precision and torch functions', name, 'double', 'torch') for name in args.geometry]
     if args.kernels_on_cpu:
         comparisons += [('torch functions of the older version and Triton kernels of the new one', name, 'torch',
                          'interpreter') for name in with_kernels]
@@ -327,11 +359,12 @@ def main():
         for title, geometry, old_functions, new_functions in comparisons:
             results = {}
             for setting in settings_of(geometry, new_functions):
-                try:
-                    results[setting] = (workers[args.old, old_functions, geometry, setting].result(),
-                                        workers[args.new, new_functions, geometry, setting].result())
-                except RuntimeError as error:
-                    failures.append(str(error))
+                pair = (workers[args.old, old_functions, geometry, setting],
+                        workers[args.new, new_functions, geometry, setting])
+                errors = [str(worker.exception()) for worker in pair if worker.exception()]
+                failures += errors
+                if not errors:
+                    results[setting] = tuple(worker.result() for worker in pair)
             if results:
                 print_comparison(f'{geometry}, {title}, {args.device}, {"x".join(map(str, args.size))}', results)
     if failures:

@@ -3,8 +3,9 @@
 **Question.** Do the forward and back projections of `greg_dev` agree with those of mbirtorch 0.2.1 for random values
 and for several settings of each geometry?
 
-**Answer.** Yes.  In 39 settings, the largest difference is 7.8e-6 of the largest value on a CPU and 3.1e-5 on a Mac's
-GPU.  The forward and back projections of the new version are as close to adjoint as those of 0.2.1.
+**Answer.** Yes.  In all settings, the largest difference is 1.9e-4 of the largest value.  This is the size of the
+rounding errors: both versions differ from double precision by about as much.  The new Triton kernels differ from those
+of 0.2.1 by at most 2.4e-5 on an H100, and their back projections are almost always identical.
 
 ## Method
 
@@ -24,40 +25,108 @@ an array, divided by the largest value of 0.2.1.
 
 ## Differences
 
-Each entry is the largest difference in all settings of the geometry.
+Each entry is the largest difference in all settings of the geometry.  The size of the sinogram has the order views,
+rows, channels.
 
 | Compared code | Sinogram | Geometry | Forward | Back | Squared weights |
 |---|---|---|---|---|---|
+| Triton kernels, H100 | 32 x 400 x 160 | parallel | 7.5e-7 | 0 | 0 |
+| | | cone | 2.3e-5 | 0 | 0 |
+| | | multi-axis | 2.4e-5 | 4.8e-8 | 3.6e-8 |
+| Triton kernels, H100 | 8 x 24 x 32 | parallel | 2.4e-7 | 7.7e-8 | 0 |
+| | | cone | 1.8e-6 | 0 | 0 |
+| | | multi-axis | 1.6e-6 | 0 | 0 |
+| Triton kernels, MI210 | 32 x 400 x 160 | parallel | 6.2e-7 | 0 | 0 |
+| | | cone, 7 of 12 settings | 2.8e-5 | 0 | 0 |
+| | | multi-axis | 2.4e-5 | 0 | 0 |
+| Triton kernels, MI210 | 8 x 24 x 32 | parallel | 2.4e-7 | 0 | 0 |
+| | | cone | 2.3e-6 | 9.6e-8 | 6.9e-8 |
+| | | multi-axis | 1.5e-6 | 0 | 0 |
+| Torch functions, H100 | 32 x 400 x 160 | parallel | 6.2e-7 | 2.8e-7 | 1.3e-5 |
+| | | cone | 1.3e-4 | 1.4e-4 | 1.9e-4 |
+| | | multi-axis | 7.3e-5 | 5.9e-5 | 8.3e-5 |
+| | | translation | 3.7e-7 | 6.8e-5 | 9.2e-5 |
+| Torch functions, MI210 | 32 x 400 x 160 | parallel | 1.1e-5 | 7.2e-6 | 1.2e-5 |
+| | | cone, 12 of 13 settings | 1.2e-4 | 7.3e-5 | 1.3e-4 |
+| | | multi-axis | 6.5e-5 | 5.6e-5 | 8.3e-5 |
+| | | translation | 1.9e-7 | 6.8e-5 | 9.2e-5 |
 | Torch functions, CPU | 8 x 24 x 32 | parallel | 2.9e-7 | 1.6e-6 | 2.1e-6 |
 | | | cone | 2.0e-6 | 5.1e-6 | 7.8e-6 |
 | | | multi-axis | 3.3e-7 | 2.7e-7 | 4.1e-7 |
 | | | translation | 1.5e-7 | 1.8e-7 | 2.8e-7 |
-| Triton kernels of `greg_dev`, torch functions of 0.2.1, CPU | 8 x 24 x 32 | parallel | 2.4e-7 | 1.6e-6 | 2.1e-6 |
-| | | cone | 3.1e-6 | 2.1e-6 | 3.9e-6 |
-| | | multi-axis | 4.0e-6 | 2.0e-6 | 3.4e-6 |
 | Torch functions, MPS | 48 x 96 x 112 | parallel | 4.7e-6 | 2.9e-6 | 4.4e-6 |
 | | | cone | 2.3e-5 | 3.1e-5 | 2.8e-5 |
 | | | multi-axis | 1.1e-5 | 1.1e-5 | 1.6e-5 |
 | | | translation | 2.4e-7 | 1.9e-5 | 2.3e-5 |
+| Triton kernels of `greg_dev`, torch functions of 0.2.1, CPU | 8 x 24 x 32 | parallel | 2.4e-7 | 1.6e-6 | 2.1e-6 |
+| | | cone | 3.1e-6 | 2.1e-6 | 3.9e-6 |
+| | | multi-axis | 4.0e-6 | 2.0e-6 | 3.4e-6 |
 
-The runs on the CPU used torch 2.14.1 and Triton 3.8.0.  The kernels ran in Triton's interpreter.  The interpreter cannot
-run the kernels of 0.2.1, so the table compares the new kernels with the torch functions of 0.2.1.  The runs on MPS used
-an M3 Max and torch 2.13.0.
+- The runs on the GPUs and on the CPU used torch 2.14.1 and Triton 3.8.0.  The runs on MPS used an M3 Max and torch
+  2.13.0.
+- In the last three rows, the kernels ran in Triton's interpreter.  The interpreter cannot run the kernels of 0.2.1.
+- In parallel beam on the GPUs, the first size ran with both forward kernels of `greg_dev`.
+- The torch functions ran 40 settings on the GPUs.  The runs on the CPU and on MPS left out the setting "all but wide
+  cone", so they had 39 settings.
+- Translation CT has no kernels, so the kernels ran 30 settings.
+- In cone beam, the kernels did not run the setting "all".  Its volume almost reaches the source, so the footprint of a
+  pixel covers about 1000 detector pixels.  On a CPU core of the cloud computer, Triton compiled the back kernel of
+  `greg_dev` in 4 minutes.  It did not finish the back kernel of 0.2.1 in 15 minutes.  The kernels ran the setting "all
+  but wide cone" instead.  In the interpreter, this setting had 4 views.
 
-In cone beam, the kernels did not run the setting "all", because it takes too long in the interpreter.  Its volume almost
-reaches the source, so the footprint of a pixel covers about 1000 detector pixels.  The kernels ran the setting "all but
-wide cone" instead, with 4 views.  The counts of settings on this page are 39 for the torch functions and 30 for the
-kernels.
+## Differences from double precision
 
-The differences on MPS are larger because the scans are larger.  On a detector with 112 channels, the rounding error of
-the position of a pixel is about 1e-5 channels.  The weights of the footprint change by about as much.  With a sinogram of
-8 x 24 x 32, the largest difference on MPS is 3.8e-6.
+The differences are larger for larger scans, for example 1.3e-4 in cone beam with 400 detector rows.  To find out if this
+is rounding, the script also computed the projections with double precision.  It used the torch functions of 0.2.1 without
+compilation.  Both versions ran on a CPU with single precision, as usual.
+
+Each entry is the largest difference from double precision in all settings, for a sinogram of 4 x 400 x 160.
+
+| Geometry | Version | Forward | Back | Squared weights |
+|---|---|---|---|---|
+| parallel | 0.2.1 | 9.8e-6 | 1.3e-5 | 1.9e-5 |
+| parallel | `greg_dev` | 9.8e-6 | 1.3e-5 | 1.9e-5 |
+| cone | 0.2.1 | 8.8e-5 | 1.3e-4 | 2.0e-4 |
+| cone | `greg_dev` | 7.1e-5 | 1.2e-4 | 1.7e-4 |
+| multi-axis | 0.2.1 | 7.2e-5 | 7.2e-5 | 9.5e-5 |
+| multi-axis | `greg_dev` | 6.3e-5 | 5.5e-5 | 7.6e-5 |
+| translation | 0.2.1 | 9.2e-5 | 8.0e-5 | 1.1e-4 |
+| translation | `greg_dev` | 9.2e-5 | 5.9e-5 | 8.5e-5 |
+
+**The two versions have rounding errors of the same size.**  A difference between them of 1e-4 is therefore not an error
+of one version.  A likely source is the position of a voxel on the detector.  With 400 rows, the rounding error of this
+position is a few 1e-5 rows, and the weights of the footprint change by about as much.
+
+The table leaves out one voxel of the setting "wide cone".  In its back projection, both versions have the same value,
+which differs from double precision by 2.2e-3.  This voxel is one of 3.9 million.  It is outside the inscribed ellipse,
+so mbirtorch does not reconstruct it by default.
+
+## Runs that did not finish on the MI210
+
+**Five cone beam settings have no result for the kernels with 32 x 400 x 160:** "default", "offsets", "pitches",
+"aspects", and "large voxels".  The processes of 0.2.1 did not finish within 4 minutes.  The script did not look at the
+processes of `greg_dev` in this case, so we do not know if they finished.  It now reports both.
+
+The cause is not known.  These facts limit it:
+
+- These settings were the first five of the job, so their processes started at the same time.
+- The later settings of the same comparison finished, although "slice offset", "curved detector", and "helical" use the
+  same programs as "default".
+- The same five settings finished for 8 x 24 x 32.  On the H100, all settings finished within 40 seconds.
+- The compilation of the default kernels of 0.2.1 for this GPU takes 2 s on a CPU core of the cloud computer.
+- Another program may have used the same GPU during the job.  We have not confirmed this.
+
+With `--time-limit`, the script now prints the function in which a stopped process waits.
+
+The torch functions of the setting "all" in cone beam also have no result there, for the same reason.
 
 ## Adjoint errors
 
 The adjoint error is the difference of the two inner products, divided by the norms of the forward projection and of the
-sinogram.  It is at most 4e-8 in both versions, with three exceptions in cone beam: "large voxels" (up to 8e-6), "all" (up
-to 7e-5), and "wide cone" (up to 2.5e-4).  In these settings, both versions have the same error.
+sinogram.  In the runs on the CPU and on MPS, it is at most 4e-8 in both versions, with three exceptions in cone beam:
+"large voxels" (up to 8e-6), "all" (up to 7e-5), and "wide cone" (up to 2.5e-4).  In these settings, both versions have
+the same error.  On the H100 and the MI210 with 400 rows, the errors are 1.2e-5 for "large voxels" and 7.6e-4 for "wide
+cone", again in both versions.
 
 These errors come from pixels in the corners of the volume that are close to the source.  mbirtorch computes the largest
 magnification from the half width of the volume, but the corners are farther from the center.  The footprint of a corner
@@ -100,5 +169,20 @@ This concerns these cases:
     python compare_projectors.py <checkout of 0.2.1> <checkout of the new version> --device mps --size 48 96 112 --times 5
 
 The first command takes about 40 minutes on a computer with 4 cores.  Most of this time is the interpreter in cone beam.
-The second command takes about 13 minutes on an M3 Max.  On a CUDA or AMD GPU, `--device cuda` compares the kernels of both
-versions directly.  Nobody has run this yet.
+The second command takes about 13 minutes on an M3 Max.
+
+These commands compare each version with double precision.  Each of them takes 10 to 15 minutes on a computer with 4
+cores:
+
+    python compare_projectors.py <checkout of 0.2.1> <checkout of the new version> --double-precision --size 4 400 160 --jobs 3
+    python compare_projectors.py <checkout of 0.2.1> <checkout of 0.2.1> --double-precision --size 4 400 160 --jobs 3
+
+The job script `compare_projectors_on_gpu.sh` compares the kernels of both versions on one GPU.  Its first lines
+describe how to submit it.  These jobs ran on 2026-12-28:
+
+| Cluster | GPU | Job | Contents |
+|---|---|---|---|
+| gautschi | H100 | 21613757 | Kernels for parallel beam, and the torch functions |
+| gautschi | H100 | 21616623 | Kernels for cone beam and multi-axis parallel beam |
+| Negishi | MI210 | 48514565 | Kernels and torch functions for parallel beam |
+| Negishi | MI210 | 48516500 | Kernels for cone beam and multi-axis parallel beam, and the other torch functions |
