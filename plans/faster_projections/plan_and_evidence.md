@@ -921,10 +921,10 @@ We would add two things to the try clause:
 
 ### State of the branch
 
-**The branch `claude/faster-projections` ends at commit 541534b, and all its tests pass.**  It starts at mbirtorch 0.2.1
-(commit ae82c8f).  The last four commits change only comments and tests, so we ran the tests with the commit before
-them, 6310a78.  All 593 tests passed on two MI210s.  On one H100, all 562 tests that need only one GPU passed.  On two
-H100s, all 549 tests of the earlier commit ec4f780 passed.  `experiments/time_final_version.md` and
+**The branch `claude/faster-projections` ends at commit 06b7cc9, and all its tests pass.**  It starts at mbirtorch 0.2.1
+(commit ae82c8f).  The last five commits do not change what the code computes, so we ran the tests on the clusters with
+the commit before them, 6310a78.  All 593 tests passed on two MI210s.  On one H100, all 562 tests that need only one GPU
+passed.  On two H100s, all 549 tests of the earlier commit ec4f780 passed.  `experiments/time_final_version.md` and
 `experiments/time_on_amd.md` give the results.
 
 **The branch `greg_dev` contains all these changes.**  The nightly runs `greg_dev`, and it measured commit 9a6f8f2

@@ -15,7 +15,7 @@ today's version, and do mbirtorch's tests pass?
 
 ## Method
 
-The last version is commit 6310a78.  The branch has four more commits, which change only comments and tests.
+The last version is commit 6310a78.  The branch has five more commits, which do not change what the code computes.
 Section 2.1 of `changes.md` lists all commits.  Today's version is mbirtorch 0.2.1, commit ae82c8f.  The tables call
 these two versions "Last version" and "Today".
 
