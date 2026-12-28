@@ -19,7 +19,7 @@ two voxel sizes.
 | `recon_plastic_metal`, Otsu's metal mask | 9.5 | 7.7 |
 | `recon_plastic_metal`, perfect metal mask | 9.2 | 6.6 |
 | MBIR, weights of `gen_weights_mar` with `gamma=3`, no correction | 5.4 | 6.4 |
-| MBIR, weights of `gen_weights_mar` with `gamma=10`, no correction | 3.4 | 3.5 |
+| MBIR, weights of `gen_weights_mar` with `gamma=10`, no correction | 3.4 | 3.4 |
 | Noise and alignment alone, about | 3.4 | 2.3 |
 
 The two columns do not cover the same region, because each leaves out the voxels within 2 voxels of
