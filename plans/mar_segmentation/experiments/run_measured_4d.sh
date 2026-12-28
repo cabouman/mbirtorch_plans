@@ -24,4 +24,10 @@ export TRITON_CACHE_DIR=$ROOT/triton_cache
 nvidia-smi
 git -C $ROOT/mbirtorch log --oneline -1
 git -C $ROOT/mbirtorch_plans log --oneline -1
-python -u $ROOT/mbirtorch_plans/plans/mar_segmentation/experiments/measured_4d.py "$@"
+cd $ROOT/mbirtorch_plans/plans/mar_segmentation/experiments
+python -u measured_4d.py "$@" | tee $ROOT/output_$SLURM_JOB_ID.txt
+# The command arms ends with the name of its json file.
+JSON=$(sed -n 's/^wrote //p' $ROOT/output_$SLURM_JOB_ID.txt)
+if [[ $1 == arms && -n $JSON ]]; then
+    python summarize_measured_4d.py $JSON | tee ${JSON%.json}.md
+fi
