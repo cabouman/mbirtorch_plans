@@ -7,9 +7,14 @@
 #SBATCH --cpus-per-task=14
 #SBATCH --time=01:00:00
 #SBATCH --output=/scratch/gautschi/%u/mar_4d/%x-%j.log
-# This job runs measured_4d.py on one H100 of gautschi.  The arguments of the job are the arguments of
-# measured_4d.py.  If the first argument is diagnose, the job runs diagnose_measured_4d.py with the
-# other arguments.  The folder ROOT holds these items:
+# This job runs the experiments of measured_4d.md on one H100 of gautschi.  The first argument
+# selects the work:
+#   diagnose    diagnose_measured_4d.py, which finds the wide holder below the device
+#   half        the overview and the comparison of the arms with voxels of 0.30 mm
+#   full        the comparison of the arms with voxels of 0.15 mm
+# The other arguments are the arms of the work full.
+#
+# The folder ROOT holds these items:
 #   mbirtorch          a clone of mbirtorch at commit 07bf857 of the branch 4dbhc
 #   mbirtorch_plans    a clone of mbirtorch_plans with this script.  The variable PLANS can name
 #                      another clone, so that a job can start while another job uses this one.
@@ -17,6 +22,12 @@
 
 ROOT=/scratch/gautschi/$USER/mar_4d
 PLANS=${PLANS:-$ROOT/mbirtorch_plans}
+SCAN=$ROOT/Tella_15cP_Run3_April2024
+RESULTS=$ROOT/results
+# The holder is wider than the detector in the rows after this one.
+NUM_ROWS=520
+# The frames 1 to 8 are at rest, and the later ones move.
+NUM_FRAMES=24
 
 source ~/load_conda_cuda.sh
 source "$(conda info --base)/etc/profile.d/conda.sh"
@@ -24,18 +35,28 @@ conda activate mbirtorch_regression
 export PYTHONPATH=$ROOT/mbirtorch
 export TRITON_CACHE_DIR=$ROOT/triton_cache
 
+# This function compares arms.  Its arguments are the downsampling, the iterations, and the arms.
+compare_arms() {
+    local tag=_rows${NUM_ROWS}_it$2
+    python -u measured_4d.py arms $SCAN $RESULTS --downsampling $1 --iterations $2 --tag $tag \
+        --num_rows $NUM_ROWS --num_frames $NUM_FRAMES --arms "${@:3}" || exit 1
+    python summarize_measured_4d.py $RESULTS/arms_ds$1$tag.json | tee $RESULTS/arms_ds$1$tag.md
+}
+
 set -o pipefail
 nvidia-smi
 git -C $ROOT/mbirtorch log --oneline -1
 git -C $PLANS log --oneline -1
 cd $PLANS/plans/mar_segmentation/experiments
-if [[ $1 == diagnose ]]; then
-    python -u diagnose_measured_4d.py "${@:2}"
-    exit
-fi
-python -u measured_4d.py "$@" | tee $ROOT/output_$SLURM_JOB_ID.txt || exit 1
-# The command arms ends with the name of its json file.
-JSON=$(sed -n 's/^wrote //p' $ROOT/output_$SLURM_JOB_ID.txt)
-if [[ $1 == arms && -n $JSON ]]; then
-    python summarize_measured_4d.py $JSON | tee ${JSON%.json}.md
-fi
+case $1 in
+diagnose)
+    python -u diagnose_measured_4d.py $SCAN $RESULTS/diagnose_ds2.json --downsampling 2 ;;
+half)
+    python -u measured_4d.py overview $SCAN $RESULTS --downsampling 2 --num_rows $NUM_ROWS \
+        --tag _rows$NUM_ROWS || exit 1
+    compare_arms 2 10 no_mar otsu fixed weights_none weights_otsu_3 weights_otsu_10 \
+        weights_fixed_3 weights_fixed_10 both_fixed_3 both_fixed_10
+    compare_arms 2 30 no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
+full)
+    compare_arms 1 10 "${@:2}" ;;
+esac

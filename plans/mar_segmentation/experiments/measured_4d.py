@@ -2,8 +2,10 @@
 
 Usage:
     python measured_4d.py overview <dataset_dir> <output_dir> --downsampling 2
-    python measured_4d.py arms <dataset_dir> <output_dir> --num_frames 24 \
+    python measured_4d.py arms <dataset_dir> <output_dir> --num_frames 24 --num_rows 520 \
         --arms no_mar otsu weights_fixed_10
+
+run_measured_4d.sh holds the commands of the record measured_4d.md.
 
 The script needs the mbirtorch branch 4dbhc, which has the beam hardening correction for 4D scans.
 It writes numbers to <output_dir>/<command>_<tag>.json, and it writes no image.
@@ -49,6 +51,7 @@ from scipy import ndimage
 
 import mbirtorch as mt
 import mbirtorch.preprocess as mtp
+import mbirtorch.preprocess._loader_utils as loader_utils
 import mbirtorch.preprocess.beam_hardening_4d as bh4
 from mbirtorch.preprocess.recon_utils import apply_cylindrical_mask, multi_threshold_otsu
 from mbirtorch.utilities import construct_time_frame_models, copy_ct_model
@@ -64,16 +67,35 @@ HELD_OUT_STEP = 8            # One view in eight is held out.
 OBJECT_RAY = 0.05            # A ray with a larger attenuation meets the object.
 NEAR_METAL_MM = 1.5          # The width of the band of rays next to the metal, at the isocenter.
 SMOOTHING_PIXELS = 5         # The width of the average that reduces the noise of the residual.
+EDGE_MM = 3.0                # The width of the detector rows at each end that no measure uses, at
+                             # the isocenter.  Their rays may leave the volume at its ends.
+NUM_ROW_GROUPS = 20
+MAX_ERROR_PCT = 25.0         # The script stops if the no_mar arm has a larger free_smooth error.
 BLOCKED_SHARE = 0.1          # A voxel is blocked if a smaller share of its rays misses the metal.
 
 HISTOGRAM_STEP = 0.0025      # The bin width of the value histogram, in 1/mm.
 QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 
 
-def load_scan(dataset_dir, downsampling):
-    """This function returns the sinogram of an NSI scan and its cone beam model."""
+def keep_first_rows(sino, ct_model, num_rows):
+    """This function removes all detector rows after the first ``num_rows``.  It returns the cropped
+    sinogram and its model."""
+    required, optional, regularization = ct_model.get_all_params()
+    required, optional = loader_utils.apply_detector_crop(
+        required, optional, 0, sino.shape[1] - num_rows, 0, 0)
+    # The model computes the reconstruction geometry of the remaining rows itself.
+    for name in ('recon_shape', 'recon_slice_offset', 'delta_voxel'):
+        optional.pop(name, None)
+    return sino[:, :num_rows], mt.build_model(required, optional, regularization)
+
+
+def load_scan(dataset_dir, downsampling, num_rows=None):
+    """This function returns the sinogram of an NSI scan and its cone beam model.  ``num_rows`` is
+    the number of detector rows to keep, counted before the downsampling.  None keeps all rows."""
     sino, ct_model = mtp.nsi.get_sino_and_model(
         dataset_dir, downsample_factor=(downsampling, downsampling), auto_crop=True)
+    if num_rows is not None:
+        sino, ct_model = keep_first_rows(sino, ct_model, num_rows // downsampling)
     ct_model.set_params(sharpness=SHARPNESS, positivity_flag=True, verbose=0)
     return np.asarray(sino, dtype=np.float32), ct_model
 
@@ -283,6 +305,9 @@ class HeldOutRays:
             distance = np.stack([ndimage.distance_transform_edt(~v) if v.any()
                                  else np.full(v.shape, np.inf) for v in shadow])
             free = (smooth > OBJECT_RAY) & (distance > 1.5)
+            edge = int(np.ceil(EDGE_MM / case.voxel_mm))
+            for rays in (free, shadow):
+                rays[:, :edge] = rays[:, -edge:] = False
             self.views[t], self.measured[t] = views, measured
             self.classes[t] = dict(free=free, near=free & (distance <= near), metal=shadow)
 
@@ -303,8 +328,10 @@ class HeldOutRays:
         The measures are free and near for single rays, free_smooth and near_smooth for averages
         over a small square of rays, and metal_fitted for the rays through metal after
         fit_hardening.  The entry predicted_over_measured is the ratio of the total attenuations at
-        the metal rays."""
+        the metal rays.  The entry free_rms_by_row_group holds the RMS error of the free rays in
+        equal groups of detector rows."""
         out, metal_rays = {'frames': list(self.views)}, []
+        row_squares, row_rays = np.zeros(NUM_ROW_GROUPS), np.zeros(NUM_ROW_GROUPS)
 
         def add(name, errors, measured):
             entry = out.setdefault(name, dict(squares=[], rays=[], attenuation=[]))
@@ -322,6 +349,10 @@ class HeldOutRays:
                 add(name, residual[rays], measured[rays])
                 add(name + '_smooth', self.smooth(residual, rays), measured[rays])
             metal_rays.append([a[classes['metal']] for a in (plastic_part, metal_part, measured)])
+            squares = np.where(classes['free'], residual, 0) ** 2
+            row_squares += [g.sum() for g in np.array_split(squares, NUM_ROW_GROUPS, axis=1)]
+            row_rays += [g.sum() for g in np.array_split(classes['free'], NUM_ROW_GROUPS, axis=1)]
+        out['free_rms_by_row_group'] = np.sqrt(row_squares / np.maximum(row_rays, 1)).tolist()
         plastic_part, metal_part, measured = [np.concatenate(a) for a in zip(*metal_rays)]
         out['predicted_over_measured'] = float((plastic_part + metal_part).sum() / measured.sum())
         errors = fit_hardening(plastic_part, metal_part, measured) - measured
@@ -423,11 +454,16 @@ def compare_arms(case, thresholds, arms, save_stem=None):
         measures['mean_in_plastic'] = float(recon[plastic].mean())
         out['measures'][arm] = measures
         print(arm, {k: round(percent_rms(v) if isinstance(v, dict) else v, 3)
-                    for k, v in measures.items() if k != 'frames'}, flush=True)
+                    for k, v in measures.items() if not isinstance(v, list)}, flush=True)
         if save_stem:
             np.save(f'{save_stem}_{arm}.npy', recon)
 
     report('no_mar', no_mar, info)
+    first = out['measures']['no_mar']
+    print('error by row group', np.round(first['free_rms_by_row_group'], 3).tolist(), flush=True)
+    if percent_rms(first['free_smooth']) > MAX_ERROR_PCT:
+        raise SystemExit('The no_mar arm misses the measured rays by more than MAX_ERROR_PCT.  The '
+                         'model does not describe the scan, so the arms cannot be compared.')
     for arm in arms:
         if arm == 'no_mar':
             continue
@@ -454,6 +490,8 @@ def main():
     parser.add_argument('dataset_dir')
     parser.add_argument('output_dir')
     parser.add_argument('--downsampling', type=int, default=1)
+    parser.add_argument('--num_rows', type=int, default=None,
+                        help='The number of detector rows to keep, before the downsampling.')
     parser.add_argument('--first_frame', type=int, default=0)
     parser.add_argument('--num_frames', type=int, default=None)
     parser.add_argument('--thresholds', type=float, nargs=2, default=[0.006, 0.06],
@@ -467,8 +505,8 @@ def main():
     print('library under test:', mt.__file__, flush=True)
     assert torch.cuda.is_available(), 'This run needs a GPU.'
     os.makedirs(args.output_dir, exist_ok=True)
-    case = MeasuredCase(*load_scan(args.dataset_dir, args.downsampling), args.first_frame,
-                        args.num_frames, args.iterations)
+    case = MeasuredCase(*load_scan(args.dataset_dir, args.downsampling, args.num_rows),
+                        args.first_frame, args.num_frames, args.iterations)
     stem = f'{args.output_dir}/{args.command}_ds{args.downsampling}{args.tag}'
     if args.command == 'overview':
         out, recon = overview(case, args.thresholds)
