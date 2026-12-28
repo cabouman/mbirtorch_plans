@@ -3,6 +3,7 @@ early stops cost.
 
 Usage:
     python early_stops.py <phantom> <spectrum> <photons> <npz file of otsu_vs_true.py>
+                          [<arm>:<weights> ...]
 
 recon_plastic_metal calls recon once per pass, with the default stop threshold of 0.2%.  Each call
 starts the solver's sequence of voxel partitions again.  The script runs chosen arms of
@@ -14,14 +15,11 @@ The script also reconstructs the ideal sinogram with the weights of gen_weights_
 three passes that each continue the partition sequence of the previous pass, and one call of up to
 45 iterations from each of two start images.
 
-Results for large_metal 150kV_Al1mm 1e5 (2026-12-28, mbirtorch 0.2.1):
-    With the default stop threshold, passes 2 and 3 of the ideal arm run 1 iteration each, with
-    transmission-root weights and with the weights of gen_weights_mar.  With every pass at 15
-    iterations, the artifact RMS of otsu changes from 9.95 to 9.93% and that of true_values from
-    10.24 to 10.53%.  With the weights of gen_weights_mar, the error of the ideal arm falls from
-    11.25 to 9.15%.  It falls to 9.48% if each pass continues the partition sequence.  One call of
-    up to 45 iterations reaches 9.47% from the direct reconstruction of the measured sinogram and
-    7.92% from that of the ideal sinogram.
+If the call names runs, such as no_correction:mar, the script makes only these runs.  The arm
+no_correction runs the three passes on the measured sinogram.  It shows what the additional
+iterations change without any correction.
+
+The file results/early_stops.md holds the results of the ten noisy cases.
 """
 import sys
 
@@ -39,7 +37,8 @@ RUNS = [('ideal', 'transmission_root'), ('otsu', 'transmission_root'),
         ('true_values', 'transmission_root'), ('ideal', 'mar'), ('otsu', 'mar')]
 
 
-def main(phantom, spectrum, photons, path):
+def main(phantom, spectrum, photons, path, *names):
+    runs = [tuple(name.split(':')) for name in names] or RUNS
     sim = mar_sim.simulate(phantom, spectrum, photons=None if photons == 'none' else float(photons))
     data = load(path)
     if not np.array_equal(data['measured'], sim['measured']):
@@ -76,19 +75,21 @@ def main(phantom, spectrum, photons, path):
                                          original_mar(*args, stop_threshold_change_pct=stop, **kwargs))
         model.recon = counting_recon
         ideal = {}
-        for arm, kind in RUNS:
+        for arm, kind in runs:
             counts.clear()
             recon, _ = ovt.run_mar_arm(model, sim, weights[kind], arm)
             if arm == 'ideal':
                 ideal[kind] = recon
-            s = scores(recon, ideal[kind])
-            artifact = '-' if arm == 'ideal' else f"{s['artifact_all']:.2f}"
+            s = scores(recon, ideal.get(kind, recon))
+            artifact = f"{s['artifact_all']:.2f}" if arm != 'ideal' and kind in ideal else '-'
             print(f"| {arm} | {kind} | {0.2 if stop is None else stop} | "
                   f"{', '.join(str(c) for c in counts)} | {artifact} | {s['error_all']:.2f} |",
                   flush=True)
         model.recon = original_recon
         model.recon_plastic_metal = original_mar
 
+    if names:
+        return
     print('\nThe ideal sinogram with the weights of gen_weights_mar, reconstructed by recon:\n')
     print('| start image | passes | iterations | error vs truth (%) |')
     print('|---|---|---|---|')
@@ -114,4 +115,4 @@ def main(phantom, spectrum, photons, path):
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:])

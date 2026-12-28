@@ -26,6 +26,8 @@ or in the correction itself:
                  arm bounds what any choice of global thresholds from the histogram can do.
     ideal        the correction returns the ideal sinogram of mar_sim.py.  This is the
                  reference of the artifact measures.
+    no_correction   the correction returns the measured sinogram.  The passes then only restart
+                 the solver.  The script early_stops.py uses this arm.
     otsu_seed1   otsu with another seed for the random pixel partitions of the solver.  It
                  shows how much two runs differ for this reason alone.
     otsu_mar_weights   otsu with the weights of gen_weights_mar in place of the transmission
@@ -126,12 +128,17 @@ def best_thresholds(values, labels, num_classes):
     return sorted(thresholds)
 
 
-def grow(metals, steps):
-    """This function grows each binary metal mask by ``steps`` voxels in each slice.  A voxel
-    that two grown masks share goes to the metal with the higher attenuation, which is the
-    later mask."""
-    grown = [ndimage.binary_dilation(m, structure=mar_measures.IN_PLANE_CROSS, iterations=steps)
-             for m in metals]
+def growth_shape(sim):
+    """This function returns the shape by which the metal masks of a scan grow and shrink.  The
+    default changes the masks in each slice only, because the simulated metal parts run through
+    all slices."""
+    return sim.get('growth_shape', mar_measures.IN_PLANE_CROSS)
+
+
+def grow(metals, steps, shape):
+    """This function grows each binary metal mask ``steps`` times by ``shape``.  A voxel that two
+    grown masks share goes to the metal with the higher attenuation, which is the later mask."""
+    grown = [ndimage.binary_dilation(m, structure=shape, iterations=steps) for m in metals]
     for k in range(len(grown)):
         for j in range(k + 1, len(grown)):
             grown[k] &= ~grown[j]
@@ -147,7 +154,7 @@ def true_masks(sim, arm):
         return plastic.astype(np.float32), [m.astype(np.float32) for m in metals]
     labels = mar_measures.true_labels(sim['fractions'], sim['plastics'], sim['metals'])
     metals = [labels == 2 + k for k in range(len(sim['metals']))]
-    cross = mar_measures.IN_PLANE_CROSS
+    cross = growth_shape(sim)
     if arm == 'dilated':
         grown = []
         for k, metal in enumerate(metals):
@@ -176,6 +183,7 @@ class Segmenter:
     def __init__(self, sim, arm, record):
         self.arm = arm
         self.record = record
+        self.shape = growth_shape(sim)
         self.labels = mar_measures.true_labels(sim['fractions'], sim['plastics'], sim['metals'])
         if arm not in OTSU_ARMS + MIXED_ARMS:
             self.plastic, self.metals = true_masks(sim, arm)
@@ -214,7 +222,7 @@ class Segmenter:
             new_metals = metals
         elif self.arm in ('otsu_dilated', 'otsu_dilated2'):
             steps = 1 if self.arm == 'otsu_dilated' else 2
-            grown = grow([m.cpu().numpy() > 0.5 for m in metals], steps)
+            grown = grow([m.cpu().numpy() > 0.5 for m in metals], steps, self.shape)
             any_metal = sum(grown) > 0
             new_plastic = to_device((plastic.cpu().numpy() > 0.5) & ~any_metal)
             new_metals = [to_device(m) for m in grown]
@@ -262,8 +270,9 @@ def run_mar_arm(model, sim, weights, arm):
     if arm == 'true_values':
         region = labeled_region(sim['true_image'].shape)
         bh._est_plastic_metal_sinos_from_recon = estimate_with_true_metal(sim, region)
-    if arm == 'ideal':
-        bh.correct_sino_plastic_metal = lambda *args, **kwargs: sim['ideal'].copy()
+    if arm in ('ideal', 'no_correction'):
+        corrected = sim['ideal'] if arm == 'ideal' else sim['measured']
+        bh.correct_sino_plastic_metal = lambda *args, **kwargs: corrected.copy()
     try:
         np.random.seed(SEED + 1 if arm == 'otsu_seed1' else SEED)
         recon, _ = model.recon_plastic_metal(

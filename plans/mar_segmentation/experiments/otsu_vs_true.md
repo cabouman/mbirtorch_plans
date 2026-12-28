@@ -32,8 +32,11 @@ and the reconstruction of an ideal sinogram, in percent of the attenuation of th
   of `gen_weights_mar` and no correction has a lower error against the true image than
   `recon_plastic_metal` with any segmentation.  This holds in all ten cases.  The metal values are
   then lower (part 6).
+* On top of the MAR weights, the correction changes the error little, by at most 0.41 points.  More
+  iterations change it more, by up to 2.1 points (part 7).
 * Passes 2 and 3 of `recon_plastic_metal` can stop after one iteration, before the reconstruction
-  has converged (part 7).
+  has converged.  With the transmission-root weights, this changes the artifact RMS by at most 0.3
+  points (part 7).
 
 ## Where the segmentation enters
 
@@ -449,8 +452,8 @@ With the MAR weights, the iron has 50 to 89% of its true value.  With `recon_pla
 Otsu, it has 70 to 94%.
 
 **Both together.**  `recon_plastic_metal` with the MAR weights (arm `otsu_mar_weights`) has an error
-of 5.2 to 11.0%.  In no case is this better than MBIR with the same weights and no correction.  Part
-7 gives a reason.
+of 5.2 to 11.0%.  In no case is this better than MBIR with the same weights and no correction.  The
+two differ in the number of iterations.  Part 7 compares them at equal iterations.
 
 ### 7. Passes 2 and 3 of recon_plastic_metal can stop after one iteration
 
@@ -459,32 +462,60 @@ call starts the solver's sequence of voxel partitions from its beginning.  The f
 this sequence use partitions with few subsets of many voxels each, and they change the image little.
 If the change of the first iteration is below 0.2%, the pass stops.
 
-`early_stops.py` counts the iterations of each pass.  The table gives them for the large metal case
-at 150 kV.
+`early_stops.py` counts the iterations of each pass in the ten noisy cases.  Pass 1 runs 10 to 15
+iterations.  The table gives the iterations of passes 2 and 3.
 
-| Arm | Weights | Iterations in passes 1, 2, and 3 |
-|---|---|---|
-| `otsu` | transmission root | 15, 6, 5 |
-| `true_values` | transmission root | 15, 1, 5 |
-| `ideal` | transmission root | 14, 1, 1 |
-| `ideal` | MAR weights | 15, 1, 1 |
-| `otsu` | MAR weights | 15, 1, 1 |
+| Arm | Weights | Pass 2 | Pass 3 |
+|---|---|---|---|
+| `otsu` | transmission root | 5 to 8; 1 in the two metals cases | 5 to 7; 1 in the two metals cases |
+| `true_values` | transmission root | 1 | 1 in six cases; 5 or 6 in four cases |
+| `ideal` | transmission root | 1 | 1; 6 for the wires at 150 kV |
+| `otsu` | MAR weights | 1; 7 and 11 in the iron and aluminum cases | 1; 6 in the iron and aluminum cases |
+| `ideal` | MAR weights | 1 | 1 |
 
-With transmission-root weights, the early stops change the artifact RMS little in this case.  With
-the stop threshold set to 0, every pass runs 15 iterations.  The artifact RMS of `otsu` then changes
-from 9.95 to 9.93%, and that of `true_values` from 10.24 to 10.53%.
+**Transmission-root weights.**  The early stops change the artifact RMS little.  With the stop
+threshold set to 0, every pass runs 15 iterations.  The artifact RMS of `otsu` then changes by -0.17
+to +0.27 points, and that of `true_values` by -0.06 to +0.29 points.  So the early stops do not
+change the conclusion of part 1.
 
-With the MAR weights, the early stops matter.  Pass 1 ends with a change of 0.47% per iteration, so
-it has not converged.  Pass 2 then stops after one iteration with a change of 0.04%.  With every
-pass at 15 iterations, the error of `otsu_mar_weights` falls from 11.0% to 8.9%, and that of its
-ideal arm from 11.3% to 9.2%.  A similar fall occurs if each pass continues the partition sequence
-of the previous pass, through the argument `first_iteration` of `recon`.  The error of the ideal arm
-then falls to 9.5%.
+**MAR weights.**  The early stops matter for the rods and the large metal.  The table gives the
+error vs truth with the MAR weights.  The column "no correction" runs the same three passes on the
+measured sinogram (arm `no_correction`), so it differs from the column "Otsu" only in the
+correction.
 
-The rest of the difference comes from the start image.  `recon` can reconstruct the ideal sinogram
-with the MAR weights in one call of up to 45 iterations.  From the direct reconstruction of the
-measured sinogram, its error is 9.5%.  From the direct reconstruction of the ideal sinogram, its
-error is 7.9%.  These results come from one case, the large metal at 150 kV.
+| Case | Otsu, default stops | No correction, default stops | Otsu, 15 iterations per pass | No correction, 15 iterations per pass |
+|---|---|---|---|---|
+| rods, 200 kV | 6.33 | 6.36 | 5.69 | 5.72 |
+| rods, 150 kV | 9.43 | 9.57 | 7.62 | 7.75 |
+| wires, 200 kV | 5.41 | 5.39 | 5.38 | 5.45 |
+| wires, 150 kV | 7.14 | 7.18 | 7.06 | 7.03 |
+| two metals, 200 kV | 5.21 | 5.13 | 5.27 | 5.21 |
+| two metals, 150 kV | 6.99 | 6.97 | 7.01 | 6.98 |
+| large metal, 200 kV | 7.84 | 7.90 | 6.86 | 6.96 |
+| large metal, 150 kV | 10.99 | 11.16 | 8.91 | 9.06 |
+| iron and aluminum, 200 kV | 6.31 | 6.21 | 6.33 | 6.30 |
+| iron and aluminum, 150 kV | 8.29 | 8.47 | 8.56 | 8.15 |
+
+With 15 iterations per pass, the error of the rods and the large metal falls by 0.6 to 2.1 points.
+For these cases, the fall is nearly the same with and without the correction.  In the other cases,
+the error changes by at most 0.4 points.  At equal iterations, the correction changes the error by
+-0.15 to +0.06 points in nine cases, and by +0.41 points for the iron and aluminum at 150 kV.  So
+the correction adds little to the MAR weights in these cases.  The additional iterations add more.
+
+**Continuing the partition sequence.**  The argument `first_iteration` of `recon` lets a pass
+continue the partition sequence of the previous pass.  The script tests this with the ideal
+sinogram, the MAR weights, and the default stop threshold.  It lowers the error by 0.2 to 1.8 points
+for the rods and the large metal, and by 0.5 points for the iron and aluminum at 150 kV.  In the
+other cases, the change is at most 0.14 points.
+
+**Start image.**  The start image matters in the same cases.  The script reconstructs the ideal
+sinogram with the MAR weights in one call of up to 45 iterations, from two start images.  One start
+image is the direct reconstruction of the measured sinogram, which has the streaks of the metal.
+The other is the direct reconstruction of the ideal sinogram.  Without the streaks in the start
+image, the error is lower by 0.7 to 1.6 points for the rods and the large metal.  For the iron and
+aluminum, it is lower by 0.2 points at 200 kV and by 0.5 points at 150 kV.  In the other cases, the
+two errors differ by at most 0.1 points.  These results indicate that the solver stops before the
+streaks of the start image have disappeared.
 
 ## Proposed common test set and error measures
 
@@ -575,8 +606,7 @@ The results have these limits:
   the metal attenuate linearly.
 * All arms use the reconstruction settings of the NSI demo.  Other settings, such as a lower
   sharpness or positivity off, may change the dark rings around the metal.
-* The other steps were tested without noise, in six cases.  The early stops were measured in one
-  case.
+* The other steps were tested without noise, in six cases.
 
 ## How to run
 
@@ -593,4 +623,5 @@ python plot_arms.py arms.png                                 # the main arms of 
 python other_steps.py rods 200kV_Cu0.9mm wires 150kV_Al1mm      # the other steps, without noise
 python other_steps.py --settings base,projector_data rods 200kV_Cu0.9mm   # chosen settings
 python early_stops.py large_metal 150kV_Al1mm 1e5 out/large_metal_150kV_Al1mm_1e5.npz
+python early_stops.py large_metal 150kV_Al1mm 1e5 out/large_metal_150kV_Al1mm_1e5.npz no_correction:mar
 ```
