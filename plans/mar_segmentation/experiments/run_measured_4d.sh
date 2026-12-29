@@ -14,7 +14,8 @@
 #   half             the comparison of ten arms with voxels of 0.30 mm
 #   checks           the overview, and the comparison of six arms without positivity
 #   iterations_30    the comparison of six arms with 30 iterations
-#   full             the comparison of seven arms with voxels of 0.15 mm
+#   iterations_30_no_positivity    the same without positivity
+#   full             the comparison of seven arms with voxels of 0.15 mm, without positivity
 #
 # The folder ROOT holds these items:
 #   mbirtorch          a clone of mbirtorch at commit 07bf857 of the branch 4dbhc
@@ -79,6 +80,9 @@ checks)
 iterations_30)
     read_fixture_scale
     compare_arms 2 30 on no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
+iterations_30_no_positivity)
+    read_fixture_scale
+    compare_arms 2 30 off no_mar fixed weights_fixed_3 weights_fixed_10 both_fixed_3 otsu ;;
 full)
     read_fixture_scale
     # With positivity, gamma 10 gives metal values that are more than twice too large.
