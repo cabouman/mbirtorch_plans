@@ -15,7 +15,8 @@
 #   checks           the overview, and the comparison of six arms without positivity
 #   iterations_30    the comparison of six arms with 30 iterations
 #   iterations_30_no_positivity    the same without positivity
-#   full             the comparison of seven arms with voxels of 0.15 mm, without positivity
+#   full             the comparison of seven arms with voxels of 0.15 mm, without positivity.  The
+#                    fixture is estimated with voxels of 0.15 mm, or of 0.30 mm if this fails.
 #
 # The folder ROOT holds these items:
 #   mbirtorch          a clone of mbirtorch at commit 07bf857 of the branch 4dbhc
@@ -31,6 +32,7 @@ RESULTS=$ROOT/results
 NUM_ROWS=520
 # The frames 1 to 8 are at rest, and the later ones move.
 NUM_FRAMES=24
+FIXTURE_DOWNSAMPLING=2
 
 source ~/load_conda_cuda.sh
 source "$(conda info --base)/etc/profile.d/conda.sh"
@@ -51,12 +53,14 @@ read_fixture_scale() {
 }
 
 # This function compares arms.  Its arguments are the downsampling, the iterations, the positivity
-# setting, and the arms.
+# setting, and the arms.  The variable FIXTURE_DOWNSAMPLING selects the voxels for the fixture.
 compare_arms() {
     local tag=_it$2_positivity_$3
+    [[ $1 == 1 ]] && tag=${tag}_fixture_ds$FIXTURE_DOWNSAMPLING
     python -u measured_4d.py arms $SCAN $RESULTS --downsampling $1 --iterations $2 \
         --positivity $3 --tag $tag --num_rows $NUM_ROWS --fixture_scale $FIXTURE_SCALE \
-        --num_frames $NUM_FRAMES --arms "${@:4}" || exit 1
+        --fixture_downsampling $FIXTURE_DOWNSAMPLING --num_frames $NUM_FRAMES \
+        --arms "${@:4}" || exit 1
     python summarize_measured_4d.py $RESULTS/arms_ds$1$tag.json | tee $RESULTS/arms_ds$1$tag.md
 }
 
@@ -86,8 +90,9 @@ iterations_30_no_positivity)
 full)
     read_fixture_scale
     # With positivity, gamma 10 gives metal values that are more than twice too large.
-    compare_arms 1 10 off no_mar fixed weights_fixed_3 weights_fixed_10 both_fixed_3 otsu \
-        weights_otsu_10 ;;
+    ARMS='no_mar fixed weights_fixed_3 weights_fixed_10 both_fixed_3 otsu weights_otsu_10'
+    # The parentheses keep the job alive if the wide volume does not fit into the memory.
+    (FIXTURE_DOWNSAMPLING=1; compare_arms 1 10 off $ARMS) || compare_arms 1 10 off $ARMS ;;
 *)
     echo "Unknown work: $1"; exit 1 ;;
 esac

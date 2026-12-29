@@ -67,7 +67,6 @@ HELD_OUT_STEP = 8            # One view in eight is held out.
 OBJECT_RAY = 0.05            # A ray with a larger attenuation meets the object.
 NEAR_METAL_MM = 1.5          # The width of the band of rays next to the metal, at the isocenter.
 SMOOTHING_PIXELS = 5         # The width of the average that reduces the noise of the residual.
-FIXTURE_DOWNSAMPLING = 2     # The downsampling at which project_fixture runs.
 FIXTURE_ITERATIONS = 50      # The iterations of the wide reconstruction in project_fixture.
 FIXTURE_RAY = 0.05           # A ray with a larger attenuation in the fixture does not count.
 EDGE_MM = 8.0                # The width of the detector rows at each end that no measure uses, at
@@ -92,12 +91,14 @@ def keep_first_rows(sino, ct_model, num_rows):
     return sino[:, :num_rows], mt.build_model(required, optional, regularization)
 
 
-def load_scan(dataset_dir, downsampling, num_rows=None, fixture_scale=None, positivity=True):
+def load_scan(dataset_dir, downsampling, num_rows=None, fixture_scale=None, positivity=True,
+              fixture_downsampling=2):
     """This function returns the sinogram of an NSI scan, its cone beam model, and the sinogram of
     the fixture, which is already subtracted from the sinogram of the scan.  ``num_rows`` is the
     number of detector rows to keep, counted before the downsampling.  None keeps all rows.
     ``fixture_scale`` is the ``fov_scale`` of project_fixture.  None leaves the fixture in the
-    scan, and the returned fixture is None."""
+    scan, and the returned fixture is None.  The estimate of the fixture uses at least the
+    downsampling ``fixture_downsampling``, because the wide volume needs much memory."""
     sino, ct_model = mtp.nsi.get_sino_and_model(
         dataset_dir, downsample_factor=(downsampling, downsampling), auto_crop=True)
     if num_rows is not None:
@@ -106,11 +107,14 @@ def load_scan(dataset_dir, downsampling, num_rows=None, fixture_scale=None, posi
     sino = np.asarray(sino, dtype=np.float32)
     if fixture_scale is None:
         return sino, ct_model, None
-    if downsampling < FIXTURE_DOWNSAMPLING:
-        # The wide volume would be too large at full resolution.
-        coarse_sino, coarse_model, _ = load_scan(dataset_dir, FIXTURE_DOWNSAMPLING, num_rows)
-        fixture = project_fixture(coarse_sino, coarse_model, fixture_scale)
-        fixture = refine_detector(fixture, FIXTURE_DOWNSAMPLING // downsampling)
+    if downsampling < fixture_downsampling:
+        _, coarse_model, _ = load_scan(dataset_dir, fixture_downsampling, num_rows)
+        # The loader averages intensities, which gives a smaller attenuation than this average.
+        factor = fixture_downsampling // downsampling
+        views, rows, channels = sino.shape
+        coarse_sino = sino.reshape(views, rows // factor, factor, channels // factor,
+                                   factor).mean(axis=(2, 4))
+        fixture = refine_detector(project_fixture(coarse_sino, coarse_model, fixture_scale), factor)
     else:
         fixture = project_fixture(sino, ct_model, fixture_scale)
     fixture = fixture[np.arange(len(sino)) % len(fixture)]
@@ -559,6 +563,8 @@ def main():
                         help='The number of detector rows to keep, before the downsampling.')
     parser.add_argument('--fixture_scale', type=float, default=None,
                         help='The scale of the wide volume that finds the fixture.')
+    parser.add_argument('--fixture_downsampling', type=int, default=2,
+                        help='The smallest downsampling at which the wide volume is computed.')
     parser.add_argument('--positivity', choices=['on', 'off'], default='on',
                         help='Lilly_recon_4d.py sets it on.')
     parser.add_argument('--first_frame', type=int, default=0)
@@ -575,7 +581,7 @@ def main():
     assert torch.cuda.is_available(), 'This run needs a GPU.'
     os.makedirs(args.output_dir, exist_ok=True)
     scan = load_scan(args.dataset_dir, args.downsampling, args.num_rows, args.fixture_scale,
-                     args.positivity == 'on')
+                     args.positivity == 'on', args.fixture_downsampling)
     case = MeasuredCase(*scan, args.first_frame, args.num_frames, args.iterations)
     stem = f'{args.output_dir}/{args.command}_ds{args.downsampling}{args.tag}'
     if args.command == 'overview':
