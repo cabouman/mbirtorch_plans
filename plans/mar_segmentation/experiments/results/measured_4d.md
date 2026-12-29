@@ -8,7 +8,8 @@ the motion, and the frames 14 to 22 hold the motion.
 ## Fixture and geometry
 
 The case names give the width of the volume that describes the fixture, in units of the field of
-view.  The last five cases use the width 8.  The estimate of the fixture has seen the held-out views.
+view.  The last five cases use the width 8.  The estimate of the fixture has seen the held-out
+views.
 
 | Case | Mean attenuation | Fit error, % | Held-out error, % | Held-out error, absolute | All rays, % |
 |---|---|---|---|---|---|
@@ -27,8 +28,8 @@ view.  The last five cases use the width 8.  The estimate of the fixture has see
 
 ## Voxels of 0.30 mm, 10 iterations, without positivity (job 21639413)
 
-Otsu's thresholds are 0.0077 and 0.0635 1/mm.  Otsu's masks hold 76% of the attenuation in the fixed
-masks and 54% of their volume.
+Otsu's thresholds are 0.0077 and 0.0635 1/mm.  Otsu's masks hold 76% of the attenuation in the
+fixed masks and 54% of their volume.
 
 | Rays that miss the metal | at rest | start of motion | motion |
 |---|---|---|---|
@@ -75,8 +76,8 @@ masks and 54% of their volume.
 
 ## Voxels of 0.30 mm, 30 iterations, without positivity (job 21643606)
 
-Otsu's thresholds are 0.0076 and 0.0636 1/mm.  Otsu's masks hold 76% of the attenuation in the fixed
-masks and 53% of their volume.
+Otsu's thresholds are 0.0076 and 0.0636 1/mm.  Otsu's masks hold 76% of the attenuation in the
+fixed masks and 53% of their volume.
 
 | Rays that miss the metal | at rest | start of motion | motion |
 |---|---|---|---|
@@ -115,8 +116,8 @@ masks and 53% of their volume.
 | weights_fixed_10 | 0.585 | 0.0239 | 0.0122 | 2.01 |
 | both_fixed_3 | 0.837 | 0.0551 | 0.0126 | 0.75 |
 
-The error of single frames shows a part that does not come from the data.  The frames 1 and 7 have the
-same view angles, and so do the frames 2 and 8.  Their measurements differ by less than 2%.
+The error of single frames shows a part that does not come from the data.  The frames 1 and 7 have
+the same view angles, and so do the frames 2 and 8.  Their measurements differ by less than 2%.
 
 | Rays that miss the metal, single frames | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -129,8 +130,8 @@ same view angles, and so do the frames 2 and 8.  Their measurements differ by le
 
 ## Voxels of 0.30 mm, 10 iterations, with positivity (job 21639412)
 
-Otsu's thresholds are 0.0083 and 0.0651 1/mm.  Otsu's masks hold 75% of the attenuation in the fixed
-masks and 52% of their volume.
+Otsu's thresholds are 0.0083 and 0.0651 1/mm.  Otsu's masks hold 75% of the attenuation in the
+fixed masks and 52% of their volume.
 
 | Rays that miss the metal | at rest | start of motion | motion |
 |---|---|---|---|
@@ -187,8 +188,8 @@ masks and 52% of their volume.
 
 ## Voxels of 0.30 mm, 30 iterations, with positivity (job 21639414)
 
-Otsu's thresholds are 0.0084 and 0.0662 1/mm.  Otsu's masks hold 73% of the attenuation in the fixed
-masks and 49% of their volume.
+Otsu's thresholds are 0.0084 and 0.0662 1/mm.  Otsu's masks hold 73% of the attenuation in the
+fixed masks and 49% of their volume.
 
 | Rays that miss the metal | at rest | start of motion | motion |
 |---|---|---|---|
@@ -227,12 +228,61 @@ masks and 49% of their volume.
 | weights_fixed_10 | 4.520 | 0.3414 | 0.0312 | 2.73 |
 | both_fixed_3 | 1.011 | 0.0808 | 0.0126 | 4.17 |
 
+## Voxels of 0.15 mm, 10 iterations, without positivity, fixture from 0.15 mm voxels (job 21648893)
+
+The mean attenuation of the cleaned scan is 0.172 to 0.174 in all groups of view angles.  Otsu's
+thresholds are 0.0075 and 0.0601 1/mm.  Otsu's masks hold 85% of the attenuation in the fixed masks
+and 72% of their volume.
+
+| Rays that miss the metal | at rest | start of motion | motion |
+|---|---|---|---|
+| no_mar | 17.7 | 20.9 | 24.4 |
+| otsu | 15.0 | 17.9 | 21.0 |
+| fixed | 14.9 | 17.4 | 20.6 |
+| weights_fixed_3 | 15.4 | 15.4 | 19.1 |
+| weights_otsu_10 | 14.2 | 15.2 | 18.8 |
+| weights_fixed_10 | 13.8 | 14.5 | 18.4 |
+| both_fixed_3 | 14.0 | 14.7 | 18.5 |
+| difference after one rotation | 2.5 | - | 13.1 |
+
+| Rays that miss the metal, next to the metal | at rest | start of motion | motion |
+|---|---|---|---|
+| no_mar | 9.0 | 25.7 | 24.2 |
+| otsu | 8.9 | 22.4 | 20.5 |
+| fixed | 9.0 | 21.7 | 20.0 |
+| weights_fixed_3 | 8.3 | 18.5 | 18.5 |
+| weights_otsu_10 | 8.2 | 18.4 | 18.2 |
+| weights_fixed_10 | 8.2 | 17.0 | 17.6 |
+| both_fixed_3 | 8.1 | 17.8 | 17.7 |
+
+| Rays through the metal | at rest | start of motion | motion |
+|---|---|---|---|
+| no_mar | 11.0 | 29.7 | 30.7 |
+| otsu | 12.8 | 32.1 | 37.2 |
+| fixed | 13.4 | 32.6 | 38.0 |
+| weights_fixed_3 | 14.3 | 42.2 | 46.1 |
+| weights_otsu_10 | 19.3 | 46.8 | 50.5 |
+| weights_fixed_10 | 20.0 | 47.4 | 51.9 |
+| both_fixed_3 | 14.2 | 41.2 | 48.0 |
+
+| Arm | Predicted over measured attenuation, metal rays | Mean value in the metal, 1/mm | Mean value in the plastic, 1/mm | Change in the last iteration, % |
+|---|---|---|---|---|
+| no_mar | 0.960 | 0.0888 | 0.0136 | 1.03 |
+| otsu | 0.855 | 0.0720 | 0.0128 | 0.96 |
+| fixed | 0.868 | 0.0756 | 0.0127 | 0.93 |
+| weights_fixed_3 | 0.825 | 0.0674 | 0.0132 | 2.46 |
+| weights_otsu_10 | 0.711 | 0.0580 | 0.0127 | 3.85 |
+| weights_fixed_10 | 0.676 | 0.0574 | 0.0124 | 3.92 |
+| both_fixed_3 | 0.790 | 0.0612 | 0.0126 | 1.82 |
+
 ## Voxels of 0.15 mm, 10 iterations, without positivity (job 21641854)
+
+This run is replaced by the one above.
 
 The fixture of this run was estimated from the scan at half resolution.  It is too small for the
 scan at full resolution.  The mean attenuation of the cleaned scan is 0.170 in most groups of view
-angles, and 0.187 to 0.189 in the groups where the fixture crosses the device.  Otsu's thresholds are
-0.0079 and 0.0661 1/mm.  Otsu's masks hold 80% of the attenuation in the fixed masks and 64% of
+angles, and 0.187 to 0.189 in the groups where the fixture crosses the device.  Otsu's thresholds
+are 0.0079 and 0.0661 1/mm.  Otsu's masks hold 80% of the attenuation in the fixed masks and 64% of
 their volume.
 
 | Rays that miss the metal | at rest | start of motion | motion |
