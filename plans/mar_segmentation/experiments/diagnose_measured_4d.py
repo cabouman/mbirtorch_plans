@@ -32,7 +32,7 @@ from measured_4d import (HELD_OUT_STEP, OBJECT_RAY, SMOOTHING_PIXELS, fill_held_
 
 METAL_THRESHOLD = 0.06       # In 1/mm, as in measured_4d.py.
 ITERATIONS = 20
-FIXTURE_SCALES = (0, 2, 3, 4, 5, 6)
+FIXTURE_SCALES = (0, 2, 3, 4, 5, 6, 8)
 CASES = ('reversed', 'channel_-2', 'channel_-1', 'channel_1', 'channel_2')
 NUM_ANGLE_GROUPS = 12
 NUM_CHANNEL_GROUPS = 26

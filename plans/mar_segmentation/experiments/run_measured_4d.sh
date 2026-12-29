@@ -9,10 +9,12 @@
 #SBATCH --output=/scratch/gautschi/%u/mar_4d/%x-%j.log
 # This job runs the experiments of measured_4d.md on one H100 of gautschi.  The first argument
 # selects the work:
-#   diagnose    diagnose_measured_4d.py, which checks the model of the scan and the fixture
-#   half        the same, then the overview and the comparisons of the arms with voxels of 0.30 mm
-#   full        the comparison of the arms with voxels of 0.15 mm.  It needs the output of the work
-#               diagnose or half.
+#   diagnose         diagnose_measured_4d.py, which checks the model of the scan and finds the width
+#                    of the volume for the fixture.  All other work needs its output.
+#   half             the comparison of ten arms with voxels of 0.30 mm
+#   checks           the overview, and the comparison of six arms without positivity
+#   iterations_30    the comparison of six arms with 30 iterations
+#   full             the comparison of seven arms with voxels of 0.15 mm
 #
 # The folder ROOT holds these items:
 #   mbirtorch          a clone of mbirtorch at commit 07bf857 of the branch 4dbhc
@@ -66,16 +68,21 @@ case $1 in
 diagnose)
     diagnose ;;
 half)
-    diagnose
     read_fixture_scale
     compare_arms 2 10 on no_mar otsu fixed weights_none weights_otsu_3 weights_otsu_10 \
-        weights_fixed_3 weights_fixed_10 both_fixed_3 both_fixed_10
+        weights_fixed_3 weights_fixed_10 both_fixed_3 both_fixed_10 ;;
+checks)
+    read_fixture_scale
     python -u measured_4d.py overview $SCAN $RESULTS --downsampling 2 --num_rows $NUM_ROWS \
         --fixture_scale $FIXTURE_SCALE --tag _no_fixture || exit 1
-    compare_arms 2 10 off no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3
+    compare_arms 2 10 off no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
+iterations_30)
+    read_fixture_scale
     compare_arms 2 30 on no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
 full)
     read_fixture_scale
     compare_arms 1 10 on no_mar otsu fixed weights_otsu_10 weights_fixed_3 weights_fixed_10 \
         both_fixed_3 ;;
+*)
+    echo "Unknown work: $1"; exit 1 ;;
 esac
