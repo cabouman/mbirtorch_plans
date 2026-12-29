@@ -519,6 +519,9 @@ def compare_arms(case, thresholds, arms, save_stem=None):
                     for k, v in measures.items() if not isinstance(v, list)}, flush=True)
         if save_stem:
             np.save(f'{save_stem}_{arm}.npy', recon)
+            # A job that reaches its time limit keeps the numbers of its finished arms.
+            with open(f'{save_stem}_unfinished.json', 'w') as f:
+                json.dump(out, f, indent=1)
 
     report('no_mar', no_mar, info)
     first = out['measures']['no_mar']

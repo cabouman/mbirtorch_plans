@@ -81,8 +81,9 @@ iterations_30)
     compare_arms 2 30 on no_mar otsu fixed weights_fixed_3 weights_fixed_10 both_fixed_3 ;;
 full)
     read_fixture_scale
-    compare_arms 1 10 on no_mar otsu fixed weights_otsu_10 weights_fixed_3 weights_fixed_10 \
-        both_fixed_3 ;;
+    # With positivity, gamma 10 gives metal values that are more than twice too large.
+    compare_arms 1 10 off no_mar fixed weights_fixed_3 weights_fixed_10 both_fixed_3 otsu \
+        weights_otsu_10 ;;
 *)
     echo "Unknown work: $1"; exit 1 ;;
 esac
