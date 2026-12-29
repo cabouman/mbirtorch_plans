@@ -73,6 +73,60 @@ masks and 54% of their volume.
 | start of motion | 4.78 | 0.65 | 0.81 | 9.8 |
 | motion | 1.85 | 0.65 | 0.68 | 10.9 |
 
+## Voxels of 0.30 mm, 30 iterations, without positivity (job 21643606)
+
+Otsu's thresholds are 0.0076 and 0.0636 1/mm.  Otsu's masks hold 76% of the attenuation in the fixed
+masks and 53% of their volume.
+
+| Rays that miss the metal | at rest | start of motion | motion |
+|---|---|---|---|
+| no_mar | 19.1 | 19.4 | 18.8 |
+| otsu | 16.4 | 16.7 | 16.1 |
+| fixed | 16.4 | 16.4 | 15.6 |
+| weights_fixed_3 | 17.0 | 14.7 | 15.1 |
+| weights_fixed_10 | 15.6 | 14.7 | 20.6 |
+| both_fixed_3 | 15.5 | 14.0 | 14.1 |
+| difference after one rotation | 1.5 | - | 8.6 |
+
+| Rays that miss the metal, next to the metal | at rest | start of motion | motion |
+|---|---|---|---|
+| no_mar | 12.4 | 21.4 | 18.8 |
+| otsu | 12.1 | 18.6 | 16.3 |
+| fixed | 12.7 | 17.8 | 15.7 |
+| weights_fixed_3 | 9.7 | 14.9 | 14.0 |
+| weights_fixed_10 | 9.1 | 13.7 | 14.9 |
+| both_fixed_3 | 9.5 | 14.4 | 13.5 |
+
+| Rays through the metal | at rest | start of motion | motion |
+|---|---|---|---|
+| no_mar | 12.5 | 29.9 | 28.9 |
+| otsu | 14.1 | 32.8 | 34.5 |
+| fixed | 15.2 | 33.4 | 36.1 |
+| weights_fixed_3 | 16.1 | 43.8 | 46.7 |
+| weights_fixed_10 | 26.7 | 56.7 | 62.8 |
+| both_fixed_3 | 16.5 | 41.7 | 46.7 |
+
+| Arm | Predicted over measured attenuation, metal rays | Mean value in the metal, 1/mm | Mean value in the plastic, 1/mm | Change in the last iteration, % |
+|---|---|---|---|---|
+| no_mar | 0.971 | 0.0781 | 0.0134 | 0.51 |
+| otsu | 0.880 | 0.0645 | 0.0127 | 0.48 |
+| fixed | 0.912 | 0.0708 | 0.0126 | 0.47 |
+| weights_fixed_3 | 0.847 | 0.0560 | 0.0132 | 0.88 |
+| weights_fixed_10 | 0.585 | 0.0239 | 0.0122 | 2.01 |
+| both_fixed_3 | 0.837 | 0.0551 | 0.0126 | 0.75 |
+
+The error of single frames shows a part that does not come from the data.  The frames 1 and 7 have the
+same view angles, and so do the frames 2 and 8.  Their measurements differ by less than 2%.
+
+| Rays that miss the metal, single frames | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| no_mar | 14.0 | 16.4 | 14.0 | 15.5 | 23.4 | 17.7 | 25.2 | 21.1 | 16.0 | 19.9 |
+| otsu | 13.6 | 15.7 | 11.6 | 12.5 | 21.4 | 14.6 | 20.1 | 18.3 | 14.1 | 16.8 |
+| fixed | 13.9 | 15.9 | 11.5 | 12.4 | 21.5 | 14.3 | 20.0 | 18.4 | 14.2 | 16.4 |
+| weights_fixed_3 | 13.1 | 14.8 | 11.8 | 12.0 | 24.1 | 14.1 | 22.0 | 18.5 | 12.1 | 14.6 |
+| weights_fixed_10 | 13.6 | 15.0 | 13.4 | 10.1 | 25.0 | 11.7 | 17.0 | 16.3 | 10.5 | 12.7 |
+| both_fixed_3 | 12.9 | 14.4 | 10.2 | 10.9 | 22.1 | 13.0 | 19.1 | 17.2 | 11.4 | 13.7 |
+
 ## Voxels of 0.30 mm, 10 iterations, with positivity (job 21639412)
 
 Otsu's thresholds are 0.0083 and 0.0651 1/mm.  Otsu's masks hold 75% of the attenuation in the fixed
