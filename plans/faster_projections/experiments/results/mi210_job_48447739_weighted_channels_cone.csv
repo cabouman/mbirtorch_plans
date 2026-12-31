@@ -1,0 +1,141 @@
+version,stored_views,pixels,slices,groups,group_slices,ms,ms_max,checksum
+branch,128,one subset,16,,,0.3278,0.3493,199056
+branch,1024,one subset,16,,,0.3154,0.336,228204
+branch,128,one subset,32,,,0.4712,0.5082,71410
+branch,1024,one subset,32,,,0.3982,0.4117,130122
+branch,128,one subset,64,,,0.7158,0.7794,843764
+branch,1024,one subset,64,,,0.6243,0.7235,959704
+branch,128,one subset,128,,,1.2773,1.3382,518936
+branch,1024,one subset,128,,,1.2035,1.2166,751496
+branch,128,one subset,256,,,2.4339,2.5189,659416
+branch,1024,one subset,256,,,2.4592,2.5037,126385
+branch,128,one subset,512,,,4.5632,4.7063,360497
+branch,1024,one subset,512,,,4.8932,4.941,290107
+branch,128,one subset,1008,,,8.9157,8.9647,528010
+branch,1024,one subset,1008,,,9.845,9.9073,860604
+branch,128,all,16,,,60.9822,61.4951,114696
+branch,1024,all,16,,,52.1885,52.4688,657506
+branch,128,all,32,,,80.3484,81.0855,88386
+branch,1024,all,32,,,72.6202,73.9667,171839
+branch,128,all,64,,,98.4746,99.5244,472492
+branch,1024,all,64,,,88.5331,89.1811,623260
+branch,128,all,128,,,143.593,144.1023,771241
+branch,1024,all,128,,,136.5141,137.0953,75060
+branch,128,all,256,,,281.784,284.3439,238559
+branch,1024,all,256,,,274.7707,275.4445,868159
+branch,128,all,512,,,582.6411,586.7501,532420
+branch,1024,all,512,,,559.6661,562.3089,825527
+branch,128,all,1008,,,1143.4788,1146.0503,413581
+branch,1024,all,1008,,,964.9367,967.6244,769545
+branch_center_channels,128,one subset,16,,,0.2984,0.339,199056
+branch_center_channels,1024,one subset,16,,,0.3067,0.3418,228204
+branch_center_channels,128,one subset,32,,,0.388,0.4314,71410
+branch_center_channels,1024,one subset,32,,,0.3856,0.4248,130122
+branch_center_channels,128,one subset,64,,,0.5899,0.6437,843764
+branch_center_channels,1024,one subset,64,,,0.6061,0.6848,959704
+branch_center_channels,128,one subset,128,,,1.3194,1.3683,518936
+branch_center_channels,1024,one subset,128,,,1.1946,1.2221,751496
+branch_center_channels,128,one subset,256,,,2.5719,2.6381,659416
+branch_center_channels,1024,one subset,256,,,2.3794,2.4496,126385
+branch_center_channels,128,one subset,512,,,4.4652,4.521,360497
+branch_center_channels,1024,one subset,512,,,4.5421,4.5759,290107
+branch_center_channels,128,one subset,1008,,,8.861,12.2816,528010
+branch_center_channels,1024,one subset,1008,,,8.9585,8.9993,860604
+branch_center_channels,128,all,16,,,64.8179,65.3675,114696
+branch_center_channels,1024,all,16,,,64.1441,66.7696,657506
+branch_center_channels,128,all,32,,,74.8636,76.2753,88386
+branch_center_channels,1024,all,32,,,74.4671,75.2623,171839
+branch_center_channels,128,all,64,,,97.4488,98.6125,472492
+branch_center_channels,1024,all,64,,,102.826,104.6796,623260
+branch_center_channels,128,all,128,,,142.667,145.4109,771241
+branch_center_channels,1024,all,128,,,133.9671,134.3672,75060
+branch_center_channels,128,all,256,,,281.1396,281.4955,238559
+branch_center_channels,1024,all,256,,,265.9574,269.7677,868159
+branch_center_channels,128,all,512,,,549.6628,549.9521,532420
+branch_center_channels,1024,all,512,,,539.7294,540.0438,825527
+branch_center_channels,128,all,1008,,,1108.3309,1111.9347,413581
+branch_center_channels,1024,all,1008,,,901.0489,903.3615,769545
+branch_skipped_channels,128,one subset,16,,,0.3342,0.373,199056
+branch_skipped_channels,1024,one subset,16,,,0.3168,0.3376,228204
+branch_skipped_channels,128,one subset,32,,,0.44,0.4734,71410
+branch_skipped_channels,1024,one subset,32,,,0.419,0.4398,130122
+branch_skipped_channels,128,one subset,64,,,0.6426,0.677,843764
+branch_skipped_channels,1024,one subset,64,,,0.6456,0.6653,959704
+branch_skipped_channels,128,one subset,128,,,1.072,1.1096,518936
+branch_skipped_channels,1024,one subset,128,,,1.2658,1.3325,751496
+branch_skipped_channels,128,one subset,256,,,2.0487,5.4466,659416
+branch_skipped_channels,1024,one subset,256,,,2.1845,2.2458,126385
+branch_skipped_channels,128,one subset,512,,,3.7709,3.8416,360497
+branch_skipped_channels,1024,one subset,512,,,3.8975,3.9501,290107
+branch_skipped_channels,128,one subset,1008,,,7.2265,7.2887,528010
+branch_skipped_channels,1024,one subset,1008,,,7.4399,7.5145,860604
+branch_skipped_channels,128,all,16,,,62.0586,62.3733,114696
+branch_skipped_channels,1024,all,16,,,65.5961,65.9905,657506
+branch_skipped_channels,128,all,32,,,79.4116,81.4467,88386
+branch_skipped_channels,1024,all,32,,,87.3029,88.0066,171839
+branch_skipped_channels,128,all,64,,,98.3907,100.2638,472492
+branch_skipped_channels,1024,all,64,,,106.7826,107.6898,623260
+branch_skipped_channels,128,all,128,,,138.9785,139.5292,771241
+branch_skipped_channels,1024,all,128,,,136.2309,138.3474,75060
+branch_skipped_channels,128,all,256,,,265.6243,268.7787,238559
+branch_skipped_channels,1024,all,256,,,264.8385,265.9366,868159
+branch_skipped_channels,128,all,512,,,533.0011,536.2067,532420
+branch_skipped_channels,1024,all,512,,,529.6682,530.5706,825527
+branch_skipped_channels,128,all,1008,,,1053.1193,1056.353,413581
+branch_skipped_channels,1024,all,1008,,,1041.0786,1044.7513,769545
+branch_64_bit_views,128,one subset,16,,,0.3275,0.3467,199056
+branch_64_bit_views,1024,one subset,16,,,0.3077,0.3427,228204
+branch_64_bit_views,128,one subset,32,,,0.4728,0.5067,71410
+branch_64_bit_views,1024,one subset,32,,,0.3938,0.4101,130122
+branch_64_bit_views,128,one subset,64,,,0.7296,0.7795,843764
+branch_64_bit_views,1024,one subset,64,,,0.7309,0.745,959704
+branch_64_bit_views,128,one subset,128,,,1.2757,1.345,518936
+branch_64_bit_views,1024,one subset,128,,,0.961,0.9959,751496
+branch_64_bit_views,128,one subset,256,,,2.4455,2.4935,659416
+branch_64_bit_views,1024,one subset,256,,,1.916,1.9503,126385
+branch_64_bit_views,128,one subset,512,,,4.5764,4.6669,360497
+branch_64_bit_views,1024,one subset,512,,,3.744,3.8048,290107
+branch_64_bit_views,128,one subset,1008,,,8.9113,9.0116,528010
+branch_64_bit_views,1024,one subset,1008,,,7.6476,7.7374,860604
+branch_64_bit_views,128,all,16,,,61.0542,61.5095,114696
+branch_64_bit_views,1024,all,16,,,51.5983,55.1128,657506
+branch_64_bit_views,128,all,32,,,80.719,81.5278,88386
+branch_64_bit_views,1024,all,32,,,70.6052,72.0587,171839
+branch_64_bit_views,128,all,64,,,98.7268,100.6139,472492
+branch_64_bit_views,1024,all,64,,,148.0166,150.5842,623260
+branch_64_bit_views,128,all,128,,,144.2491,144.544,771241
+branch_64_bit_views,1024,all,128,,,117.572,117.8718,75060
+branch_64_bit_views,128,all,256,,,282.3143,285.0671,238559
+branch_64_bit_views,1024,all,256,,,237.0629,237.3879,868159
+branch_64_bit_views,128,all,512,,,584.204,587.0787,532420
+branch_64_bit_views,1024,all,512,,,495.3334,497.2208,825527
+branch_64_bit_views,128,all,1008,,,1145.4755,1149.6232,413581
+branch_64_bit_views,1024,all,1008,,,964.1078,964.5767,769545
+branch_center_channels_64_bit_views,128,one subset,16,,,0.3024,0.3358,199056
+branch_center_channels_64_bit_views,1024,one subset,16,,,0.3056,0.3317,228204
+branch_center_channels_64_bit_views,128,one subset,32,,,0.3805,0.4229,71410
+branch_center_channels_64_bit_views,1024,one subset,32,,,0.3968,0.4232,130122
+branch_center_channels_64_bit_views,128,one subset,64,,,0.5773,0.6229,843764
+branch_center_channels_64_bit_views,1024,one subset,64,,,0.6005,0.6589,959704
+branch_center_channels_64_bit_views,128,one subset,128,,,1.3131,1.3299,518936
+branch_center_channels_64_bit_views,1024,one subset,128,,,0.959,0.9763,751496
+branch_center_channels_64_bit_views,128,one subset,256,,,2.5696,2.5952,659416
+branch_center_channels_64_bit_views,1024,one subset,256,,,1.7456,1.7723,126385
+branch_center_channels_64_bit_views,128,one subset,512,,,4.4647,4.5216,360497
+branch_center_channels_64_bit_views,1024,one subset,512,,,3.1914,3.2132,290107
+branch_center_channels_64_bit_views,128,one subset,1008,,,8.8348,8.9051,528010
+branch_center_channels_64_bit_views,1024,one subset,1008,,,6.2929,6.353,860604
+branch_center_channels_64_bit_views,128,all,16,,,64.8202,65.289,114696
+branch_center_channels_64_bit_views,1024,all,16,,,64.6754,65.1151,657506
+branch_center_channels_64_bit_views,128,all,32,,,74.772,76.4847,88386
+branch_center_channels_64_bit_views,1024,all,32,,,74.9602,76.1757,171839
+branch_center_channels_64_bit_views,128,all,64,,,97.4296,99.1713,472492
+branch_center_channels_64_bit_views,1024,all,64,,,103.3637,106.1997,623260
+branch_center_channels_64_bit_views,128,all,128,,,142.3876,146.0805,771241
+branch_center_channels_64_bit_views,1024,all,128,,,112.8089,113.0456,75060
+branch_center_channels_64_bit_views,128,all,256,,,279.6909,279.7888,238559
+branch_center_channels_64_bit_views,1024,all,256,,,221.3707,223.9311,868159
+branch_center_channels_64_bit_views,128,all,512,,,549.8098,553.1172,532420
+branch_center_channels_64_bit_views,1024,all,512,,,446.91,447.4335,825527
+branch_center_channels_64_bit_views,128,all,1008,,,1107.8119,1111.4056,413581
+branch_center_channels_64_bit_views,1024,all,1008,,,887.2715,890.1903,769545

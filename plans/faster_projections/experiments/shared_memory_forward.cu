@@ -6,30 +6,20 @@
 // computes each detector row of a pixel column from three products.  It then adds the row to three neighboring
 // channels.
 //
-// With KEEP_SUMS, each thread keeps the sums of its rows for three channels.  It adds a sum to the sinogram only when
-// the next pixel column projects to another channel.  Neighboring pixel columns often project to the same channels, so
-// this needs fewer atomic additions than adding every pixel column by itself.  The result does not depend on the order
-// of the pixel columns.
-//
 // The weights are the weights of today's kernel in mbirtorch for footprints of at most 3 channels and 3 slices, which
 // is a tap radius of 1.  A CPU build runs the same functions in a test.
-#include "shared_memory_common.h"
+#include "shared_memory_sums.h"
 
-// The compile command sets these numbers:
+// The compile command sets these numbers and the numbers of shared_memory_sums.h.  THREADS is at least BLOCK_P.
 //   BLOCK_P     the number of pixel columns in one block
 //   GROUP       the number of pixel columns that are in shared memory at the same time; it divides BLOCK_P
-//   BLOCK_R     the number of detector rows in one block
 //   BLOCK_K     the number of slices that one block stores for each pixel column, a multiple of 8
-//   THREADS     the number of threads in one block; it is at least BLOCK_P, and it divides BLOCK_R
 //   VIEW_GROUP  blocks of this many views run at about the same time
-//   KEEP_SUMS   1 to keep the sums of three channels, or 0 to add every pixel column by itself
 //   SORTED      1 if the array ``order`` gives the order of the pixel columns in each view, otherwise 0
-#define ROWS_PER_THREAD (BLOCK_R / THREADS)
 #define SLICES_PER_LOAD 4
 #define SLICES_PER_THREAD 8                                 // the slices that one thread handles in one step of pass 1
 // The extra 8 values put the pixel columns of a group into different memory banks.
 #define PITCH (BLOCK_K + 8)
-#define NO_CHANNEL (-1)
 
 struct Arrays {
     const float *n_p; const int *centers; const float *w_p_c; const float *weight_scale;
@@ -47,8 +37,7 @@ struct alignas(16) ColumnView {
     float slope0, slope_step;                               // the tangent of the cone angle at slice k0, and its step
     float w_p_r, side;                                      // the constants of the three slice weights
     float position0, slices_per_row;                        // the position of the first row, counted from slice k0
-    int channel[3];                                         // channel[i] is NO_CHANNEL, or its remainder by 3 is i.
-    float channel_weight[3];
+    Footprint footprint;                                    // the channels and their weights
 };
 
 // This function computes the values of one pixel column.  q counts the pixel columns of the whole launch.
@@ -73,17 +62,7 @@ HOST_DEVICE ColumnView describe_column(const Arrays &a, int v, int q, float firs
     c.slope_step = elevation_mag * a.slice_step_over_sdd;
     c.slope0 = elevation_mag * (a.slice_step_over_sdd * (slice_start + (float)c.k0 - a.slice_center)
                                 + a.z_offset[v] * a.inv_sdd);
-    const int center = a.centers[i];
-    const float n_p = a.n_p[i], w_p_c = a.w_p_c[i], scale = a.weight_scale[i];
-#pragma unroll
-    for (int slot = 0; slot < 3; ++slot) {
-        // n is the channel from center - 1 to center + 1 with n % 3 = slot.
-        const int n = center + 1 - (center + 1 - slot + 3 * a.num_channels) % 3;
-        const float w = fminf(0.5f * w_p_c + 0.5f - fabsf(n_p - (float)n), fminf(w_p_c, 1.0f)) * scale;
-        const bool used = exists && w > 0.0f && (unsigned)n < (unsigned)a.num_channels;
-        c.channel[slot] = used ? n : NO_CHANNEL;
-        c.channel_weight[slot] = used ? w : 0.0f;
-    }
+    c.footprint = find_footprint(a.n_p[i], a.centers[i], a.w_p_c[i], a.weight_scale[i], a.num_channels, exists);
     return c;
 }
 
@@ -137,55 +116,6 @@ HOST_DEVICE void compute_rows(const ColumnView &c, float first_f, const float *p
     }
 }
 
-// This function adds the rows of one thread to a channel.  ``first`` is the first row of the thread in channel 0.
-HOST_DEVICE void add_to_sinogram(float *first, int row_stride, int channel, const float *rows) {
-    float *address = first + (long long)channel * row_stride;
-#pragma unroll
-    for (int i = 0; i < ROWS_PER_THREAD; ++i) add_atomically(address + i * THREADS, rows[i]);
-}
-
-// These are the sums of one thread for three channels.  Slot i holds a channel with channel % 3 = i, so the channels of
-// a footprint are always in different slots.
-struct Sums { float rows[3][ROWS_PER_THREAD]; int channel[3]; };
-
-HOST_DEVICE void clear(Sums &sums) {
-#pragma unroll
-    for (int slot = 0; slot < 3; ++slot) {
-        sums.channel[slot] = NO_CHANNEL;
-#pragma unroll
-        for (int i = 0; i < ROWS_PER_THREAD; ++i) sums.rows[slot][i] = 0.0f;
-    }
-}
-
-// This function adds the rows of one pixel column to its channels.
-HOST_DEVICE void add_column(const ColumnView &c, const float *rows, Sums &sums, float *first, int row_stride) {
-#pragma unroll
-    for (int slot = 0; slot < 3; ++slot) {
-        const int channel = c.channel[slot];
-        const float w = c.channel_weight[slot];
-        if (channel == NO_CHANNEL) continue;
-        if (KEEP_SUMS && channel == sums.channel[slot]) {
-#pragma unroll
-            for (int i = 0; i < ROWS_PER_THREAD; ++i) sums.rows[slot][i] += w * rows[i];
-            continue;
-        }
-        if (KEEP_SUMS && sums.channel[slot] != NO_CHANNEL)
-            add_to_sinogram(first, row_stride, sums.channel[slot], sums.rows[slot]);
-#pragma unroll
-        for (int i = 0; i < ROWS_PER_THREAD; ++i) sums.rows[slot][i] = w * rows[i];
-        sums.channel[slot] = channel;
-        if (!KEEP_SUMS) add_to_sinogram(first, row_stride, channel, sums.rows[slot]);
-    }
-}
-
-// This function adds the sums to the sinogram after the last pixel column of the block.
-HOST_DEVICE void finish(const Sums &sums, float *first, int row_stride) {
-#pragma unroll
-    for (int slot = 0; slot < 3; ++slot)
-        if (KEEP_SUMS && sums.channel[slot] != NO_CHANNEL)
-            add_to_sinogram(first, row_stride, sums.channel[slot], sums.rows[slot]);
-}
-
 #if defined(__CUDACC__) || defined(__HIP__)
 // Each channel of ``out`` has ``row_stride`` rows, which is a multiple of BLOCK_R.  The kernel also computes the rows
 // after the last detector row, and the caller ignores them.
@@ -210,7 +140,7 @@ extern "C" __global__ void shared_memory_forward(
         columns[j] = describe_column(a, v, blockIdx.x / VIEW_GROUP * BLOCK_P + j, (float)first_row, (float)slice_start);
     float *first = out + ((long long)v * num_channels * row_stride + first_row + j);
     float rows[ROWS_PER_THREAD];
-    Sums sums;
+    ThreeChannels sums;
     clear(sums);
     __syncthreads();                      // Every thread reads the values of every pixel column.
 #pragma unroll 1
@@ -225,7 +155,7 @@ extern "C" __global__ void shared_memory_forward(
         for (int g = 0; g < GROUP; ++g) {
             const ColumnView c = columns[group + g];
             compute_rows(c, j_f, products, g * PITCH, rows);
-            add_column(c, rows, sums, first, row_stride);
+            add_column(c.footprint, rows, sums, first, row_stride);
         }
         __syncthreads();                  // The next group overwrites the products.
     }
@@ -245,12 +175,12 @@ extern "C" void shared_memory_forward_cpu(
                       (float)(delta_voxel_slice * inv_sdd), (float)inv_sdd, (float)slice_center};
     std::vector<float4> storage(PITCH / 4 + 4);
     float *products = (float *)&storage[2];
-    std::vector<Sums> sums(THREADS);
+    std::vector<ThreeChannels> sums(THREADS);
     for (int v = 0; v < num_views; ++v)
         for (int first_row = 0; first_row < row_stride; first_row += BLOCK_R)
             for (int first_q = 0; first_q < num_pixels; first_q += BLOCK_P) {
                 float *first = out + ((long long)v * num_channels * row_stride + first_row);
-                for (Sums &s : sums) clear(s);
+                for (ThreeChannels &s : sums) clear(s);
                 for (int b = 0; b < BLOCK_P; ++b) {
                     const ColumnView c = describe_column(a, v, first_q + b, (float)first_row, (float)slice_start);
                     // A read outside the stored slices gives NaN, even if its weight is zero.
@@ -260,7 +190,7 @@ extern "C" void shared_memory_forward_cpu(
                     for (int j = 0; j < THREADS; ++j) {
                         float rows[ROWS_PER_THREAD];
                         compute_rows(c, (float)j, products, 0, rows);
-                        add_column(c, rows, sums[j], first + j, row_stride);
+                        add_column(c.footprint, rows, sums[j], first + j, row_stride);
                     }
                 }
                 for (int j = 0; j < THREADS; ++j) finish(sums[j], first + j, row_stride);

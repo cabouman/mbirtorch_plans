@@ -2,7 +2,8 @@
 
 It is the largest case of the nightly in the mbirtorch_metrics repository.  The parameters are the ones that
 tooling/scaling_tests/performance_tracking.py uses there.  Most experiments use cone beam.  The two parallel beam
-geometries have a case of the same size.  Call ``use_size`` to use another size.
+geometries have a case of the same size.  Call ``use_size`` to use another size, and ``use_voxels`` to use larger
+voxels.
 """
 import functools
 
@@ -21,11 +22,23 @@ VCD_ITERATIONS, WEIGHT_SEED, VCD_SEED = 3, 13, 7
 
 def use_size(views, rows, channels):
     """This function sets the size of the sinogram.  The volume and the distances follow from it, as in the nightly."""
-    global VIEWS, ROWS, CHANNELS, SLICES, RECON_SHAPE, SOURCE_DETECTOR_DIST, SOURCE_ISO_DIST
-    VIEWS, ROWS, CHANNELS, SLICES = views, rows, channels, rows
-    RECON_SHAPE = (CHANNELS, CHANNELS, SLICES)
+    global VIEWS, ROWS, CHANNELS, SOURCE_DETECTOR_DIST, SOURCE_ISO_DIST
+    VIEWS, ROWS, CHANNELS = views, rows, channels
     SOURCE_DETECTOR_DIST = 4.0 * CHANNELS
     SOURCE_ISO_DIST = SOURCE_DETECTOR_DIST / 2.0
+    use_voxels(1.0, 1.0)
+
+
+def use_voxels(size, thickness):
+    """This function sets the size of the voxels.  The volume covers the same region as with the default voxels.
+
+    A voxel is ``size`` times as wide as the default.  A slice is ``thickness`` times as thick as a voxel is wide.  In
+    ordinary parallel beam, the slices must stay as thick as a detector row, so only the default size works there.
+    """
+    global VOXEL_SIZE, SLICE_THICKNESS, SLICES, RECON_SHAPE
+    VOXEL_SIZE, SLICE_THICKNESS = size, thickness
+    SLICES = round(ROWS / (size * thickness))
+    RECON_SHAPE = (round(CHANNELS / size), round(CHANNELS / size), SLICES)
 
 
 use_size(1024, 1008, 992)
@@ -47,7 +60,8 @@ def nightly_model(geometry='cone'):
         model = mbirtorch.MultiAxisParallelModel(sinogram_shape, np.column_stack([angles, elevations]))
     else:
         raise ValueError(f'unknown geometry: {geometry}')
-    model.set_params(recon_shape=RECON_SHAPE, verbose=0, no_warning=True)
+    model.set_params(recon_shape=RECON_SHAPE, delta_voxel=VOXEL_SIZE * model.get_params('delta_voxel'),
+                     voxel_slice_aspect=SLICE_THICKNESS, verbose=0, no_warning=True)
     return model
 
 
@@ -56,9 +70,9 @@ def all_pixels():
     return mbirtorch.gen_full_indices(RECON_SHAPE, use_ror_mask=True)
 
 
-def vcd_subsets(device=None):
+def vcd_subsets(device=None, num_subsets=VCD_SUBSETS):
     """This function returns one partition of the pixel columns, as VCD makes it, with one subset in each row."""
-    partition = mbirtorch.gen_pixel_partition(RECON_SHAPE, VCD_SUBSETS, rng=np.random.default_rng(SEED))
+    partition = mbirtorch.gen_pixel_partition(RECON_SHAPE, num_subsets, rng=np.random.default_rng(SEED))
     return torch.as_tensor(partition, dtype=torch.int64, device=device)
 
 
@@ -69,6 +83,7 @@ def workload(model, name):
         back_all, forward_all    one projection with every pixel column, as in the nightly
         back_vcd, forward_vcd    128 projections, one for each subset of a VCD partition; together the subsets
                                  contain every pixel column
+        back_16, forward_16      the same with a partition of 16 subsets; the name can hold any number of subsets
         back_single, forward_single    one projection with every pixel column, in batches of one view
         recon                    the nightly's VCD test: three iterations with weights that are not constant
         recon_unweighted         the same test without weights
@@ -84,7 +99,10 @@ def workload(model, name):
     if name == 'iteration':
         return _iteration(model)
     direction, pixel_set = name.split('_')
-    pixel_lists = list(vcd_subsets('cuda')) if pixel_set == 'vcd' else [all_pixels()]
+    if pixel_set in ('all', 'single'):
+        pixel_lists = [all_pixels()]
+    else:
+        pixel_lists = list(vcd_subsets('cuda', VCD_SUBSETS if pixel_set == 'vcd' else int(pixel_set)))
     if pixel_set == 'single':
         model.view_batch_size = 1
     generator = torch.Generator('cuda').manual_seed(SEED)

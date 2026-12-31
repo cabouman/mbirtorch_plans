@@ -1,4 +1,4 @@
-// This file holds the functions that both shared-memory kernels use.  It compiles as CUDA C++ for NVIDIA GPUs, as HIP
+// This file holds the functions that all shared-memory kernels use.  It compiles as CUDA C++ for NVIDIA GPUs, as HIP
 // for AMD GPUs, and as C++ for a test on the CPU.
 #pragma once
 

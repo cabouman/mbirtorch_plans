@@ -15,7 +15,10 @@
 //   BLOCK_L    the number of slices in one block
 //   BLOCK_W    the number of detector rows that one block stores for each pixel column
 //   ROW_ALIGN  a power of two; the first stored row is a multiple of it
+//   THREADS_PER_PIXEL  the number of threads for one pixel column; BLOCK_W is a multiple of 4 times this number
+#ifndef THREADS_PER_PIXEL
 #define THREADS_PER_PIXEL 8
+#endif
 #define ROWS_PER_LOAD 4
 // The extra 8 values put the four pixel columns of a warp into different memory banks.
 #define PITCH (BLOCK_W + 8)

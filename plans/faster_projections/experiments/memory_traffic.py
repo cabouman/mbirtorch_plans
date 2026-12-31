@@ -188,7 +188,9 @@ def main():
     print()
     print('| Kernel | Pixels | L1 cache and shared memory | Reads from the L2 cache |\n|---|---|---|---|')
     for name, tile in BACK_KERNELS.items():
-        if name == 'short_formulas':                            # It reads the same values as today's kernel.
+        # The short-formula kernel reads the same values as today's kernel.  The kernels with an own THREADS_PER_PIXEL
+        # are for AMD GPUs.
+        if name == 'short_formulas' or 'THREADS_PER_PIXEL' in tile:
             continue
         block = {'today': today_block, 'buffer': buffer_block}.get(name, shared_block)
         for label, pixels, calls in (('all', all_pixels(), 1), ('vcd', subsets[0], len(subsets))):
