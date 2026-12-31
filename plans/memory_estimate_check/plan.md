@@ -1,13 +1,13 @@
 # Compare the memory estimate with the nightly measurements
 
-Status: PROPOSED
+Status: ACTIVE
 Updated: 2026-12-31
-Code: no code yet; the change is for mbirtorch_metrics main (2101c73), and the trial used mbirtorch prerelease 2cce2e0
-Next step: Greg approves the plan and answers the questions in Section 5.
+Code: mbirtorch_metrics branch claude/project-thread-4wqck3 (79ad45c, pull request 12); no change in mbirtorch
+Next step: Greg reviews and merges pull request 12 of mbirtorch_metrics.
 
 ## Summary
 
-**After each GPU nightly run, a small program will compare mbirtorch's memory estimate with the memory that the run
+**After each GPU nightly run, a small program compares mbirtorch's memory estimate with the memory that the run
 measured.**  Greg gets a mail when an estimate first falls below the measured value.  The comparison never fails a run,
 and it changes nothing in mbirtorch.
 
@@ -44,7 +44,7 @@ All changes are in `mbirtorch_metrics`.
 
 **Compare.**  After the last measurement, the nightly program starts one more process.  This process calls
 `estimate_resources` for each measured model and removes the 15% safety margin from the result.  The process starts after
-the measurements, so it cannot affect them.  The trial needed 2 to 3 seconds for each run.
+the measurements, so it cannot affect them.  It takes about 6 seconds.
 
 **Record.**  The run file gets the estimate of each test beside its measured peak.  These values allow a later look at
 estimates that are too high.
@@ -54,13 +54,33 @@ estimates that are too high.
 - The ratio is below 1.00, and it was not below 1.00 in the previous run of the same branch.
 - The ratio is below 1.00, and the previous run has no estimate for this test.
 
-A known error is therefore mailed once for each branch and not every night.  The mail gives the values, for example:
+A known error is therefore mailed once for each branch and not every night.  Greg asked for a mail that is easy to read.
+The mail therefore names each test in words, and it says how much more memory the test used than mbirtorch estimated.  For
+the last run of greg_dev, the mail is:
 
 ```
-### greg_dev @ a144ced9 - memory estimate below the measured peak
-parallel | forward | 513x449x385 | 1 GPU: estimate 1172 MB, measured 1400 MB, ratio 0.84
-4 tests are below 1.00 in this run, and 4 of them are new.
+greg_dev: mbirtorch's memory estimate is too low
+
+Tests that used more GPU memory than mbirtorch estimated:
+
+* Parallel beam, forward projection, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 1.14 GiB, used 1.37 GiB (20% more). This exceeds the safety margin.
+
+* Parallel beam, reconstruction, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 2.06 GiB, used 2.23 GiB (8% more).
+
+* Parallel beam, forward projection, sinogram 1024 x 1008 x 992, 1 GPU
+  Estimated 8.63 GiB, used 9.32 GiB (8% more).
+
+* Parallel beam, forward projection, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 1.13 GiB, used 1.16 GiB (2% more).
+
+mbirtorch adds a safety margin of 15% to its estimate.  If a reconstruction needs more than the estimate and this margin, it can start and then run out of GPU memory.
+
+Measured: commit a144ced9 with torch 2.14.1+cu132.
 ```
+
+`experiments/results/past_mails.txt` has all mails of the trial in Section 3.
 
 **Missing results.**  If the comparison cannot run, the mail says so and gives the error message.  The run then counts as
 usual.  Without this message, a broken comparison would look like a night without errors.
@@ -118,22 +138,24 @@ Three more limits are important:
 
 ## 4. Steps
 
-1. **Write the comparison.**  This step adds about 80 lines to `tooling/scaling_tests/performance_tracking.py`.  It
-   follows the existing check of the automatic device choice, which also runs in its own process.
-2. **Add the mail.**  This step adds about 10 lines to `tooling/regression/run_regression.sh`, at both places that start a
-   measurement.  The exit code of the run does not change.
-3. **Add tests that need no GPU.**  They go into `tooling/scaling_tests/test_gate.py` and cover four cases: a new low
-   ratio, a known low ratio, a comparison that did not run, and an inserted error.
-4. **Repeat the trial with the finished code.**  The result must equal the table in Section 3.
-5. **Open a pull request in `mbirtorch_metrics`.**  After the merge, Greg updates the checkout on Gautschi with
-   `git -C ~/PycharmProjects/mbirtorch_metrics pull --ff-only`.
-6. **Read the first mails.**  We expect one mail for each branch on the first night that measures it, with 4 to 6 tests of
+Steps 1 to 5 are done, and steps 6 to 8 follow.
+
+1. **Write the comparison.**  It is in `tooling/scaling_tests/performance_tracking.py`.
+2. **Add the mail.**  It is in `tooling/regression/run_regression.sh`.  The exit code of the run does not change.
+3. **Add tests that need no GPU.**  They are in `tooling/scaling_tests/test_gate.py`.  They cover a new low estimate, a
+   known low estimate, and a comparison that did not run.
+4. **Repeat the trial with the finished code.**  The four mails name the same number of tests as the first table in
+   Section 3.  The error inserted into the cone back projection again gives a mail with 7 tests.
+5. **Open a pull request.**  It is
+   [pull request 12](https://github.com/cabouman/mbirtorch_metrics/pull/12) of `mbirtorch_metrics`.
+6. **Merge the pull request.**  Gautschi needs no update by hand, because each nightly run first updates its own copy of
+   `mbirtorch_metrics`.
+7. **Read the first mails.**  We expect one mail for each branch on the first night that measures it, with 4 to 6 tests of
    ordinary parallel beam.  A mail with other tests needs an explanation.
-7. **Review after two months.**  We count the errors found, the false reports, and the time spent.  If the comparison
+8. **Review after two months.**  We count the errors found, the false reports, and the time spent.  If the comparison
    found nothing useful, we remove it.
 
-Claude can do steps 1 to 4 in a cloud thread without a GPU, in one session.  The first real test of the mail is the first
-nightly run after the merge.
+The finished code has not run on a GPU yet.  Its first run there is the first nightly run after the merge.
 
 **Main risks:**
 
@@ -149,16 +171,19 @@ nightly run after the merge.
 - *A warning on the dashboard.*  The nightly run sends no mail for a warning.  Warnings about memory also affect the
   decision about torch versions.
 
-## 5. Questions for Greg
+## 5. Decisions
 
-| Question | Recommendation | Reason |
-| --- | --- | --- |
-| Which ratio starts a mail? | 1.00 | mbirtorch states this limit itself.  The other choice is 0.87, below which the 15% margin no longer covers the error.  With 0.87, the mails would name only 1 of the 5 known tests of 0.2.1. |
-| Should the first night list the errors that we already know? | Yes | It is one mail for each branch, and it shows that the comparison and the mail work. |
+Greg approved the plan on 2026-12-31, with the recommended answers to both questions:
+
+- **A mail starts at a ratio of 1.00.**  mbirtorch states this limit itself.  The other choice was 0.87, below which the
+  15% margin no longer covers the error.  With 0.87, the mails would name only 1 of the 5 known tests of 0.2.1.
+- **The first night lists the errors that we already know.**  This is one mail for each branch, and it shows that the
+  comparison and the mail work.
 
 ## 6. Two errors in mbirtorch that need separate work
 
-This plan does not correct these errors.
+This plan does not correct these errors.  Greg decided on 2026-12-31 that a separate branch of mbirtorch corrects both.
+The project thread "Merge fix and faster kernels into greg_dev" does this work.
 
 - **The estimate for ordinary parallel beam on one GPU is too low.**  The ratio is 0.82 to 0.98 in 0.2.1 and 0.84 to 0.98
   in prerelease.  The likely cause is the sorting of the pixel columns.  Section 10 of
