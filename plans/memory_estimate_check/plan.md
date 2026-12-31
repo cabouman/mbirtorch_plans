@@ -183,14 +183,22 @@ Greg approved the plan on 2026-12-31, with the recommended answers to both quest
 ## 6. Two errors in mbirtorch that need separate work
 
 This plan does not correct these errors.  Greg decided on 2026-12-31 that a separate branch of mbirtorch corrects both.
-The project thread "Merge fix and faster kernels into greg_dev" does this work.
+The project thread "Merge fix and faster kernels into greg_dev" made this branch: `claude/copy-and-memory-estimate`
+(668ab13).  It is not merged yet.
 
 - **The estimate for ordinary parallel beam on one GPU is too low.**  The ratio is 0.82 to 0.98 in 0.2.1 and 0.84 to 0.98
-  in prerelease.  The likely cause is the sorting of the pixel columns.  Section 10 of
-  `plans/faster_projections/plan_and_evidence.md` has the open decision.
+  in prerelease.  That thread found two causes:
+  - The sorting of the pixel columns needs up to 20 bytes for each pixel column and view more than the estimate counts.
+  - If the number of slices is not a multiple of 16, the forward projection makes a padded copy of the voxel values.  The
+    estimate does not count this copy.  It is the larger cause for the 513 x 449 x 385 test.
 - **`copy_ct_model` can change the geometry of a translation CT model.**  We found this error during the trial.  If the user
   sets `voxel_row_aspect` to 1.0, the copy replaces it with the automatic value and gives no warning.  In our example, the
-  copy has the value 1000, and its projections are wrong by a factor of 1000.  The likely cause is that
-  `auto_set_recon_geometry` cannot distinguish a value of 1.0 set by the user from the default value.
-  `estimate_resources` uses this copy, so its result is also wrong for such a model.  `experiments/copy_translation_model.py`
-  shows the error.
+  copy has the value 1000, and its projections are wrong by a factor of 1000.  `estimate_resources` uses this copy, so its
+  result is also wrong for such a model.  `experiments/copy_translation_model.py` shows the error.
+
+We compared the estimates of the corrected branch with the peaks of the last runs of greg_dev and main.  No test is below
+1.00.  The lowest ratio in parallel beam is 1.006, for the forward projection of the 2048 x 1008 x 992 test on one GPU.
+
+**Translation CT stays out of the comparison for now.**  The branch also makes `estimate_resources` work for the translation
+tests.  Their estimates are 1.8 to 54 times the measured peaks, so an error that lowers the estimate would rarely be
+visible.
