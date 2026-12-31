@@ -307,6 +307,19 @@ pip install -e <path to the mbirtorch clone>
 A venv on scratch is purged after 8 weeks without use, so a long-lived one belongs under
 `/global/common/software/m5193/<user>/`.
 
+**Compile cache.**  Put torch's compile cache on scratch.  Add this line to your job script or to
+`~/.bashrc`:
+
+```bash
+export TORCHINDUCTOR_CACHE_DIR=$SCRATCH/.mbirtorch_cache/torch
+```
+
+mbirtorch's default is `~/.mbirtorch/torch_cache`.  The home directory of a compute node does not
+support file locks, so torch cannot compile there.  mbirtorch then runs torch functions without
+compilation, which is slower.  Charlie found this on 2026-12-30: 5 of the 398 tests of mbirtorch
+PR 48 failed with the default, and all of them passed with the cache on scratch.  mbirtorch 0.2.1
+gives no message about this.
+
 ## Delta (NCSA)
 
 Delta's login is `ssh delta`, which works while the `gpu-login delta` connection is open.  The
