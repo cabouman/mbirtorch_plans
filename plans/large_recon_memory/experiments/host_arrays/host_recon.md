@@ -61,6 +61,25 @@ The table gives seed 1 after 15 iterations.  The run of seed 0 also compiled the
 - **Conditions.**  `recon` started with one CPU thread in this job.  Its time agrees with the baseline (294 s), which had 12.
   Another GPU job ran on the same node.
 
+Seed 2 gives the same picture: 294 s for `recon` and 316 s for the prototype, with an error of 0.02813 for both.
+
+### Half-size scan on one A100 of 40 GB (the same job, seed 0, 6 iterations)
+
+This scan has a sinogram of 801 x 1524 x 1524, and its reconstruction and Hessian alone need 26 GiB.  The prototype runs it on
+one GPU with 22.9 GiB allocated and 23.0 GiB reserved, and with 44.7 GiB of host memory.  The job did not run `recon`.
+
+| Step | Seconds | GPU memory, allocated |
+| --- | --- | --- |
+| FDK | 15.8 | 8.7 GiB |
+| Scaling and error sinogram | 21.8 | 14.8 GiB |
+| Hessian diagonal | 14.4 | 14.4 GiB |
+| Iteration with 128 subsets | 42.5 | 22.7 GiB |
+
+In such an iteration, the back projection takes 17.8 s, the forward projection 18.4 s, the line search with the update of the
+error sinogram 4.3 s, and the prior 0.8 s.  The GPU waits 1.2 s between the subsets, and it never waits for cylinders.
+
+The option `expandable_segments` of the memory allocator changed neither the memory nor the time.
+
 ## Check on a CPU (2027-01-01, a scan of 32 x 32 x 32, 4 iterations, mbirtorch 2cce2e0)
 
 The table gives the largest difference between two images, divided by the largest value of the image.
