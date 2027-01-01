@@ -119,7 +119,7 @@ Each method is measured by five numbers:
 
 | Measurement | Definition |
 | --- | --- |
-| GPU memory | Largest memory that torch reserves on any GPU |
+| GPU memory | Largest memory of the arrays on any GPU, which torch calls allocated.  The reserved memory is recorded too. |
 | Host memory | Largest memory of the process that is not a cached file |
 | Time | From the sinogram to the finished reconstruction, including reading and writing |
 | Projection work | Voxels times views in all forward and back projections, divided by the same number for one iteration of `recon` |
@@ -137,7 +137,7 @@ keep two or three.
 ### Run-to-run variability
 
 - **Error.**  `recon` runs with three random seeds on each test scan.  The spread of these runs is the tolerance.  On the
-  fuel nozzle scan, three seeds agreed within 0.001 at an error of about 0.03.
+  fuel nozzle scan, three seeds agree within 0.0002 at an error of about 0.03.
 - **Time.**  The two methods alternate in one job on one node.  Nodes cannot be compared with each other: one node of
   gautschi took 1.8 to 2.7 times as long as the others for the same work.
 - **Memory.**  In repeated nightly runs, the peaks differ by at most 0.4%, so one run is enough.
