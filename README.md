@@ -79,6 +79,7 @@ plans/<task>/
 |---|---|---|---|
 | [device_memory_tiers](plans/device_memory_tiers/plan.md) | ACTIVE | 2026-09-18 (stale) | Finish Increment 3 (the allocator setting in the docs, the preflight hint line, the opt-in call, the run-log line), then Increment 4, the automatic split mode. |
 | [faster_projections](plans/faster_projections/plan_and_evidence.md) | ACTIVE | 2026-12-28 | Greg reviews the branch claude/faster-projections and decides the open points at the end of Section 1. |
+| [large_recon_memory](plans/large_recon_memory/plan.md) | ACTIVE | 2027-01-01 | The three investigations of Section 6 run, and the baseline jobs of step 1 finish. |
 | [mace4d](plans/mace4d/plan.md) | ACTIVE | 2026-09-19 (stale) | commit the staged change for decisions 13 and 17, decide the default `prox_partition_advance` from `experiments/m4d4_partition_advance.md`, finish the documentation, and record the timing. |
 | [mace_poc](plans/mace_poc/plan.md) | ACTIVE | 2026-09-18 (stale) | Move the remaining proof-of-concept functionality from experiments/drunet in the mbirtorch repository into the package, then the follow-ups of the findings page: the sigma_prox and rho sweeps and the divided-device exchange at 3D. |
 | [memory_estimate_check](plans/memory_estimate_check/plan.md) | ACTIVE | 2027-01-01 | The review after two months (step 8 in Section 4), about 2027-03-01. |
@@ -87,7 +88,6 @@ plans/<task>/
 | [geometric_calibration](plans/geometric_calibration/plan.md) | PAUSED | 2026-09-18 (stale) | Decide how to estimate the detector rotation robustly. The conjugate-view band estimator is not robust on real scans, and the reconstruction-scored estimator was measured in sub-increment 1.1 but not built. Then resume at sub-increment 1.2 or revise the plan. |
 | [improve_denoiser](plans/improve_denoiser/plan.md) | PAUSED | 2026-12-26 | The work is paused until Greg and Charlie choose the stopping rule and the noise estimate from the options in the section "Open decisions". |
 | [retire_jax](plans/retire_jax/plan.md) | APPROVED | 2026-09-18 (stale) | Take the four decisions at the end of this plan, then write the specification for Increment 1, the baseline script and the converted tests. |
-| [large_recon_memory](plans/large_recon_memory/plan.md) | PROPOSED | 2027-01-01 | Greg reviews this plan, and then the three investigations of Section 6 start. |
 | [memory_map_viewer](plans/memory_map_viewer/plan.md) | PROPOSED | 2026-09-18 (stale) | Decide whether to build it. |
 | [rust_gui](plans/rust_gui/plan.md) | PROPOSED | 2026-09-24 (stale) | Greg and Charlie take the three decisions at the end of this plan, and then Greg consults Jean Bilheux about moving the GUI. |
 | [time_resolved_4d](plans/time_resolved_4d/plan.md) | PROPOSED | 2026-10-22 (stale) | Settle the open questions of the Hardware Mapping blueprint, `hardware.html`.  The Theory blueprint, `theory.html`, and the Software Architecture blueprint, `architecture.html`, are settled. |

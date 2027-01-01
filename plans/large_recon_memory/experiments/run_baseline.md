@@ -40,6 +40,7 @@ comes from voxels that fill up the subsets to equal size, and it is smaller for 
 | `one_gpu` | gilbreth, one A100 of 40 GB | small scan, fuel nozzle |
 | `four_gpus` | gilbreth, four A100 of 40 GB | half-size scan, fuel nozzle |
 | `one_large_gpu` | gautschi, one H100 of 80 GB | small scan, fuel nozzle, half-size scan |
+| `ornl_comparison` | gautschi, four H100 of 80 GB | ORNL comparison scan |
 
 ## Results
 

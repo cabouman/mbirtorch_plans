@@ -1,5 +1,6 @@
 #!/bin/bash
-# Run the baseline of run_baseline.md on a cluster.  The first argument is one_gpu, four_gpus, or one_large_gpu.
+# Run the baseline of run_baseline.md on a cluster.  The first argument is one_gpu, four_gpus, one_large_gpu,
+# or ornl_comparison.
 #
 # ROOT is a folder on the scratch disk that holds
 #   activate.sh       loads the Python environment
@@ -9,6 +10,7 @@
 SCRIPTS=$ROOT/mbirtorch_plans/plans/large_recon_memory/experiments
 NOZZLE=/depot/bouman/data/ORNL/pymbir/hfn_scan/TCR_Single_Channeled_SRC_M_2019-03-18_13-08-09.hdf5
 NOZZLE_FOLDER=/depot/bouman/users/buzzard/large_recon_memory/fuel_nozzle_references
+ORNL_CACHE=/scratch/gautschi/buzzard/leap_ornl/data     # weights and parameters of the ORNL comparison scan
 RESULTS=$ROOT/results
 LOGS=$ROOT/logs/$SLURM_JOB_ID
 mkdir -p "$RESULTS" "$LOGS"
@@ -40,5 +42,7 @@ case $1 in
   four_gpus)
     step half run_baseline.py half --folder "$RESULTS" --num-gpus 4 --no-error
     step fuel_nozzle run_baseline.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" --num-gpus 4;;
+  ornl_comparison)
+    step ornl_comparison run_baseline.py ornl_comparison --source "$ORNL_CACHE" --folder "$RESULTS" --num-gpus 4 --no-error;;
 esac
 echo "all steps ended $(date)"

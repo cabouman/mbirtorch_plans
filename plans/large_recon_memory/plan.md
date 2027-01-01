@@ -1,9 +1,9 @@
 # Large reconstructions in limited memory
 
-Status: PROPOSED
+Status: ACTIVE
 Updated: 2027-01-01
 Code: none yet; the memory estimates use mbirtorch prerelease 2cce2e0
-Next step: Greg reviews this plan, and then the three investigations of Section 6 start.
+Next step: The three investigations of Section 6 run, and the baseline jobs of step 1 finish.
 
 ## Summary
 
@@ -102,12 +102,14 @@ projection work.  In the slab sweep test on one A100, these steps took as long a
 - **Interrupted runs.**  A run of several hours should be able to continue after a stop.  The plan for the code will
   cover it.
 
-### Is the padding necessary?
+### Padded and unpadded example
 
-ORNL padded the sinogram before both reconstructions.  In mbirtorch, the FDK filter already extends each row by zeros,
-so the filter does not need a padded sinogram.  In `recon`, added pixels count as measurements unless their weights are
-zero.  The unpadded scan therefore seems to be the better input for mbirtorch, and it needs 41% less memory for the four
-arrays.  We keep the padded example as the harder memory test.
+ORNL padded the sinogram before both reconstructions, and we do not know the reason.  In mbirtorch, the FDK filter already
+extends each row by zeros, so the filter does not need a padded sinogram.  In `recon`, added pixels count as measurements
+unless their weights are zero.  The unpadded example is therefore the main target.  It needs 41% less memory for the four
+arrays.  The padded example stays as the harder test (Greg, 2027-01-01).
+
+ORNL also did not use the recon mask.  Our examples use it, which is the default of mbirtorch.
 
 ## 3. What success means
 
@@ -156,8 +158,8 @@ another measurement.
 | Error | The error that `recon` reaches in 15 iterations, within the tolerance |
 | Projection work | At most 1.25 times the work of `recon` to reach that error |
 | Time | At most 1.5 times the GPU-hours of `recon`, on a scan that fits today |
-| GPU memory | The padded example on four GPUs of 40 GB, for `recon` and for `recon_fdk` |
-| Host memory | The padded example in 500 GiB |
+| GPU memory | The unpadded example on four GPUs of 40 GB, for `recon` and for `recon_fdk`; the padded example is the harder test |
+| Host memory | Both examples in 500 GiB |
 | Use | No new setting that the user must choose, and no divergence on any test scan |
 
 ## 4. Computers
@@ -202,7 +204,21 @@ On gilbreth, the group can run four GPUs at normal priority.  Gilbreth is closed
 ## 6. Three investigations
 
 The investigations run in parallel.  Each one changes one thing and leaves the rest of `recon` as it is.  Each one ends
-with a findings page of at most two pages that reports the five measurements.  Prototypes stay outside the package.
+with a findings page of at most two pages that reports the five measurements.
+
+**Common rules.**
+
+- **Code.**  All three use mbirtorch prerelease 2cce2e0.  Prototypes stay outside the package, in a subfolder of `experiments/`.
+  They replace methods of a model or copy the loop of `recon`.
+- **Measurements.**  All three use `experiments/measure.py` and `experiments/test_scans.py` without changes.  A change that one
+  investigation needs is made once, in the shared file, so that the results stay comparable.
+- **Order.**  Each investigation starts with its first measurement, on the smallest scan that can answer the question.  It
+  reports the result to Greg before it builds more.
+- **Cluster jobs.**  The group has four GPUs on gilbreth and three on gautschi at normal priority, and the three
+  investigations share them.  A test therefore uses one GPU if that is enough.  Greg approves the jobs of each
+  investigation in its own thread.
+- **Findings pages.**  They are `findings/arrays_in_host_memory.md`, `findings/storage_in_16_bits.md`, and
+  `findings/coarse_start.md`.
 
 ### A. Arrays in host memory
 
