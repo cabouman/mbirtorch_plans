@@ -1,6 +1,7 @@
 """Compare ``recon`` with the prototype of host_recon.py on a small scan with the same random seed.
 
     python check_host_recon.py
+    python check_host_recon.py --kernel-order
 
 The largest difference between the two images should be a rounding error.  See host_recon.md.
 """
@@ -14,6 +15,36 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import test_scans
 from host_recon import arrays_in_host_memory
 import host_recon
+from mbirtorch import projectors
+
+
+def use_kernel_order(model):
+    """Make a model on the CPU store its sinograms in the order of the GPU kernels.
+
+    The projection functions of the CPU accept only the usual order.  This function wraps them, so that a computer without a
+    GPU can check the code that depends on the order.
+    """
+    forward, back = model._view_batch_bodies()
+
+    def forward_stored(*args, accumulate_into=None, kernel_order=None, **kwargs):
+        block = forward(*args, **kwargs)
+        if kernel_order is None:
+            return block
+        return kernel_order.usual_view(accumulate_into).add_(block)
+
+    def back_stored(sinogram, *args, kernel_order=None, **kwargs):
+        if kernel_order is not None:
+            if any(rows.any() for rows in kernel_order.rows_of_zeros(sinogram)):
+                raise ValueError('The rows that the order of the kernels adds must be zero.')
+            sinogram = kernel_order.usual_view(sinogram)
+        return back(sinogram, *args, **kwargs)
+
+    def order(num_rows, num_channels, det_row_radius):
+        return projectors.KernelOrder(num_rows, num_channels, row_margin=2 * int(det_row_radius) + 1)
+    forward_stored._kernel_order = back_stored._kernel_order = order
+    projectors.Projectors.MAX_ADDED_ROWS = float('inf')      # a small scan needs many added rows
+    model.compile_mode = 'off'
+    model._view_batch_bodies = lambda: (forward_stored, back_stored)
 
 
 def recon(model, sinogram, weights, iterations, host):
@@ -41,11 +72,15 @@ def main():
     parser.add_argument('--size', type=int, default=48)
     parser.add_argument('--iterations', type=int, default=5)
     parser.add_argument('--devices', nargs='+', default=['cpu'])
+    parser.add_argument('--kernel-order', action='store_true', help='store the sinograms in the order of the GPU kernels')
     args = parser.parse_args()
     model, sinogram, weights = test_scans.simulated_scan((args.size,) * 3)
+    if args.kernel_order:
+        use_kernel_order(model)
     run = lambda w, host: recon(model, sinogram, w, args.iterations, host)
 
     model.configure_devices(devices=args.devices[:1])
+    print('order of the sinograms:', 'usual' if model.projector_functions.kernel_order() is None else 'kernels')
     expected = run(weights, False)
     one = run(weights, True)
     compare('one device, one batch for each subset', one, expected)

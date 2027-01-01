@@ -34,6 +34,9 @@ The table gives the largest difference between two images, divided by the larges
 
 The prototype therefore computes the same updates as `recon`.
 
+The hand-written kernels of a GPU store a sinogram in another order than the CPU.  `check_host_recon.py --kernel-order`
+uses that order on a CPU.  The differences are the same as in the table (at most 5e-7).
+
 **The last row has another cause.**  The subsets of a partition must have equal sizes, so `recon` repeats a few pixels to
 fill them.  A repeated pixel is updated twice in one iteration.  `recon` copies the slices at the boundary between two
 devices once in each iteration, so the second update of such a pixel uses an old value of its neighbor on the other device.

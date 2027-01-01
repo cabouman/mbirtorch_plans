@@ -377,7 +377,9 @@ class HostArrays:
         weights = None if weights is None else self._sinogram_to_devices(weights, order)
         error = self._initial_error_state(sinogram, recon, weights, scale_recon)
         if weights is None:
-            ones = _sharding.on_each_tensor(torch.ones_like, error)
+            ones = self._empty_sinogram(order)
+            for tensor in ones.tensors:
+                self._usual(tensor, order).fill_(1.0)      # the rows that the order of the kernels adds stay zero
             hessian = self.compute_hessian_diagonal(ones)
             del ones
         else:
