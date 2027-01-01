@@ -32,6 +32,15 @@ The table gives the largest difference between two images, divided by the larges
 | Prototype on two devices and on one device | 4e-7 |
 | `recon` on two devices and on one device | 7e-4 |
 
-The prototype therefore computes the same updates as `recon`.  In the last row, the difference of `recon` comes from the
-slices at the boundary between two devices.  `recon` copies these slices once in each iteration, while the prototype always
-reads the present values.
+The prototype therefore computes the same updates as `recon`.
+
+**The last row has another cause.**  The subsets of a partition must have equal sizes, so `recon` repeats a few pixels to
+fill them.  A repeated pixel is updated twice in one iteration.  `recon` copies the slices at the boundary between two
+devices once in each iteration, so the second update of such a pixel uses an old value of its neighbor on the other device.
+The prototype always reads the present value.  Two observations agree with this cause:
+
+- After one iteration, which uses 4 subsets and repeats no pixel, the images differ only by rounding (2e-7).
+- After two iterations, the difference is 7e-4 in the two slices at the boundary and at most 3e-5 in all other slices.
+  The second iteration uses 16 subsets and repeats 12 of 740 pixels.
+
+Large scans have many more pixels in each subset, so a smaller part of their pixels is repeated.
