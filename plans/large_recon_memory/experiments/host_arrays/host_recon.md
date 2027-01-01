@@ -7,6 +7,10 @@ with the same arguments and the same random numbers as before.
 - **In host memory:** the reconstruction, the Hessian diagonal, and the direction of the present subset.
 - **On the GPUs for a short time:** the cylinders of one batch of pixels.  A batch is as large as one of 128 subsets.
 
+Two methods copy the cylinders to the GPUs during the iterations.  With `--methods host`, CPU threads collect them.  With
+`--methods gpu_reads`, the pages of the two host arrays are locked in memory, and the GPUs read the cylinders themselves.
+`time_row_copies.md` compares the speeds.
+
 The steps before the iterations use the same batches.  FDK filters the sinogram one block of views at a time and keeps the
 filtered sinogram on the GPUs.  It then back projects one batch of pixels at a time.
 
@@ -15,7 +19,7 @@ filtered sinogram on the GPUs.  It then back projects one batch of pixels at a t
 | `host_rows.py` | copies scattered cylinders between host memory and a GPU |
 | `host_recon.py` | the prototype |
 | `check_host_recon.py` | compares the prototype with `recon` for the same random seed |
-| `run_host_recon.py` | runs both in turn on a test scan, and records the five measurements |
+| `run_host_recon.py` | runs `recon` and the prototype in turn on a test scan, and records the five measurements |
 | `run_on_cluster.sh` | the cluster jobs |
 
 **Not supported:** `positivity_flag`, `prox_map`, and a restart from a saved error sinogram.
@@ -27,6 +31,7 @@ The table gives the largest difference between two images, divided by the larges
 | Comparison | Difference |
 | --- | --- |
 | Prototype and `recon`, one device | 2e-7 |
+| The same when the device reads the host arrays itself | 1e-7 |
 | The same without weights | 2e-7 |
 | The same with several batches for each subset | 5e-7 |
 | Prototype on two devices and on one device | 4e-7 |

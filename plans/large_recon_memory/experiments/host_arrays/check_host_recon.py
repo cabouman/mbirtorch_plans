@@ -47,13 +47,13 @@ def use_kernel_order(model):
     model._view_batch_bodies = lambda: (forward_stored, back_stored)
 
 
-def recon(model, sinogram, weights, iterations, host):
+def recon(model, sinogram, weights, iterations, host, gpu_reads=False):
     """Return the image of ``recon``, or of the prototype if ``host`` is True, and its statistics."""
     options = dict(weights=weights, max_iterations=iterations, stop_threshold_change_pct=0, logfile_path=None,
                    print_logs=False, rng=np.random.default_rng(0))
     if not host:
         return model.recon(sinogram, **options)
-    with arrays_in_host_memory(model):
+    with arrays_in_host_memory(model, gpu_reads=gpu_reads):
         return model.recon(sinogram, **options)
 
 
@@ -84,6 +84,8 @@ def main():
     expected = run(weights, False)
     one = run(weights, True)
     compare('one device, one batch for each subset', one, expected)
+    compare('the devices read the host arrays themselves',
+            recon(model, sinogram, weights, args.iterations, True, gpu_reads=True), expected)
     compare('without weights', run(None, True), run(None, False))
     host_recon.SMALLEST_BATCH = 2 * args.size
     compare('several batches for each subset', run(weights, True), expected)

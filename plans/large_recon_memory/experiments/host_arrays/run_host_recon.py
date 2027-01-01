@@ -41,7 +41,7 @@ def run(model, sinogram, weights, method, seed, iterations, reference, mask):
         return recorder.result()
     if method == 'recon':
         return recon()
-    with arrays_in_host_memory(model):
+    with arrays_in_host_memory(model, gpu_reads=method == 'gpu_reads'):
         return {**recon(), 'stage_seconds': model.stage_seconds}
 
 
@@ -51,7 +51,8 @@ def main():
     parser.add_argument('--source', help='file or folder of a measured scan; see test_scans.load')
     parser.add_argument('--folder', help='folder of the reference; without it, no error is recorded')
     parser.add_argument('--results', required=True, help='folder of the results')
-    parser.add_argument('--methods', nargs='+', default=['recon', 'host'], choices=['recon', 'host'])
+    parser.add_argument('--methods', nargs='+', default=['recon', 'host'], choices=['recon', 'host', 'gpu_reads'],
+                        help='today\'s recon; the prototype; the prototype in which the GPUs read the host arrays themselves')
     parser.add_argument('--seeds', type=int, nargs='+', default=[0, 1, 2])
     parser.add_argument('--iterations', type=int, default=15)
     parser.add_argument('--num-gpus', type=int, default=1)
@@ -73,14 +74,14 @@ def main():
             records.append({'method': method, 'seed': seed, **record})
             iterations = [s['seconds'] for s in record['segments'] if s['step'] == 'iteration']
             errors = record['error_after_each_iteration']
-            print(f'{method:6s} seed {seed}: {record["seconds"]:.1f} s, last iteration {iterations[-1]:.2f} s, '
+            print(f'{method:9s} seed {seed}: {record["seconds"]:.1f} s, last iteration {iterations[-1]:.2f} s, '
                   f'work {record["work"]:.2f}, GPU {record["gpu_reserved_gib"]:.1f} GiB reserved and '
                   f'{record["gpu_allocated_gib"]:.1f} allocated, host {record["host_gib"]:.1f} GiB'
                   + (f', error {errors[-1]:.5f}' if errors else ''), flush=True)
             for step in record['segments']:
                 print(f'    {step["step"]:28s} {step["seconds"]:8.2f} s  {max(step["gpu_allocated_gib"], default=0):6.2f} GiB '
                       f'allocated  {max(step["gpu_reserved_gib"], default=0):6.2f} GiB reserved')
-            if method == 'host':
+            if method != 'recon':
                 print('    stages of the last iteration:', {k: round(v, 3) for k, v in record['stage_seconds'][-1].items()})
             # The file is written after each run, so a job that ends early keeps its finished runs.
             with open(os.path.join(args.results, name), 'w') as file:

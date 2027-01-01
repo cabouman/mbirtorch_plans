@@ -40,15 +40,18 @@ NUM_SUMS = 7                    # rows of the table of sums that subset_terms re
 
 
 @contextlib.contextmanager
-def arrays_in_host_memory(model):
+def arrays_in_host_memory(model, gpu_reads=False):
     """Run the reconstructions of ``model`` inside the block with the reconstruction and the Hessian in host memory.
 
-    The caller must choose the devices before with ``model.configure_devices``.
+    Args:
+        model: The model.  The caller must choose its devices before with ``model.configure_devices``.
+        gpu_reads (bool): If True, the pages of the two arrays are locked during the iterations, and the GPUs read the
+            cylinders themselves.  If False, CPU threads collect the cylinders for the GPUs.
     """
     original, threads = type(model), torch.get_num_threads()
     model.refresh_device_bindings()      # this gives the model the range of views and of slices of each device
     torch.set_num_threads(max(1, host_rows.available_cpus() // model.sino_placement.n_devices))
-    model.__class__ = type('HostArrays' + original.__name__, (HostArrays, original), {})
+    model.__class__ = type('HostArrays' + original.__name__, (HostArrays, original), {'gpu_reads': gpu_reads})
     try:
         yield model
     finally:
@@ -126,7 +129,7 @@ class HostArrays:
         if getattr(self, '_copiers', None) is not None:
             for copier, thread in zip(self._copiers, self._copy_threads):
                 thread.shutdown()
-                copier.pool.shutdown()
+                copier.close()
             self._copiers = self._copy_threads = None
 
     def _submit(self, function):
@@ -392,6 +395,7 @@ class HostArrays:
         self.stage_seconds = []          # seconds of each stage of the updates, for each iteration
         if not self.sino_placement.is_trivial:
             self._per_device_pool = _sharding.device_pool(self.sino_placement.n_devices)
+        updater = None
         try:
             largest = max(partitions[k].shape[1] for k in partition_sequence)
             updater = SubsetUpdater(self, recon, hessian, error, weights, largest)
@@ -416,6 +420,8 @@ class HostArrays:
                 if nmae[iteration] < stop_threshold_change_pct / 100:
                     break
         finally:
+            if updater is not None:
+                updater.close()
             if self._per_device_pool is not None:
                 self._per_device_pool.shutdown(wait=True)
                 self._per_device_pool = None
@@ -494,6 +500,9 @@ class SubsetUpdater:
         self.work = model._empty_sinogram(self.order)
         # These host arrays hold the direction of a subset.  Linux assigns their memory when it is first written.
         self.stored_d, self.stored_u = (host_rows.host_zeros((largest_subset, num_slices)) for _ in range(2))
+        # If the GPUs read the cylinders themselves, these tensors give each GPU the two host arrays.
+        self.locked = [host_rows.PageLockedArray(array, self.devices[0]) for array in (recon, hessian) if model.gpu_reads]
+        self.on_device = [[array.on(device) for array in self.locked] for device in self.devices]
         self.updates = []
         self.timer = StageTimer(self.devices[0])
 
@@ -502,6 +511,17 @@ class SubsetUpdater:
         for update in self.updates:
             update.result()
         self.updates = []
+
+    def close(self):
+        """Wait until all copies are done, and release the pages of the host arrays."""
+        self.finish()
+        for device in self.devices:
+            if device.type == 'cuda':
+                torch.cuda.synchronize(device)
+        self.on_device = []
+        for array in self.locked:
+            array.release()
+        self.locked = []
 
     def _load(self, pixels):
         """Start to copy the cylinders of a batch, their neighbors, and the Hessian to the devices."""
@@ -518,8 +538,11 @@ class SubsetUpdater:
                               row * num_cols + (col - 1).clamp(min=0)))
             copier, (start, stop), (first, last) = self.model.copiers[i], self.wide_bands[i], self.bands[i]
             copier.wait_for(used[i])
-            copier.upload(self.recon[:, start:stop], rows, self.rows[i])
-            copier.upload(self.hessian[:, first:last], pixels, self.hessian_rows[i])
+            copy, arrays = copier.upload, (self.recon, self.hessian)
+            if self.locked:
+                copy, arrays = copier.read_rows, self.on_device[i]
+            copy(arrays[0][:, start:stop], rows, self.rows[i])
+            copy(arrays[1][:, first:last], pixels, self.hessian_rows[i])
         return self.model._submit(load)
 
     def _batch_terms(self, i, device, back_projection, pixels, pairs, before):

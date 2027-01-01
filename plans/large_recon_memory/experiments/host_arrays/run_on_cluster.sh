@@ -15,7 +15,7 @@ RESULTS=$ROOT/results
 LOGS=$ROOT/logs/$SLURM_JOB_ID
 mkdir -p "$RESULTS" "$LOGS"
 source "$ROOT/activate.sh"
-export PYTHONPATH=$ROOT/mbirtorch PYTHONUNBUFFERED=1
+export PYTHONPATH=$ROOT/mbirtorch PYTHONUNBUFFERED=1 OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 export TRITON_CACHE_DIR=$ROOT/cache/triton TORCHINDUCTOR_CACHE_DIR=$ROOT/cache/inductor
 NUM_GPUS=$(nvidia-smi --list-gpus | wc -l)
 
@@ -31,6 +31,7 @@ hostname; nvidia-smi --query-gpu=name,memory.total,driver_version,pcie.link.gen.
 nvidia-smi topo -m; lscpu | grep -E "Model name|Socket|NUMA"; free -g | head -2
 git -C "$ROOT/mbirtorch" log --oneline -1; git -C "$ROOT/mbirtorch_plans" log --oneline -1
 cd "$SCRIPTS" || exit 1
+METHODS="recon host gpu_reads"
 
 case $1 in
   copies)
@@ -46,14 +47,18 @@ case $1 in
     PYTORCH_ALLOC_CONF=expandable_segments:True step half_expandable \
       run_host_recon.py half --methods host --seeds 0 --iterations 6 --results "$RESULTS/expandable";;
   four_gpus)
-    step small run_host_recon.py small --folder "$BASELINE/results/small" --results "$RESULTS" --num-gpus 4 --seeds 0
-    step half run_host_recon.py half --results "$RESULTS" --num-gpus 4 --seeds 0 1
-    step large run_host_recon.py large --methods host --seeds 0 --iterations 5 --results "$RESULTS" --num-gpus 4
+    step copies_1 time_row_copies.py --gpus 1 --folder "$RESULTS"
+    step copies_4 time_row_copies.py --gpus 4 --folder "$RESULTS"
+    step small run_host_recon.py small --folder "$BASELINE/results/small" --results "$RESULTS" --num-gpus 4 --seeds 0 \
+      --methods $METHODS
+    step half run_host_recon.py half --results "$RESULTS" --num-gpus 4 --seeds 0 1 --methods $METHODS
+    step large run_host_recon.py large --methods gpu_reads host --seeds 0 --iterations 5 --results "$RESULTS" --num-gpus 4
     step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" \
-      --num-gpus 4 --seeds 0 1;;
+      --num-gpus 4 --seeds 0 1 --methods $METHODS;;
   one_large_gpu)
-    step small run_host_recon.py small --results "$RESULTS" --seeds 0
-    step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" --seeds 0 1
-    step half run_host_recon.py half --results "$RESULTS" --seeds 0 --iterations 6;;
+    step small run_host_recon.py small --results "$RESULTS" --seeds 0 --methods $METHODS
+    step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" \
+      --seeds 0 1 --methods $METHODS
+    step half run_host_recon.py half --results "$RESULTS" --seeds 0 --iterations 6 --methods $METHODS;;
 esac
 echo "all steps ended $(date)"

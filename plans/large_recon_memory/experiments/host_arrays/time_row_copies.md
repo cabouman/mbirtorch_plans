@@ -10,7 +10,7 @@ share the CPU.
   3 kB on each of four.
 - **Number of rows.**  One copy has the 57,000 cylinders of one of 128 subsets.
 - **Two methods.**  In the first method, the CPU collects the rows in pinned memory, and the GPU copies them.  In the second
-  method, the whole host array is pinned, and the GPU reads the rows itself.
+  method, the pages of the whole host array are locked in memory, and the GPU reads the rows itself.
 
 ```
 python time_row_copies.py --gpus 0 --gib 4     # a check without a GPU
@@ -33,5 +33,31 @@ Each iteration with 128 subsets copies seven values for each voxel inside the re
 
 ## Results
 
-No cluster job has run yet.  On the 4 CPU cores of a cloud container, the collection of 12 kB rows ran at 5 GB/s with one
-thread and at 18 GB/s with four.
+### Four A100 of 40 GB, 48 CPU cores (gilbreth, job 13877903, 2027-01-01, torch 2.14.1)
+
+The host array had 32 GiB.  The rates are in GB/s for all GPUs together, and each is the median of seven copies.
+
+| Measurement | 1 GPU | 2 GPUs | 4 GPUs |
+| --- | --- | --- | --- |
+| Bytes in one row | 12,192 | 6,096 | 3,048 |
+| The CPU collects the rows, 1 thread for each GPU | 10.1 | 11.6 | 16.5 |
+| The CPU collects the rows, all threads | 18.1 | 16.3 | 15.8 |
+| The GPU copies pinned memory without gaps | 17.9 | 13.3 | 29.4 |
+| The CPU collects the rows and the GPU copies them | 15.6 | 13.5 | 10.0 |
+| The GPU reads the scattered rows itself | 15.7 | 34.8 | 66.6 |
+| The GPU writes the scattered rows itself | 4.9 | 6.6 | 8.1 |
+| The GPU copies to the host | 8.9 | 8.7 | 9.0 |
+| The CPU adds rows to the host array | 21.5 | 22.4 | 21.5 |
+| Seconds to lock the pages of 32 GiB | 1.0 | 1.8 | 3.6 |
+
+- **The GPUs should read the host array themselves.**  Only this method becomes faster with more GPUs.  The pages of the array
+  must be locked in memory first, which takes little time.
+- **The CPU does not collect faster with more threads or more GPUs.**  One possible cause is the placement of the pinned
+  buffers.  One thread allocates all of them, so they probably lie in one of the eight parts (NUMA nodes) of the memory, and
+  all copies then share the speed of that part.  The script now also measures buffers that are spread over the memory.
+- **The way back stays slow.**  The change of the voxels needs about 9 GB/s for the copy to the host and 21 GB/s for the
+  addition.  It is only one seventh of the data.
+
+**Estimate for one iteration of the unpadded example on four A100.**  The copies take 45 s if the CPU collects the rows, and
+15 s if the GPUs read them.  The projections take about two minutes, if their speed for each voxel and view is that of the
+fuel nozzle.  Most copies can run at the same time as the projections.

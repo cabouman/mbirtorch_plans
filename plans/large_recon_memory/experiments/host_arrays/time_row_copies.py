@@ -22,15 +22,7 @@ import measure
 NUM_SLICES = 3048            # slices of the large example in plan.md
 SUBSET_PIXELS = 57_000       # pixels of one of 128 subsets of that example
 REPEATS = 7                  # the median of these is reported
-REGISTER_FLAGS = 0           # default flags of cudaHostRegister
-
-
-class RegisteredArray:
-    """Give torch a CUDA tensor for a host array that the GPU reads and writes directly."""
-
-    def __init__(self, array):
-        self.__cuda_array_interface__ = {'shape': tuple(array.shape), 'typestr': '<f4', 'strides': None, 'version': 3,
-                                         'data': (array.data_ptr(), False)}
+SPREAD_BUFFER_MIB = (4, 64)  # sizes of the staging buffers whose pages are spread over the memory
 
 
 def on_all(pool, devices, function):
@@ -102,33 +94,41 @@ def main():
         whole = filled((num_pixels, width * num))
         rate('the same from one array that holds all slices',
              lambda i: copiers[i].upload(whole[:, i * width:(i + 1) * width], rows[i], targets[i]))
-        del whole
+    else:
+        whole = arrays[0]
     rate('copy from the device to host memory', lambda i: copiers[i].download(targets[i], buffers[i]))
     rate('add rows to the host array', lambda i: copiers[i].add_rows(arrays[i], rows[i], buffers[i], 0.5))
 
-    if args.gpus:
-        cuda = torch.cuda.cudart()
+    ordinary = [filled((SUBSET_PIXELS, width)) for _ in devices]      # its pages are not pinned
+    rate('copy from the device to ordinary host memory', lambda i: copiers[i].download(targets[i], ordinary[i]))
+    for mib in SPREAD_BUFFER_MIB:
+        spread = list(pool.map(lambda device: host_rows.RowCopier(device, width, mib * 2 ** 20, spread=True), devices))
+        name = f'spread buffers of {mib} MiB'
+        rate(f'collect rows and copy them, {name}', lambda i: spread[i].upload(arrays[i], rows[i], targets[i]))
+        rate(f'copy to ordinary host memory, {name}', lambda i: spread[i].download(targets[i], ordinary[i]))
+        for copier in spread:
+            copier.close()
 
-        def register(i):
-            with torch.cuda.device(devices[i]):
-                code = cuda.cudaHostRegister(arrays[i].data_ptr(), arrays[i].numel() * 4, REGISTER_FLAGS)
-            if int(code) != 0:
-                raise RuntimeError(f'cudaHostRegister returned {code}')
-        seconds = on_all(pool, devices, register)
-        rates['page-locking the host array'] = args.gib * 2 ** 30 / 1e9 / seconds
-        print(f'page-locking {args.gib} GiB took {seconds:.1f} s', flush=True)
-        mapped = [torch.as_tensor(RegisteredArray(array), device=device) for array, device in zip(arrays, devices)]
-        gpu_rows = [None] * num
+    # The GPUs use one array that holds all slices, as in host_recon.py.
+    start = time.perf_counter()
+    locked = host_rows.PageLockedArray(whole, devices[0])
+    lock_seconds = time.perf_counter() - start
+    print(f'locking the pages of {args.gib} GiB took {lock_seconds:.1f} s', flush=True)
+    mapped = [locked.on(device)[:, i * width:(i + 1) * width] for i, device in enumerate(devices)]
+    gpu_rows = [None] * num
 
-        def rows_to_gpu(i):
-            gpu_rows[i] = rows[i].to(devices[i])
-        rate('the GPU reads scattered rows itself',
-             lambda i: torch.index_select(mapped[i], 0, gpu_rows[i], out=targets[i]), rows_to_gpu)
-        rate('the GPU writes scattered rows itself',
-             lambda i: mapped[i].index_copy_(0, gpu_rows[i], targets[i]), rows_to_gpu)
+    def rows_to_gpu(i):
+        gpu_rows[i] = rows[i].to(devices[i])
+    rate('the GPU reads scattered rows itself',
+         lambda i: torch.index_select(mapped[i], 0, gpu_rows[i], out=targets[i]), rows_to_gpu)
+    rate('the GPU writes scattered rows itself',
+         lambda i: mapped[i].index_copy_(0, gpu_rows[i], targets[i]), rows_to_gpu)
+    del mapped
+    locked.release()
 
     record = {'environment': measure.environment(), 'gpus': args.gpus, 'cpu_cores': cpus, 'row_bytes': 4 * width,
-              'array_gib': args.gib, 'rows_per_copy': SUBSET_PIXELS, 'gb_per_second': rates}
+              'array_gib': args.gib, 'rows_per_copy': SUBSET_PIXELS, 'gb_per_second': rates,
+              'seconds_to_lock_pages': lock_seconds}
     name = f'row_copies_{args.gpus}gpu_{record["environment"]["node"]}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
     os.makedirs(args.folder, exist_ok=True)
     with open(os.path.join(args.folder, name), 'w') as file:
