@@ -74,3 +74,27 @@ fuel nozzle and 11.7 s on the small scan.
   releases them when an allocation would fail.  The allocated memory is therefore the better measure of what a method needs.
 - **Memory estimate.**  For the fuel nozzle, the package estimates 21.6, 22.8, 22.1, and 25.2 GiB for the four steps, without its
   safety margin.  These values are 2% to 6% above the allocated memory.
+
+### Four A100 of 40 GB (gilbreth, job 13877503, 2027-01-01, torch 2.14.1)
+
+The table gives the mean of seeds 1 and 2 after 15 iterations.  The run of seed 0 also compiled the kernels: it took 370 s on the
+half-size scan and 344 s on the fuel nozzle.  The GPU memory is that of the GPU that used the most.
+
+| Scan | Seconds | Seconds per iteration | Projection work | GPU memory, allocated | GPU memory, reserved | Host memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| Half size | 227 | 13.9 | 16.50 | 14.7 GiB | 21.0 GiB | 36.8 GiB |
+| Fuel nozzle | 152 | 9.7 | 16.50 | 7.1 GiB | 12.9 GiB | 27.0 GiB |
+
+| Step, half-size scan | Seconds | GPU memory, allocated | GPU memory, reserved |
+| --- | --- | --- | --- |
+| FDK | 4.9 | 12.3 GiB | 16.9 GiB |
+| Scaling and error sinogram | 4.4 | 12.1 GiB | 20.9 GiB |
+| Hessian diagonal | 4.8 | 13.8 GiB | 20.9 GiB |
+| One iteration | 13.9 | 14.7 GiB | 21.0 GiB |
+
+- **Error.**  The errors on the fuel nozzle are the same as on one GPU.
+- **Full-size padded example.**  It has eight times the voxels and the sinogram pixels of the half-size scan.  Eight times
+  14.7 GiB is 117 GiB per GPU, which agrees with the estimate of 119 GiB in `estimate_phase_memory.md`.  The projection work is
+  16 times as large.  `recon` would therefore need about 220 s per iteration on these GPUs if the arrays did fit.  This time is
+  an extrapolation.
+- **Speed on four GPUs.**  On the fuel nozzle, four GPUs take half the time of one GPU, and not a quarter.
