@@ -8,6 +8,7 @@ small subset counts.
 - `run_sweep.py` runs the slab sweep with each starting image.
 - `estimate_subset_memory.py` prints the package's memory estimate of the iterations for each subset count.
 - `match_regularization.py` looks for the value of sigma_x that a coarse reconstruction needs.
+- `summarize.py` prints tables from the result files.
 - `run_on_cluster.sh` runs all steps for the fuel nozzle scan on one GPU.
 
 ```

@@ -1,6 +1,6 @@
 """Find the sigma_x that makes a coarse reconstruction agree with the converged reconstruction on the full grid.
 
-    python match_regularization.py small --folder out --factors 2 4 --sigma-x-factors 1.0 1.12 1.41
+    python match_regularization.py small --folder out --factors 2 4 --sigma-x-factors 0.25 0.5 1.0
 
 The script averages the converged reference over blocks of voxels, and it records the error of the coarse reconstruction against
 these averages after each iteration.  See run_starts.md.
@@ -26,7 +26,7 @@ def main():
     parser.add_argument('--folder', required=True, help='folder of the reference')
     parser.add_argument('--results', help='folder of the results (default: the folder of the reference)')
     parser.add_argument('--factors', type=int, nargs='+', default=[2, 4])
-    parser.add_argument('--sigma-x-factors', type=float, nargs='+', default=[1.0, 1.12, 1.41],
+    parser.add_argument('--sigma-x-factors', type=float, nargs='+', default=[0.125, 0.25, 0.5, 1.0, 1.41],
                         help='factors between sigma_x of a grid and sigma_x of a grid with voxels half as large')
     args = parser.parse_args()
 
