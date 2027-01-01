@@ -1,4 +1,4 @@
-"""Estimate the GPU memory of each step of a large cone-beam reconstruction, with and without small subset counts.
+"""Estimate the GPU memory of each step of a large cone-beam reconstruction.
 
 The script needs no GPU.  It uses a private function of mbirtorch, so it can fail with other versions of the package.
 See estimate_phase_memory.md for the command and the results.
@@ -15,6 +15,13 @@ GIB = 2 ** 30
 FAN_RATIO = 0.10                  # half of the detector width, divided by the distance from source to detector
 NUM_ITERATIONS = 15
 INDEX_OF_128_SUBSETS = 7          # position of 128 in the package's list of subset counts
+STEPS = {                         # name of each step, and the phases of the estimate that belong to it
+    'FDK': ('direct recon',),
+    'scaling and error sinogram': ('initial', 'error sinogram', 'init recon scaling'),
+    'Hessian diagonal': ('hessian',),
+    'iterations': ('subset',),
+    'statistics': ('per-iteration statistics',),
+}
 CASES = {
     'padded': ((1601, 3048, 3048), (3048, 3048, 3048)),
     'not padded': ((1601, 2032, 2032), (3048, 3048, 2032)),
@@ -33,24 +40,29 @@ def model_for(sinogram_shape, recon_shape):
     return model
 
 
-def largest(phases):
-    """Return the largest memory per GPU in GiB, and the name of its phase."""
-    return max((max(phase.per_device) / GIB, phase.name) for phase in phases)
+def largest(phases, prefixes=('',)):
+    """Return the largest memory per GPU in GiB over the phases whose names start with one of the prefixes."""
+    return max(max(phase.per_device) / GIB for phase in phases if phase.name.startswith(prefixes))
 
 
 def report(name, sinogram_shape, recon_shape, num_gpus):
-    """Print the size of the four arrays and the largest steps before and during the iterations."""
+    """Print the size of the four arrays and the memory of each step of recon and of recon_fdk."""
     model = model_for(sinogram_shape, recon_shape)
     weights = np.broadcast_to(np.ones(1, np.float32), sinogram_shape)
     devices = [torch.device(f'cuda:{index}') for index in range(num_gpus)]
     arrays = 2 * 4 * (np.prod(sinogram_shape) + np.prod(recon_shape)) / GIB
-    print(f'{name}, {num_gpus} GPU(s): four arrays {arrays:.1f} GiB, {arrays / num_gpus:.1f} per GPU')
-    fixed = {'partition_sequence': np.full(NUM_ITERATIONS, INDEX_OF_128_SUBSETS)}
-    for label, options in (('default schedule', {}), ('128 subsets only', fixed)):
-        estimate = model._estimate_memory(devices=devices, workload='recon', kernel_order=None, weights=weights, **options)
-        before = [phase for phase in estimate.phases if 'subset' not in phase.name]
-        during = [phase for phase in estimate.phases if 'subset' in phase.name]
-        print(f'  {label}: before the iterations {largest(before)[0]:.1f}, during the iterations {largest(during)[0]:.1f}')
+    print(f'{name}, {num_gpus} GPU(s), GiB per GPU')
+    print(f'  {"the four arrays":32s}{arrays / num_gpus:8.1f}')
+
+    def phases(workload='recon', **options):
+        return model._estimate_memory(devices=devices, workload=workload, kernel_order=None, **options).phases
+
+    default = phases(weights=weights)
+    for step, prefixes in STEPS.items():
+        print(f'  {step:32s}{largest(default, prefixes):8.1f}')
+    only_128 = phases(weights=weights, partition_sequence=np.full(NUM_ITERATIONS, INDEX_OF_128_SUBSETS))
+    print(f'  {"iterations, 128 subsets only":32s}{largest(only_128, STEPS["iterations"]):8.1f}')
+    print(f'  {"recon_fdk as a separate call":32s}{largest(phases("direct")):8.1f}')
 
 
 if __name__ == '__main__':

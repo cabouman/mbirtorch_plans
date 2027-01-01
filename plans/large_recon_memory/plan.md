@@ -3,7 +3,7 @@
 Status: PROPOSED
 Updated: 2027-01-01
 Code: none yet; the memory estimates use mbirtorch prerelease 2cce2e0
-Next step: Greg reviews this plan, and then the three investigations of Section 5 start.
+Next step: Greg reviews this plan, and then the three investigations of Section 6 start.
 
 ## Summary
 
@@ -34,19 +34,82 @@ for each of the four GPUs, without its safety margin of 15%.  A 40 GB GPU has ab
 | GiB per GPU, four GPUs | Padded | Not padded (3048 x 3048 x 2032 voxels) |
 | --- | --- | --- |
 | The four arrays | 80 | 47 |
-| Largest step before the iterations | 108 | 62 |
-| Largest step of the iterations | 119 | 73 |
-| The same with 128 subsets only | 114 | 65 |
+| FDK for the starting image | 89 | 51 |
+| Scaling of the starting image, and the error sinogram | 108 | 61 |
+| Diagonal of the Hessian | 102 | 62 |
+| Iterations | 119 | 73 |
+| Iterations with 128 subsets only | 114 | 65 |
+| `recon_fdk` as a separate call | 61 | 38 |
 
-Three facts follow from the table:
+Four facts follow from the table:
 
 - The four arrays alone do not fit, so at least one of them must become smaller or leave the GPUs.
 - The steps before the iterations do not fit either.  A method must also change these steps.
+- FDK as a separate call does not fit with the safety margin.  Users also need it without MBIR, so this plan covers it too.
 - Skipping the small subset counts lowers the largest step by only 4% to 11%.  On one GPU, the value is 13% to 15%.
 
 `experiments/estimate_phase_memory.md` describes the calculation.
 
-## 2. What success means
+## 2. The steps of `recon` and how this plan covers them
+
+Every step must fit, not only the iterations.  The letters refer to the investigations in Section 6.
+
+| Step | Covered by | Method |
+| --- | --- | --- |
+| Input checks, choice of subsets, regularization | no change | These steps run in host memory.  Regularization uses only about 20 views. |
+| FDK or FBP | A, and C can replace it | One slab at a time, written to host memory |
+| Scaling of the starting image | A | The sums are collected over batches of views |
+| Error sinogram | A, B | One batch of cylinders at a time, added to the sinogram on the GPUs |
+| Diagonal of the Hessian | A, B | One batch of cylinders at a time, written to host memory |
+| Iterations | A, B, C | Section 6 |
+| Statistics and the stopping rule | A | The sums are collected one part of the arrays at a time |
+| Output | A | The array in host memory is the result, so no second copy is needed |
+
+**FDK and FBP.**  A slab of the image needs only some rows of the detector, and the filter acts on each row separately.
+FDK by slabs therefore gives the same image as FDK of the whole volume.  Our tests on the ORNL comparison scan confirmed
+this: the largest difference was 0.0013% of the largest value.  The slabs took 1.3 to 2.2 times as long as the whole
+volume.  The same method serves `recon_fdk` and `recon_fbp` as separate calls.  The tests covered circular scans only,
+so helical scans still need a test.
+
+**Scaling.**  `recon` multiplies the FDK image by one factor, which makes its projection fit the sinogram best.  The
+factor is a ratio of two sums over the sinogram.  Today, this step holds the sinogram, the weights, the projection, and
+a second copy of the image.  With batches, it needs neither the second copy nor the whole sinogram on the GPUs.  `recon`
+does not scale a starting image that the user supplies, so investigation C must decide whether to scale a coarse start.
+
+**Hessian.**  The diagonal is one back projection of the weights with squared coefficients.  It needs the same memory
+method as the back projection in FDK.  It can also be stored less precisely than the other arrays, as investigation B
+explains.
+
+**Time.**  FDK, the scaling, and the Hessian need one projection each.  Together, they equal about 1.5 iterations of
+projection work.  In the slab sweep test on one A100, these steps took as long as two iterations.
+
+### Other parts of the package that must keep working
+
+- **`prox_map`.**  It is used for Plug-and-Play and MACE, and it keeps one more array of the size of the reconstruction.
+  Investigation A treats this array like the Hessian.  The denoiser between two calls is not part of this plan.
+- **Weights.**  Without weights, `recon` keeps one sinogram array less.  Our tests use weights, because that case is
+  harder.
+- **Other geometries.**  The methods of A and B do not depend on the geometry.  We test them in cone beam first.  For
+  parallel beam, `recon_split_sino` already reconstructs any number of parts one after the other.
+- **Host memory.**  The package checks GPU memory before a run.  It can print an estimate of host memory but does not
+  check it.  A method that stores arrays in host memory needs this check.
+- **Hidden host memory.**  In the slab sweep test, torch kept 24 GiB of host memory after it had tuned the kernels.
+  Investigation A must count or release this memory.
+
+### Not in this plan
+
+- **Preprocessing.**  The programs that compute the sinogram from the raw scan have their own memory limits.
+- **Interrupted runs.**  A run of several hours should be able to continue after a stop.  The plan for the code will
+  cover it.
+
+### Is the padding necessary?
+
+ORNL padded the sinogram before both reconstructions.  In mbirtorch, the FDK filter already extends each row by zeros,
+so the filter does not need a padded sinogram.  In `recon`, added pixels count as measurements unless their weights are
+zero.  The unpadded scan therefore seems to be the better input for mbirtorch, and it needs 41% less memory for the four
+arrays.  We keep the padded example as the harder memory test.
+
+## 3. What success means
 
 ### Measurements
 
@@ -60,8 +123,8 @@ Each method is measured by five numbers:
 | Projection work | Voxels times views in all forward and back projections, divided by the same number for one iteration of `recon` |
 | Error | RMS difference from a converged reconstruction inside the object, divided by the RMS of that reconstruction |
 
-Projection work counts a coarse reconstruction and the overlap of slabs by their true size.  Error is recorded after every
-iteration, so we compare curves and not single values.
+Projection work includes FDK, the scaling, and the Hessian.  It counts a coarse reconstruction and the overlap of slabs by
+their true size.  Error is recorded after every iteration, so we compare curves and not single values.
 
 ### Rule for dropping a method
 
@@ -93,11 +156,11 @@ another measurement.
 | Error | The error that `recon` reaches in 15 iterations, within the tolerance |
 | Projection work | At most 1.25 times the work of `recon` to reach that error |
 | Time | At most 1.5 times the GPU-hours of `recon`, on a scan that fits today |
-| GPU memory | The padded example on four GPUs of 40 GB |
+| GPU memory | The padded example on four GPUs of 40 GB, for `recon` and for `recon_fdk` |
 | Host memory | The padded example in 500 GiB |
 | Use | No new setting that the user must choose, and no divergence on any test scan |
 
-## 3. Computers
+## 4. Computers
 
 Nodes with several GPUs come first.
 
@@ -120,7 +183,7 @@ volume.
 the burst queue.  That queue runs one job of the group at a time, for at most 8 hours, and the nightly run needs it at 3 AM.
 On gilbreth, the group can run four GPUs at normal priority.  Gilbreth is closed from 8 to 15 January 2027.
 
-## 4. Test scans
+## 5. Test scans
 
 | Scan | Sinogram | Purpose |
 | --- | --- | --- |
@@ -136,7 +199,7 @@ On gilbreth, the group can run four GPUs at normal priority.  Gilbreth is closed
   nobody has used for 60 days.  They were made on 28 November 2026, so we must copy them before the end of January.
 - **Public repository.**  Results of the scan that is not public appear only as tables.
 
-## 5. Three investigations
+## 6. Three investigations
 
 The investigations run in parallel.  Each one changes one thing and leaves the rest of `recon` as it is.  Each one ends
 with a findings page of at most two pages that reports the five measurements.  Prototypes stay outside the package.
@@ -154,7 +217,7 @@ example moves about 620 GB.  The slab sweep copied 9.4 GB/s to one A100, which g
 it could limit the speed on four GPUs.
 
 **Also in this investigation:**
-- the steps before the iterations;
+- FDK, FBP, the scaling, and the Hessian in batches, as Section 2 describes;
 - reading the sinogram and writing the reconstruction in pieces;
 - storing only the cylinders inside the region of reconstruction, which makes the reconstruction and the Hessian 21%
   smaller without any loss.
@@ -170,7 +233,10 @@ one GPU.
 **What we know.**  Storage in 16 bits halves the memory and the copying time of an array.  The arrays differ in how
 sensitive they are:
 
-- **Hessian and weights.**  They do not change during the iterations, so rounding errors cannot accumulate.
+- **Hessian.**  It does not change during the iterations, so rounding errors cannot accumulate.  It sets only the
+  direction of each update, and the step size comes from the projection.  Errors in the Hessian can therefore change the
+  speed of convergence but not the final image.
+- **Weights.**  They do not change either.  Errors in the weights change the cost function slightly.
 - **Error sinogram.**  It is already a small residual.  Its rounding errors can accumulate, and a new forward projection
   removes them.
 - **Reconstruction.**  Late updates are small compared with the values.  Rounding can therefore remove them.
@@ -179,7 +245,11 @@ sensitive they are:
 lines and no new storage code, and it runs on the small scans.
 
 **Formats to compare:** float16; 16-bit integers with one scale for each block; and float16 after a few low-frequency
-Fourier modes of each view or cylinder have been moved to float32.
+Fourier modes of each view or cylinder have been moved to float32.  Float16 loses precision below about 0.00006, so each
+array also needs a scale factor.
+
+**Hessian on a coarser grid.**  The Hessian varies slowly from voxel to voxel if the weights are smooth.  It could then be
+computed and stored at half resolution, which needs one eighth of the memory, and interpolated for each update.
 
 ### C. Coarse start and choice of subsets
 
@@ -202,8 +272,11 @@ the error above that of the starting image.  Multi-resolution notes from July 20
 **First measurement.**  Compare four starts on the fuel nozzle scan: FDK or a coarse reconstruction, each with the default
 schedule and with 128 subsets only.
 
-**Also in this investigation.**  The slab sweep runs with both starts, because a coarse start may remove the extra iterations
-of thin slabs.
+**Also in this investigation:**
+- A coarse start replaces FDK at full resolution.  The error sinogram and the Hessian are still needed at full resolution.
+- The coarse reconstruction needs its own regularization, so that its image matches the fine one.
+- The slab sweep runs with both starts, because a coarse start may remove the extra iterations of thin slabs.
+- One parallel-beam scan is repeated, because the cost of skipping subset counts is larger there.
 
 ### Methods for comparison
 
@@ -213,7 +286,7 @@ of thin slabs.
 - **`recon_split_sino`** is already in the package and needs about half the memory.  It is approximate, and it does not fit
   the example.
 
-## 6. Combinations
+## 7. Combinations
 
 The sizes of the four arrays show which combinations can fit.  Four GPUs of 40 GB have 152 GiB together.  The iterations
 also need at least one more sinogram in float32, which is 55 GiB for the padded example and 25 GiB for the unpadded one.
@@ -232,11 +305,11 @@ After the three investigations, we write a short model of time and memory for ea
 two on the full-size scan.  One GPU with 126 GiB of host memory and a disk is a separate case here, and the slab sweep with
 a coarse start is its first candidate.
 
-**Choice in the package.**  `recon` already estimates its memory before it starts.  We would add an estimate of the time,
-and `recon` would choose the fastest method that fits.  Increments 4 to 6 of `plans/device_memory_tiers/plan.md` describe
-this choice.  We propose that they wait for the result of this plan.
+**Choice in the package.**  `recon` already estimates its GPU memory before it starts.  We would add estimates of the
+host memory and of the time, and `recon` would choose the fastest method that fits.  Increments 4 to 6 of
+`plans/device_memory_tiers/plan.md` describe this choice.  We propose that they wait for the result of this plan.
 
-## 7. Order of work
+## 8. Order of work
 
 1. Write one measurement script for the five measurements, and run `recon` with three seeds on the test scans.
 2. Run investigations A, B, and C in parallel.  Greg reviews each findings page.
@@ -244,11 +317,13 @@ this choice.  We propose that they wait for the result of this plan.
 4. Run the best one or two combinations on the full-size scan.
 5. Decide which methods go into the package, and write the plan for the code.
 
-## 8. Risks
+## 9. Risks
 
-- **Few scans.**  The three investigations measure the error mainly on one scan.  A result that matters for the decision is
-  repeated on the ORNL comparison scan.
+- **Few scans.**  The three investigations measure the error mainly on one scan.  A result that matters for the decision
+  is repeated on the ORNL comparison scan.
 - **Converged reconstructions.**  The error measures the distance to a reconstruction of 360 iterations.  On the fuel
   nozzle, errors below about 0.03 partly show slow changes of that reference.
-- **Interactions.**  The investigations change one thing at a time.  Two changes can behave differently together, and only
-  the combinations in step 4 test that.
+- **One cone angle.**  The simulated scans use one cone angle.  The memory of FDK by slabs and of the slab sweep grows
+  with the cone angle, so the final test should include a second angle.
+- **Interactions.**  The investigations change one thing at a time.  Two changes can behave differently together, and
+  only the combinations in step 4 test that.
