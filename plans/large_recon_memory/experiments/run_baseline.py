@@ -2,6 +2,7 @@
 
     python run_baseline.py small --make-reference 400 --folder out     # once: a converged reconstruction and its mask
     python run_baseline.py small --seeds 0 1 2 --folder out            # the baseline
+    python run_baseline.py fuel_nozzle --source scan.hdf5 --folder references
 
 See run_baseline.md for the test scans and the results.
 """
@@ -59,24 +60,32 @@ def run(model, sinogram, weights, seed, reference, mask):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('scan', choices=list(test_scans.SHAPES))
-    parser.add_argument('--folder', required=True, help='folder of the reference and of the results')
+    parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED])
+    parser.add_argument('--source', help='file or folder of a measured scan; see test_scans.load')
+    parser.add_argument('--folder', required=True, help='folder of the reference, the files reference.npy and mask.npy')
+    parser.add_argument('--results', help='folder of the results (default: the folder of the reference)')
     parser.add_argument('--seeds', type=int, nargs='+', default=[0, 1, 2])
     parser.add_argument('--num-gpus', type=int, help='number of GPUs (default: the package chooses)')
     parser.add_argument('--make-reference', type=int, metavar='ITERATIONS', help='make the reference instead of the baseline')
     parser.add_argument('--no-error', action='store_true', help='record only time, memory, and work')
     args = parser.parse_args()
 
+    results = args.results or args.folder
+    os.makedirs(results, exist_ok=True)
     os.makedirs(args.folder, exist_ok=True)
-    model, sinogram, weights, _ = test_scans.simulated_scan(args.scan)
+    model, sinogram, weights = test_scans.load(args.scan, args.source, args.folder)
     if args.num_gpus:
         model.configure_devices(num_devices=args.num_gpus)
     if args.make_reference:
+        if args.scan not in test_scans.SIMULATED_SHAPES:
+            parser.error('--make-reference is for the simulated scans')
         make_reference(model, sinogram, weights, args.make_reference, args.folder)
         return
     reference = mask = None
     if not args.no_error:
         reference, mask = (np.load(os.path.join(args.folder, name), mmap_mode='r') for name in ('reference.npy', 'mask.npy'))
+        if reference.shape != tuple(model.get_params('recon_shape')):
+            parser.error(f'The reference has the shape {reference.shape}, not {model.get_params("recon_shape")}.')
     records = []
     for seed in args.seeds:
         records.append({'seed': seed, **run(model, sinogram, weights, seed, reference, mask)})
@@ -86,7 +95,7 @@ def main():
               f'host {last["host_gib"]:.1f} GiB' + (f', error {errors[-1]:.4f}' if errors else ''), flush=True)
         # The file is written after each run, so a job that ends early keeps its finished runs.
         name = f'recon_{args.scan}_{measure.environment()["node"]}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
-        with open(os.path.join(args.folder, name), 'w') as file:
+        with open(os.path.join(results, name), 'w') as file:
             json.dump({'environment': measure.environment(), 'scan': args.scan, 'runs': records}, file, indent=1)
 
 
