@@ -7,7 +7,7 @@ format can hold, but the array stays in float32.  The test therefore measures th
 - `run_rounding.py` runs `recon` with and without rounding, and compares the images.
 - `summarize.py` prints the tables below.
 - `estimate_memory.py` estimates the GPU memory of the two large examples with smaller arrays.
-- `run_on_cluster.sh` runs the same test on a GPU, on the small scan and on the fuel nozzle scan.
+- `run_on_cluster.sh rounding` runs the same test on a GPU, on the small scan and on the fuel nozzle scan.
 
 ```
 python run_rounding.py small --folder out --seeds 0 1 2
