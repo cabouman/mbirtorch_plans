@@ -103,13 +103,13 @@ Nodes with several GPUs come first.
 
 | Case | GPUs | Host memory of one job | Use |
 | --- | --- | --- | --- |
-| gilbreth | 4 x A100, 40 GB | up to 1 TB per node; the limit for one job is being checked | main case |
+| gilbreth | 4 x A100, 40 GB | 986 GiB, which is all memory of a node | main case |
 | gautschi | 4 x H100, 80 GB | 503 GiB, because each GPU comes with 126 GiB | check of the time on newer GPUs |
 | One GPU | 1 x A100 or H100 | 126 GiB on gautschi | later, with the combinations |
 
 **Host memory.**  In float32, the four arrays of the padded example need 322 GiB, and those of the unpadded example need
-190 GiB.  Both fit in 500 GiB if the temporary copies stay small.  The target is therefore 500 GiB and not the 1 TB that
-ORNL used.
+190 GiB.  Both fit in 500 GiB if the temporary copies stay small.  A job on
+gilbreth can get the 1 TB that ORNL used.  The target is still 500 GiB, so that the method also works on gautschi.
 
 **Disk.**  With 500 GiB, the disk is needed only to read the sinogram and to write the reconstruction in pieces.  With
 126 GiB, the four arrays must be on disk too.  This suits the slab sweep, because a slab is one contiguous block of a
@@ -117,7 +117,8 @@ file.  It does not suit `recon`, because each of its subsets consists of cylinde
 volume.
 
 **Limits of the accounts.**  On gautschi, the group can run three GPUs at normal priority, so a job with four GPUs needs
-the burst queue.  Gilbreth is closed from 8 to 15 January 2027.
+the burst queue.  That queue runs one job of the group at a time, for at most 8 hours, and the nightly run needs it at 3 AM.
+On gilbreth, the group can run four GPUs at normal priority.  Gilbreth is closed from 8 to 15 January 2027.
 
 ## 4. Test scans
 
