@@ -1,0 +1,160 @@
+"""Compare starting images and schedules of subset counts for ``recon`` on a test scan.
+
+    python run_starts.py small --folder out --variants fdk coarse2 --seeds 0
+    python run_starts.py fuel_nozzle --source scan.hdf5 --folder references --results out
+
+The folder must already hold the converged reference of the scan, which ../run_baseline.py makes.  See run_starts.md for the
+variants and the results.
+"""
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+import torch
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import measure
+import test_scans
+
+import coarse_recon
+
+NUM_ITERATIONS = 15
+ONLY_128 = [7, 8, 9, 10]           # positions of the four random partitions with 128 subsets in the package's list
+VARIANTS = {                       # 'start' holds arguments of coarse_recon.coarse_start; without it, recon starts from FDK
+    'fdk': {},
+    'fdk_128': {'only_128': True},
+    'coarse2': {'start': {'factors': (2,)}},
+    'coarse2_128': {'start': {'factors': (2,)}, 'only_128': True},
+    'coarse2_128_scaled': {'start': {'factors': (2,)}, 'only_128': True, 'scale': True},
+    'coarse2_128_nearest': {'start': {'factors': (2,), 'interpolation': 'nearest'}, 'only_128': True},
+    'coarse4_128': {'start': {'factors': (4,)}, 'only_128': True},
+    'coarse42_128': {'start': {'factors': (4, 2), 'num_iterations': (15, 5)}, 'only_128': True},
+    'coarse2_detail_128': {'start': {'factors': (2,), 'detail_from_direct': True}, 'only_128': True},
+    'coarse42_detail_128': {'start': {'factors': (4, 2), 'num_iterations': (15, 5), 'detail_from_direct': True},
+                            'only_128': True},
+}
+MAIN_VARIANTS = ('fdk', 'fdk_128', 'coarse2', 'coarse2_128')
+BLOCK = 8                          # the smooth part of the error is its mean over blocks of this many voxels in each direction
+
+
+def block_sums(values):
+    """Return the sums of a (rows, columns, slices) tensor over blocks of BLOCK x BLOCK x BLOCK voxels."""
+    num_cols, num_slices = (coarse_recon.padded_length(n, BLOCK) for n in values.shape[1:])
+    num_rows = coarse_recon.padded_length(values.shape[0], BLOCK)
+    padded = torch.zeros((num_rows, num_cols, num_slices), dtype=values.dtype, device=values.device)
+    padded[:values.shape[0], :values.shape[1], :values.shape[2]] = values
+    return padded.reshape(num_rows // BLOCK, BLOCK, num_cols // BLOCK, BLOCK, num_slices // BLOCK, BLOCK).sum((1, 3, 5))
+
+
+def error_parts(recon, reference, mask):
+    """Return the error of Section 3 of plan.md and the part of it that is smooth.
+
+    The smooth part is the error after the difference from the reference has been averaged over blocks inside the mask.  The
+    sums run on the device of the reconstruction, one layer of blocks at a time.
+    """
+    num_rows, num_cols, num_slices = reference.shape
+    shards = [shard.reshape(num_rows, num_cols, -1) for shard in measure.tensors_of(recon)]
+    device = shards[0].device
+    total = smooth = norm = 0.0
+    for row in range(0, num_rows, BLOCK):
+        rows = slice(row, min(row + BLOCK, num_rows))
+        inside = torch.from_numpy(np.array(mask[rows], dtype=np.float32)).to(device)
+        expected = torch.from_numpy(np.array(reference[rows], dtype=np.float32)).to(device) * inside
+        values = torch.cat([shard[rows].to(device) for shard in shards], dim=2)[:, :, :num_slices] * inside
+        norm += float(torch.sum(expected.double() ** 2))
+        difference = values.sub_(expected)
+        total += float(torch.sum(difference.double() ** 2))
+        counts = block_sums(inside).double().clamp(min=1)
+        smooth += float(torch.sum(block_sums(difference).double() ** 2 / counts))
+    return {'total': (total / norm) ** 0.5, 'smooth': (smooth / norm) ** 0.5}
+
+
+class StartRecorder(measure.Recorder):
+    """A Recorder that also records the error of the starting image and the smooth part of each error.
+
+    The time for the errors does not count, as in the parent class.
+    """
+
+    def __init__(self, model, reference, mask):
+        super().__init__(model)
+        self.error_arrays = (reference, mask)
+
+    def run_coarse_start(self, *args, **kwargs):
+        """Return coarse_recon.coarse_start(...), and record it as a step."""
+        return self._run_step('coarse start', coarse_recon.coarse_start, *args, watch=self.watch, **kwargs)
+
+    def _record_error(self, recon, step):
+        self.segments.pop()
+        self.errors.append(error_parts(recon, *self.error_arrays))
+        self._start_segment(step)
+
+    def _run_step(self, step, original, *args, **kwargs):
+        result = super()._run_step(step, original, *args, **kwargs)
+        if original.__name__ == '_initial_error_state':
+            self._record_error(result[1], 'preparation')
+        return result
+
+    def _run_statistics(self, original, error_sinogram, flat_recon, *args):
+        result = super()._run_statistics(original, error_sinogram, flat_recon, *args)
+        self._record_error(flat_recon, 'output')
+        return result
+
+
+def scale_the_start(model):
+    """Make ``recon`` multiply a supplied starting image by the factor that fits the sinogram best, as it does for FDK."""
+    original = model._initial_error_state
+
+    def _initial_error_state(sinogram, init_recon, weights, constant_weights, scale_recon_to_sinogram, **order):
+        return original(sinogram, init_recon, weights, constant_weights, True, **order)
+    model._initial_error_state = _initial_error_state
+
+
+def run(model, sinogram, weights, seed, reference, mask, start=None, only_128=False, scale=False):
+    """Run one variant, and return its record."""
+    default = model.get_params('partition_sequence')
+    if only_128:
+        model.set_params(no_warning=True, partition_sequence=ONLY_128 * (NUM_ITERATIONS // len(ONLY_128) + 1))
+    if scale:
+        scale_the_start(model)        # the recorder removes this change when it ends
+    with StartRecorder(model, reference, mask) as recorder:
+        image = None if start is None else recorder.run_coarse_start(model, sinogram, weights, seed=seed, **start)
+        model.recon(sinogram, weights=weights, init_recon=image, max_iterations=NUM_ITERATIONS,
+                    stop_threshold_change_pct=0, rng=np.random.default_rng(seed), logfile_path=None, print_logs=False)
+    model.set_params(no_warning=True, partition_sequence=default)
+    return recorder.result()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED])
+    parser.add_argument('--source', help='file of a measured scan; see test_scans.load')
+    parser.add_argument('--folder', required=True, help='folder of the reference')
+    parser.add_argument('--results', help='folder of the results (default: the folder of the reference)')
+    parser.add_argument('--variants', nargs='+', choices=VARIANTS, default=MAIN_VARIANTS)
+    parser.add_argument('--seeds', type=int, nargs='+', default=[0])
+    args = parser.parse_args()
+
+    results = args.results or args.folder
+    os.makedirs(results, exist_ok=True)
+    model, sinogram, weights = test_scans.load(args.scan, args.source, args.folder)
+    model.auto_set_regularization_params(sinogram, weights=weights)
+    model.configure_devices(num_devices=1)
+    reference, mask = (np.asarray(array) for array in test_scans.load_reference(args.scan, args.folder))
+    records = []
+    for seed in args.seeds:
+        for name in args.variants:
+            record = run(model, sinogram, weights, seed, reference, mask, **VARIANTS[name])
+            records.append({'variant': name, 'settings': VARIANTS[name], 'seed': seed, **record})
+            errors = [f'{error["total"]:.4f}' for error in record['error_after_each_iteration']]
+            print(f'{name}, seed {seed}: {record["seconds"]:.1f} s, work {record["work"]:.2f}, '
+                  f'GPU {record["gpu_reserved_gib"]:.1f} GiB, errors {" ".join(errors)}', flush=True)
+            # The file is written after each run, so a job that ends early keeps its finished runs.
+            file_name = f'starts_{args.scan}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
+            with open(os.path.join(results, file_name), 'w') as file:
+                json.dump({'environment': measure.environment(), 'scan': args.scan, 'runs': records}, file, indent=1)
+
+
+if __name__ == '__main__':
+    main()
