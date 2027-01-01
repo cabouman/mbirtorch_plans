@@ -82,6 +82,70 @@ fine detail.
 
 ## Results
 
+### Fuel nozzle on one A100 of 40 GB (gilbreth, job 13879023, 2027-01-01, torch 2.14.1, scripts at 2ad116d)
+
+The unit of work is one forward plus one back projection of the full model.  The first five rows are means over seeds 1 and 2
+for the time, and over seeds 0 to 2 for the rest.  The other rows have seed 0 only.
+
+| Variant | Work before the iterations | Work to an error of 0.03 | Error of the start | 2 iterations | 6 | 15 | Smooth part, 15 | Seconds | GPU memory, allocated |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `fdk` | 1.5 | 5.2 | 0.082 | 0.0609 | 0.0221 | 0.0281 | 0.0256 | 297 | 23.8 GiB |
+| `fdk_from_16` | 1.5 | 4.6 | 0.082 | 0.0450 | 0.0228 | 0.0285 | 0.0259 | 298 | 22.3 GiB |
+| `fdk_128` | 1.5 | 7.2 | 0.082 | 0.0786 | 0.0285 | 0.0288 | 0.0261 | 308 | 22.3 GiB |
+| `coarse2` | 3.1 | 6.4 | 0.033 | 0.0321 | 0.0286 | 0.0283 | 0.0257 | 357 | 23.8 GiB |
+| `coarse2_128` | 3.1 | 4.1 | 0.033 | 0.0291 | 0.0284 | 0.0278 | 0.0252 | 386 | 22.3 GiB |
+| `coarse2_128_scaled` | 3.1 | 4.1 | 0.033 | 0.0291 | 0.0284 | 0.0278 | 0.0252 | 428 | 22.5 GiB |
+| `coarse2_detail_128` | 3.6 | 5.0 | 0.040 | 0.0291 | 0.0284 | 0.0278 | 0.0252 | 386 | 22.3 GiB |
+| `coarse42_128` | 2.0 | 2.5 | 0.032 | 0.0273 | 0.0268 | 0.0267 | 0.0240 | 385 | 22.3 GiB |
+| `coarse42_detail_128` | 2.5 | 3.4 | 0.038 | 0.0272 | 0.0268 | 0.0267 | 0.0241 | 370 | 22.3 GiB |
+| `coarse4_128` | 1.3 | 3.0 | 0.048 | 0.0286 | 0.0262 | 0.0272 | 0.0244 | 336 | 22.3 GiB |
+
+**Subset counts.**  The schedule that starts with 16 subsets reached an error of 0.03 with 0.6 units less work than today's
+schedule, and it used 1.5 GiB less GPU memory.  Its image after 15 iterations differs from today's image by 0.0011, and two
+seeds of today's recon differ by 0.0007.  With 128 subsets only, the first iteration raised the error from 0.082 to 0.118, and
+the run needed 2.0 units more than today's schedule.  The two schedules without 4 subsets used the same memory, because the
+step that scales the start needs 22.3 GiB.  Leaving out the iteration with 16 subsets therefore saves nothing here.
+
+**Coarse start.**  The coarse starts with 128 subsets reached an error of 0.03 with less work than `fdk`.  The best one,
+`coarse42_128`, needed 2.5 units instead of 5.2.  Its whole run took 88 seconds longer, because the small grids take much
+more time for each unit of work.  This code has not been tuned for speed.
+
+**Slow change of the image.**  After 15 iterations, every variant still differs from the reference by 0.026 to 0.029, and most
+of this difference is smooth.  The FDK starts pass closer to the reference around iteration 6, and then they move away from it.
+The smooth part of the image thus changes slowly, and 15 iterations on the full grid do not finish this change.  A low error
+at one iteration is therefore not a sign of convergence on this scan.
+
+**Scaling and detail.**  Scaling the coarse start changed the error by less than 0.0001.  The detail of FDK helped on the small
+simulated scan, but it did not help here.
+
+**Regularization.**  The table gives the error of the coarse image, compared with the block means of the reference.  The sigma_x
+factor applies to each doubling of the voxel size, so a factor of 0.5 means 0.25 times sigma_x on the grid with a factor of 4.
+
+| Grid factor | sigma_x factor | Lowest error, iteration | Error after 15 iterations | Smooth part, 15 |
+| --- | --- | --- | --- | --- |
+| 2 | 0.125 | 0.0289, 15 | 0.0289 | 0.0179 |
+| 2 | 0.25 | 0.0236, 8 | 0.0248 | 0.0167 |
+| 2 | 0.5 | 0.0214, 5 | 0.0254 | 0.0184 |
+| 2 | 1.0 | 0.0227, 5 | 0.0280 | 0.0201 |
+| 2 | 1.41 | 0.0249, 5 | 0.0294 | 0.0204 |
+| 4 | 0.125 | 0.0680, 5 | 0.0690 | 0.0542 |
+| 4 | 0.25 | 0.0333, 15 | 0.0333 | 0.0167 |
+| 4 | 0.5 | 0.0221, 6 | 0.0233 | 0.0140 |
+| 4 | 1.0 | 0.0281, 6 | 0.0304 | 0.0168 |
+| 4 | 1.41 | 0.0320, 6 | 0.0358 | 0.0175 |
+
+A sigma_x factor of 0.5 is a good choice for both grids.  The coarse starts in the first table used 1.0, so they can improve.
+
+**Memory warning.**  During `coarse42_detail_128`, one request for 4.2 GiB failed once.  The run continued and finished, but its
+time may be affected.
+
+### Follow-up: finish the slow change on the coarse grid (job 2)
+
+The smooth part of the image changes slowly, and a coarse grid can represent it.  One iteration with a factor of 4 needs 1/64 of
+the work of a full iteration.  Job 2 therefore tests whether 100 or more iterations on the coarse grids reach the smooth part
+of the converged image.  If they do, a few iterations on the full grid would give a lower error than today's `recon` after 15
+iterations, with less work.
+
 ### Simulated scan of 128 x 128 x 128 on a CPU (2027-01-01, one seed)
 
 This scan is small, so these results are only a first indication.  The fuel nozzle scan has to confirm them.  The unit of work is
