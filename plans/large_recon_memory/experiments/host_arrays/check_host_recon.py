@@ -3,7 +3,8 @@
     python check_host_recon.py
     python check_host_recon.py --kernel-order
 
-The largest difference between the two images should be a rounding error.  See host_recon.md.
+The largest difference between the two images should be a rounding error.  The variant with two sinograms is an exception,
+because its step size is an estimate.  See host_recon.md.
 """
 import argparse
 import os
@@ -47,13 +48,13 @@ def use_kernel_order(model):
     model._view_batch_bodies = lambda: (forward_stored, back_stored)
 
 
-def recon(model, sinogram, weights, iterations, host, gpu_reads=False):
+def recon(model, sinogram, weights, iterations, host, **prototype_options):
     """Return the image of ``recon``, or of the prototype if ``host`` is True, and its statistics."""
     options = dict(weights=weights, max_iterations=iterations, stop_threshold_change_pct=0, logfile_path=None,
                    print_logs=False, rng=np.random.default_rng(0))
     if not host:
         return model.recon(sinogram, **options)
-    with arrays_in_host_memory(model, gpu_reads=gpu_reads):
+    with arrays_in_host_memory(model, **prototype_options):
         return model.recon(sinogram, **options)
 
 
@@ -86,6 +87,7 @@ def main():
     compare('one device, one batch for each subset', one, expected)
     compare('the devices read the host arrays themselves',
             recon(model, sinogram, weights, args.iterations, True, gpu_reads=True), expected)
+    compare('two sinograms on the devices', recon(model, sinogram, weights, args.iterations, True, two_sinograms=True), expected)
     compare('without weights', run(None, True), run(None, False))
     host_recon.SMALLEST_BATCH = 2 * args.size
     compare('several batches for each subset', run(weights, True), expected)

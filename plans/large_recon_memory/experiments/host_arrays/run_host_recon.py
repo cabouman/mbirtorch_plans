@@ -17,19 +17,38 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import measure
 import test_scans
 from host_recon import arrays_in_host_memory
+import mbirtorch
 from mbirtorch import projectors
 
 LARGE_SINOGRAM = (1601, 2032, 2032)      # the large example of plan.md without padding
 LARGE_RECON = (3048, 3048, 2032)
+METHODS = {                              # options of arrays_in_host_memory; None stands for today's recon
+    'recon': None,
+    'host': {},
+    'gpu_reads': {'gpu_reads': True},
+    'two_sinograms': {'gpu_reads': True, 'two_sinograms': True},
+}
 
 
 def load(name, source, folder):
-    """Return the model, the sinogram, and the weights of a scan of test_scans.py, or of the large example."""
-    if name != 'large':
-        return test_scans.load(name, source, folder)
-    model, sinogram, weights = test_scans.simulated_scan(LARGE_SINOGRAM)
-    model.set_params(no_warning=True, recon_shape=LARGE_RECON)
-    return model, sinogram, weights
+    """Return the model, the sinogram, and the weights of a scan of test_scans.py, or of the large example.
+
+    The scan ``large`` is simulated without padding.  The scan ``padded`` reads the sinogram from the .npy file ``source``,
+    because its phantom is too large for the GPUs.
+    """
+    if name == 'large':
+        model, sinogram, weights = test_scans.simulated_scan(LARGE_SINOGRAM)
+        model.set_params(no_warning=True, recon_shape=LARGE_RECON)
+        return model, sinogram, weights
+    if name == 'padded':
+        sinogram = np.load(source)
+        num_views, _, num_channels = sinogram.shape
+        distance = num_channels / 2 / test_scans.FAN_RATIO      # the geometry is that of test_scans.simulated_scan
+        model = mbirtorch.ConeBeamModel(sinogram.shape, np.linspace(0, 2 * np.pi, num_views, endpoint=False),
+                                        source_detector_dist=distance, source_iso_dist=distance / 2)
+        model.set_params(no_warning=True, verbose=0)
+        return model, sinogram, mbirtorch.gen_weights(sinogram, test_scans.WEIGHT_TYPE)
+    return test_scans.load(name, source, folder)
 
 
 def run(model, sinogram, weights, method, seed, iterations, reference, mask):
@@ -39,20 +58,20 @@ def run(model, sinogram, weights, method, seed, iterations, reference, mask):
             model.recon(sinogram, weights=weights, max_iterations=iterations, stop_threshold_change_pct=0,
                         rng=np.random.default_rng(seed), logfile_path=None, print_logs=False)
         return recorder.result()
-    if method == 'recon':
+    if METHODS[method] is None:
         return recon()
-    with arrays_in_host_memory(model, gpu_reads=method == 'gpu_reads'):
+    with arrays_in_host_memory(model, **METHODS[method]):
         return {**recon(), 'stage_seconds': model.stage_seconds}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED, 'large'])
-    parser.add_argument('--source', help='file or folder of a measured scan; see test_scans.load')
+    parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED, 'large', 'padded'])
+    parser.add_argument('--source', help='file or folder of a measured scan, or the file of the padded scan')
     parser.add_argument('--folder', help='folder of the reference; without it, no error is recorded')
     parser.add_argument('--results', required=True, help='folder of the results')
-    parser.add_argument('--methods', nargs='+', default=['recon', 'host'], choices=['recon', 'host', 'gpu_reads'],
-                        help='today\'s recon; the prototype; the prototype in which the GPUs read the host arrays themselves')
+    parser.add_argument('--methods', nargs='+', default=['recon', 'host'], choices=list(METHODS),
+                        help='see host_recon.md')
     parser.add_argument('--seeds', type=int, nargs='+', default=[0, 1, 2])
     parser.add_argument('--iterations', type=int, default=15)
     parser.add_argument('--num-gpus', type=int, default=1)

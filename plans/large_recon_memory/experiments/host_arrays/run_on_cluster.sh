@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run one job of investigation A on a cluster.  The first argument names the job: copies,
-# one_gpu, four_gpus, or one_large_gpu.
+# one_gpu, four_gpus, one_large_gpu, or padded.
 #
 # ROOT is a folder on the scratch disk that holds
 #   activate.sh       loads the Python environment
@@ -8,6 +8,7 @@
 #   mbirtorch_plans/  a clone of this repository
 # BASELINE is the same kind of folder from the baseline of ../run_baseline.md.  It holds the reference of the small scan.
 # The caller sets both with the option --export of sbatch, and gives the options for the account, the GPUs, and the time.
+PADDED=/scratch/gilbreth/buzzard/cone_slab/sweep_a100/data/sino.npy     # the padded example, simulated in December 2026
 NOZZLE=/depot/bouman/data/ORNL/pymbir/hfn_scan/TCR_Single_Channeled_SRC_M_2019-03-18_13-08-09.hdf5
 NOZZLE_FOLDER=/depot/bouman/users/buzzard/large_recon_memory/fuel_nozzle_references
 SCRIPTS=$ROOT/mbirtorch_plans/plans/large_recon_memory/experiments/host_arrays
@@ -60,5 +61,12 @@ case $1 in
     step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" \
       --seeds 0 1 --methods $METHODS
     step half run_host_recon.py half --results "$RESULTS" --seeds 0 --iterations 6 --methods $METHODS;;
+  padded)
+    step small run_host_recon.py small --folder "$BASELINE/results/small" --results "$RESULTS" --num-gpus 4 --seeds 0 1 \
+      --methods recon two_sinograms
+    step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" \
+      --num-gpus 4 --seeds 0 1 --methods two_sinograms
+    step padded run_host_recon.py padded --source "$PADDED" --results "$RESULTS" --num-gpus 4 --seeds 0 --iterations 5 \
+      --methods two_sinograms;;
 esac
 echo "all steps ended $(date)"

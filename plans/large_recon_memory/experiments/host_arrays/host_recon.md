@@ -11,6 +11,18 @@ Two methods copy the cylinders to the GPUs during the iterations.  With `--metho
 `--methods gpu_reads`, the pages of the two host arrays are locked in memory, and the GPUs read the cylinders themselves.
 `time_row_copies.md` compares the speeds.
 
+**Two sinograms on the GPUs instead of three.**  With `--methods two_sinograms`, the GPUs hold only the error sinogram and the
+weights as whole sinograms.  The third sinogram of the other methods has two uses, and both can do without it:
+
+- The weighted error sinogram is computed for one eighth of the views at a time, just before these views are back projected.
+- The projection of the direction gives the step size, and then it updates the error sinogram.  This variant keeps the
+  projection for one eighth of the views and estimates the step size from them.  For the other views, the GPUs add the
+  projection to the error sinogram directly, already multiplied by the step size.
+
+The step size is then an estimate, so the image is not exactly that of `recon`.  The reconstruction and the error sinogram
+still belong together, because both use the same step size.  The projection work is the same as in `recon`.  On four GPUs, I
+estimate 34 GiB per GPU for the padded example.
+
 The steps before the iterations use the same batches.  FDK filters the sinogram one block of views at a time and keeps the
 filtered sinogram on the GPUs.  It then back projects one batch of pixels at a time.
 
@@ -38,6 +50,17 @@ The table gives the largest difference between two images, divided by the larges
 | `recon` on two devices and on one device | 7e-4 |
 
 The prototype therefore computes the same updates as `recon`.
+
+**The variant with two sinograms.**  The table compares the variant with the prototype for the same seed.  The differences are
+RMS values, divided by the RMS of the image.  The last column gives the RMS error of the estimated quadratic term of the line
+search in the iterations with 128 subsets.
+
+| Scan, iterations | Difference between variant and prototype | Difference between two seeds | Error of the quadratic term |
+| --- | --- | --- | --- |
+| 32 x 32 x 32, 4 iterations | 0.9% | 9.7% | 10% |
+| 64 x 64 x 64, 7 iterations | 0.2% | 3.5% | 4% |
+
+An error of 10% in this term makes the decrease of the loss in one subset about 1% smaller.
 
 The hand-written kernels of a GPU store a sinogram in another order than the CPU.  `check_host_recon.py --kernel-order`
 uses that order on a CPU.  The differences are the same as in the table (at most 5e-7).
