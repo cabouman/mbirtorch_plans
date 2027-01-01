@@ -60,6 +60,79 @@ With float32 storage, the prototype therefore computes the same updates as `reco
 from `recon` is as small as that of the rounding test.  The larger difference of the last variant comes from the coarser
 Hessian, and it shrinks with more iterations (see `rounding.md`).
 
-## Results on a GPU
+## Results on one A100 of 40 GB (gilbreth, job 13883723, 2027-01-01, torch 2.14.1)
 
-The job has not run yet.
+`results/prototype_tables.md` has the numbers for each step and each iteration.
+
+### Fuel nozzle, 15 iterations
+
+The table gives seed 1.  The run of seed 0 also compiled the functions.
+
+| Measurement | `recon` | `int16` | `int16_log8_coarse` | `float32` |
+| --- | --- | --- | --- | --- |
+| GPU memory, allocated | 23.8 GiB | 15.5 GiB | 13.4 GiB | 25.4 GiB |
+| GPU memory, reserved | 35.5 GiB | 20.5 GiB | 16.5 GiB | 30.6 GiB |
+| Host memory | 22.4 GiB | 22.2 GiB | 21.9 GiB | 22.4 GiB |
+| Seconds | 300 | 305 | 320 | 323 |
+| Seconds of an iteration with 128 subsets | 18.9 | 19.5 | 20.4 | 21.0 |
+| Projection work | 16.50 | 16.50 | 16.16 | 16.50 |
+| Error | 0.02814 | 0.02814 | 0.02816 | 0.02814 |
+| Difference from the image of `recon` | 0 | 0.00026 | 0.0010 | 0.0000003 |
+
+- **Time.**  An iteration with 128 subsets takes 3% longer with `int16` and 8% longer with `int16_log8_coarse`.  One
+  iteration of `recon` took 25.0 s instead of 18.9 s, so the total time of `recon` in this run is about 6 s too long.
+- **The conversions cost no time.**  The loop of the prototype is faster with 16-bit storage than with float32 storage.
+  A likely reason is that the GPU reads half as many bytes.
+- **The 8-bit weights cost time.**  The step with the forward projection and the line search takes 10.8 s instead of 9.9 s.
+  A table with 256 entries could replace the exponential function.  We have not tested this.
+- **Host memory.**  The baseline in `../run_baseline.md` has 38 GiB for `recon`.  This job used kernels that an earlier job had
+  compiled.  We think that the difference comes from the compilation, but we did not test it.
+
+### Half-size scan, 6 iterations, seed 0
+
+Today's `recon` needs 53.6 GiB for this scan and does not fit on this GPU.
+
+| Measurement | `int16` | `int16_log8_coarse` | `int16`, blocks of 0.25 GiB |
+| --- | --- | --- | --- |
+| GPU memory, allocated | 31.6 GiB | 23.9 GiB | 30.4 GiB |
+| The same, iterations with 128 subsets | 29.0 GiB | 22.4 GiB | 26.7 GiB |
+| GPU memory, reserved | 37.6 GiB | 31.7 GiB | 36.7 GiB |
+| Host memory | 27.4 GiB | 28.6 GiB | 29.0 GiB |
+| Seconds of an iteration with 128 subsets | 45.9 | 45.4 | 50.8 |
+
+- **Size of the blocks of views.**  A block holds at most 1 GiB in float32.  Blocks of 0.25 GiB save 2.3 GiB in the iterations
+  with 128 subsets, and they make these iterations 11% slower.  With blocks of 4 GiB, the GPU ran out of memory.
+- **Largest step.**  The peak is in the iteration with 4 subsets, where the two arrays with the cylinders of the subset need
+  2.6 GiB each.
+
+### Small scan
+
+An iteration takes 0.60 s with `int16` and 0.69 s with `int16_log8_coarse`, and it takes 0.40 s with `recon`.  The prototype calls more
+GPU functions for each subset, and this cost is visible only for small arrays.
+
+### Check on the GPU
+
+On a scan of 100 x 100 x 100 with 7 iterations, `float32` differs from `recon` by 0.0000009, and `int16` differs by 0.00008.  The compiled
+functions of `int16` give exactly the values of the functions that are not compiled.  Those of `log8` do not, and the job did
+not print the size of the difference.  The image of `int16_log8_coarse` differs from the rounding test by 0.0003, so the effect is
+small.  The script now prints the size.
+
+## Estimate for four GPUs of 40 GB
+
+The measured peaks on one GPU follow a simple rule.  In the iterations, the peak is the larger of two sums:
+
+- the stored arrays, one array with the cylinders of a subset in float32, and 4.5 GiB for the temporary arrays of the projection;
+- the stored arrays, two arrays with the cylinders of a subset, and about 2 GiB for the temporary arrays of the prior.
+
+The rule gives the peaks of the half-size scan within 1 GiB.  The table applies it to the two large examples.  It gives GiB for each
+of four GPUs, without a safety margin.  A 40 GB GPU has about 38 GiB for these arrays.
+
+| Example | Subsets | `recon` | `int16` | `int16_log8_coarse` |
+| --- | --- | --- | --- | --- |
+| Not padded | 4 | 73 | 37 | 27 |
+| | 128 | 65 | 33 | 23 |
+| Padded | 4 | 119 | 61 | 46 |
+| | 128 | 114 | 54 | 38 |
+
+These values replace those of `rounding.md` for 4 subsets, because the prototype needs fewer temporary arrays.  The prototype
+does not run on several GPUs yet, so the table does not include the copies between GPUs.
