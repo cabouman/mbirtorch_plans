@@ -3,7 +3,7 @@
 Status: ACTIVE
 Updated: 2027-01-01
 Code: none yet; the memory estimates use mbirtorch prerelease 2cce2e0
-Next step: The three investigations of Section 6 run, and the baseline jobs of step 1 finish.
+Next step: The three investigations of Section 6 run.  Then Greg reviews their findings pages.
 
 ## Summary
 
@@ -327,7 +327,8 @@ host memory and of the time, and `recon` would choose the fastest method that fi
 
 ## 8. Order of work
 
-1. Write one measurement script for the five measurements, and run `recon` with three seeds on the test scans.
+1. Write one measurement script for the five measurements, and run `recon` with three seeds on the test scans.  This step is
+   done, and `experiments/run_baseline.md` has the results.
 2. Run investigations A, B, and C in parallel.  Greg reviews each findings page.
 3. Write the model of time and memory, and choose the combinations.
 4. Run the best one or two combinations on the full-size scan.
