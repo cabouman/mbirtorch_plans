@@ -136,15 +136,16 @@ def scale_the_start(model):
 
 
 def run(model, sinogram, weights, seed, reference, mask, start=None, schedule='default', scale=False):
-    """Run one variant, and return its record."""
+    """Run one variant, and return its record and its image."""
     model.set_params(no_warning=True, partition_sequence=partition_sequence(schedule, NUM_ITERATIONS))
     if scale:
         scale_the_start(model)        # the recorder removes this change when it ends
     with StartRecorder(model, reference, mask) as recorder:
         image = None if start is None else recorder.run_coarse_start(model, sinogram, weights, seed=seed, **start)
-        model.recon(sinogram, weights=weights, init_recon=image, max_iterations=NUM_ITERATIONS,
-                    stop_threshold_change_pct=0, rng=np.random.default_rng(seed), logfile_path=None, print_logs=False)
-    return recorder.result()
+        image, _ = model.recon(sinogram, weights=weights, init_recon=image, max_iterations=NUM_ITERATIONS,
+                               stop_threshold_change_pct=0, rng=np.random.default_rng(seed), logfile_path=None,
+                               print_logs=False)
+    return recorder.result(), image
 
 
 def main():
@@ -164,13 +165,18 @@ def main():
     model.configure_devices(num_devices=1)
     reference, mask = (np.asarray(array) for array in test_scans.load_reference(args.scan, args.folder))
     records = []
+    first_image = None             # the image of the first run, which is that of today's recon with the default variants
     for seed in args.seeds:
         for name in args.variants:
-            record = run(model, sinogram, weights, seed, reference, mask, **VARIANTS[name])
-            records.append({'variant': name, 'settings': VARIANTS[name], 'seed': seed, **record})
+            record, image = run(model, sinogram, weights, seed, reference, mask, **VARIANTS[name])
+            first_image = image if first_image is None else first_image
+            difference = error_parts(torch.from_numpy(image), first_image, mask)
+            records.append({'variant': name, 'settings': VARIANTS[name], 'seed': seed, **record,
+                            'difference_from_first_run': difference})
             errors = [f'{error["total"]:.4f}' for error in record['error_after_each_iteration']]
             print(f'{name}, seed {seed}: {record["seconds"]:.1f} s, work {record["work"]:.2f}, '
-                  f'GPU {record["gpu_reserved_gib"]:.1f} GiB, errors {" ".join(errors)}', flush=True)
+                  f'GPU {record["gpu_allocated_gib"]:.1f} GiB, difference from the first run {difference["total"]:.4f}, '
+                  f'errors {" ".join(errors)}', flush=True)
             # The file is written after each run, so a job that ends early keeps its finished runs.
             file_name = f'starts_{args.scan}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
             with open(os.path.join(results, file_name), 'w') as file:

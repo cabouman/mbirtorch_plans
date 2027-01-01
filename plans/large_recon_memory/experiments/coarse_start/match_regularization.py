@@ -43,7 +43,7 @@ def main():
         inside = coarse_recon.average_blocks(mask.astype(np.float32), factor, shape, device) >= MASK_LEVEL
         for sigma_x_factor in args.sigma_x_factors:
             coarse = coarse_recon.coarse_model(model, factor, sigma_x_factor ** np.log2(factor))
-            record = run_starts.run(coarse, *data, 0, means, inside)
+            record, _ = run_starts.run(coarse, *data, 0, means, inside)
             records.append({'factor': factor, 'sigma_x_factor': sigma_x_factor, **record})
             errors = [f'{error["total"]:.4f}' for error in record['error_after_each_iteration']]
             print(f'factor {factor}, sigma_x factor {sigma_x_factor}: {record["seconds"]:.1f} s, errors {" ".join(errors)}',

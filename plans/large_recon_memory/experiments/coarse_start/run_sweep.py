@@ -100,7 +100,7 @@ def main():
             records.append({'slabs': num_slabs, 'start': name, 'schedule': args.schedule, 'seed': SEED, **record})
             errors = [f'{error["total"]:.4f}' for error in record['error_after_each_iteration']]
             print(f'{num_slabs} slabs, {name}: {record["seconds"]:.1f} s, work {record["work"]:.2f}, '
-                  f'GPU {record["gpu_reserved_gib"]:.1f} GiB, errors {" ".join(errors)}', flush=True)
+                  f'GPU {record["gpu_allocated_gib"]:.1f} GiB, errors {" ".join(errors)}', flush=True)
             name = f'sweep_{args.scan}_{args.schedule}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
             with open(os.path.join(results, name), 'w') as file:
                 json.dump({'environment': measure.environment(), 'scan': args.scan, 'runs': records}, file, indent=1)

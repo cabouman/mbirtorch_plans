@@ -33,6 +33,6 @@ step versions -c "import torch, triton, mbirtorch; print(torch.__version__, trit
 # main variants.
 step four_starts run_starts.py $SCAN --results "$RESULTS/four_starts" --seeds 0 1 2
 step other_starts run_starts.py $SCAN --results "$RESULTS/other_starts" --variants \
-  coarse2_128_scaled coarse2_detail_128 coarse42_128 coarse42_detail_128 coarse4_128
+  fdk coarse2_128_scaled coarse2_detail_128 coarse42_128 coarse42_detail_128 coarse4_128
 step regularization match_regularization.py $SCAN --results "$RESULTS"
 echo "all steps ended $(date)"
