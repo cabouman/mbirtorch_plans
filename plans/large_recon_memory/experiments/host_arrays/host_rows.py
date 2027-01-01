@@ -82,15 +82,26 @@ class RowCopier:
             torch.index_select(source, 0, rows[piece], out=buffer)
             self._copy(target[piece], buffer, k)
 
-    def download(self, source, target):
-        """Copy the array ``source`` from the device to the contiguous host array ``target``."""
+    def wait_for(self, event):
+        """Make later copies wait for an event of the device, such as the end of the kernel that writes the source."""
+        if event is not None:
+            self.stream.wait_event(event)
+
+    def download(self, source, target, rows=None):
+        """Copy the array ``source`` from the device to the host array ``target``.
+
+        If ``rows`` is given, row k of ``source`` goes to the row ``rows[k]`` of ``target``.  Otherwise it goes to row k.
+        """
         waiting = []
 
         def finish():
             piece, buffer, k = waiting.pop(0)
             if self.copied[k] is not None:
                 self.copied[k].synchronize()
-            target[piece] = buffer
+            if rows is None:
+                target[piece] = buffer
+            else:
+                target.index_copy_(0, rows[piece], buffer)
 
         for piece, buffer, k in self._pieces(source.shape[0], source.shape[1]):
             if len(waiting) == 2:
@@ -105,3 +116,17 @@ class RowCopier:
         # index_add_ uses one thread, so each thread of the pool gets its own rows.
         list(self.pool.map(lambda piece: target.index_add_(0, rows[piece], values[piece], alpha=scale),
                            split(len(rows), self.num_threads)))
+
+    def scale_rows(self, target, rows, factor):
+        """Multiply the rows ``rows`` of the host array ``target`` by a number."""
+        for start in range(0, len(rows), self.staging_rows):
+            piece = rows[start:start + self.staging_rows]
+            target.index_copy_(0, piece, target.index_select(0, piece).mul_(factor))
+
+    def sum_of_magnitudes(self, source, rows):
+        """Return the sum of |x| over the rows ``rows`` of a host array."""
+        total = 0.0
+        for start in range(0, len(rows), self.staging_rows):
+            values = source.index_select(0, rows[start:start + self.staging_rows]).abs_()
+            total += float(torch.sum(torch.sum(values, dim=1).double()))
+        return total

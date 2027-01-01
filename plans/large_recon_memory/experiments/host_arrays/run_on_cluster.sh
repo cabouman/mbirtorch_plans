@@ -1,11 +1,15 @@
 #!/bin/bash
-# Run one job of investigation A on a cluster.  The first argument names the job: copies.
+# Run one job of investigation A on a cluster.  The first argument names the job: copies,
+# one_gpu, four_gpus, or one_large_gpu.
 #
 # ROOT is a folder on the scratch disk that holds
 #   activate.sh       loads the Python environment
 #   mbirtorch/        a clone of mbirtorch at the commit to measure
 #   mbirtorch_plans/  a clone of this repository
-# The caller sets ROOT with the option --export of sbatch, and gives the options for the account, the GPUs, and the time.
+# BASELINE is the same kind of folder from the baseline of ../run_baseline.md.  It holds the reference of the small scan.
+# The caller sets both with the option --export of sbatch, and gives the options for the account, the GPUs, and the time.
+NOZZLE=/depot/bouman/data/ORNL/pymbir/hfn_scan/TCR_Single_Channeled_SRC_M_2019-03-18_13-08-09.hdf5
+NOZZLE_FOLDER=/depot/bouman/users/buzzard/large_recon_memory/fuel_nozzle_references
 SCRIPTS=$ROOT/mbirtorch_plans/plans/large_recon_memory/experiments/host_arrays
 RESULTS=$ROOT/results
 LOGS=$ROOT/logs/$SLURM_JOB_ID
@@ -20,7 +24,7 @@ step() {
   local name=$1; shift
   echo "$name starts $(date)"
   if python "$@" > "$LOGS/$name.log" 2>&1; then echo "$name done $(date)"; else echo "$name FAILED $(date)"; fi
-  tail -n 25 "$LOGS/$name.log"
+  tail -n 60 "$LOGS/$name.log"
 }
 
 hostname; nvidia-smi --query-gpu=name,memory.total,driver_version,pcie.link.gen.max,pcie.link.width.max --format=csv
@@ -35,5 +39,21 @@ case $1 in
         step "copies_$gpus" time_row_copies.py --gpus "$gpus" --folder "$RESULTS"
       fi
     done;;
+  one_gpu)
+    step small run_host_recon.py small --folder "$BASELINE/results/small" --results "$RESULTS"
+    step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS"
+    step half run_host_recon.py half --methods host --seeds 0 --iterations 6 --results "$RESULTS"
+    PYTORCH_ALLOC_CONF=expandable_segments:True step half_expandable \
+      run_host_recon.py half --methods host --seeds 0 --iterations 6 --results "$RESULTS/expandable";;
+  four_gpus)
+    step small run_host_recon.py small --folder "$BASELINE/results/small" --results "$RESULTS" --num-gpus 4 --seeds 0
+    step half run_host_recon.py half --results "$RESULTS" --num-gpus 4 --seeds 0 1
+    step large run_host_recon.py large --methods host --seeds 0 --iterations 5 --results "$RESULTS" --num-gpus 4
+    step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" \
+      --num-gpus 4 --seeds 0 1;;
+  one_large_gpu)
+    step small run_host_recon.py small --results "$RESULTS" --seeds 0
+    step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" --seeds 0 1
+    step half run_host_recon.py half --results "$RESULTS" --seeds 0 --iterations 6;;
 esac
 echo "all steps ended $(date)"
