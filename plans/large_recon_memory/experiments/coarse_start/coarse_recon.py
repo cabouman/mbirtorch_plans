@@ -90,12 +90,11 @@ def interpolate_volume(volume, new_shape, ratio, interpolation='linear', device=
     """
     axes = [_neighbors(new, old, ratio, interpolation, device) for new, old in zip(new_shape, volume.shape)]
     (row_a, row_b, row_w), (col_a, col_b, col_w), (slice_a, slice_b, slice_w) = axes
-    source = torch.as_tensor(np.asarray(volume))
     result = np.empty(new_shape, dtype=np.float32)
     for row in range(0, new_shape[0], ROWS_PER_BATCH):
         rows = slice(row, row + ROWS_PER_BATCH)
         lowest = int(row_a[rows].min())
-        block = source[lowest:int(row_b[rows].max()) + 1].to(device)
+        block = torch.from_numpy(np.array(volume[lowest:int(row_b[rows].max()) + 1])).to(device)
         part = torch.lerp(block[row_a[rows] - lowest], block[row_b[rows] - lowest], row_w[rows, None, None])
         part = torch.lerp(part[:, col_a], part[:, col_b], col_w[None, :, None])
         part = torch.lerp(part[:, :, slice_a], part[:, :, slice_b], slice_w[None, None, :])
@@ -112,14 +111,13 @@ def average_blocks(volume, factor, new_shape, device='cpu'):
     if any(number % 2 for number in missing):
         raise ValueError(f'The blocks do not line up: the shapes are {volume.shape} and {new_shape}, the factor is {factor}.')
     before = [number // 2 for number in missing]
-    source = torch.as_tensor(np.asarray(volume))
     result = np.empty(new_shape, dtype=np.float32)
     for row in range(new_shape[0]):
         block = torch.zeros((factor, factor * new_shape[1], factor * new_shape[2]), device=device)
         first = factor * row - before[0]
         rows = range(max(first, 0), min(first + factor, volume.shape[0]))
         block[rows.start - first:rows.stop - first, before[1]:before[1] + volume.shape[1],
-              before[2]:before[2] + volume.shape[2]] = source[rows.start:rows.stop].to(device)
+              before[2]:before[2] + volume.shape[2]] = torch.from_numpy(np.array(volume[rows.start:rows.stop])).to(device)
         result[row] = torch.nn.functional.avg_pool3d(block[None, None], factor)[0, 0, 0].cpu().numpy()
     return result
 

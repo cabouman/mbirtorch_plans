@@ -56,7 +56,8 @@ fine detail.
   for a factor of 2 and 1.3% for a factor of 4, with and without detector offsets.  For detector sizes that the factor does
   not divide, it was 0.8% and 1.6%.
 - The total error equals the error of `measure.relative_error`.
-- The recorded work of a coarse start with a factor of 2 is 1/8 of the work of the same run on the full grid.
+- The recorded work of a coarse start includes every coarse grid.  On a scan of 48 x 48 x 48, a factor of 2 needed 2.4 units
+  instead of 1/8 of 17, because voxels that fill up the subsets to equal size count more on a small grid.
 
 ## Results
 
