@@ -187,7 +187,7 @@ On gilbreth, the group can run four GPUs at normal priority.  Gilbreth is closed
 
 | Scan | Sinogram | Purpose |
 | --- | --- | --- |
-| Simulated, small | 256 x 256 x 256 | Correctness and rounding, without a GPU |
+| Simulated, small | 128 x 128 x 128 | Correctness and rounding, without a GPU |
 | Fuel nozzle (public, ORNL) | 1050 x 1024 x 1024 | Error and work.  It fits on one GPU, and converged reconstructions exist. |
 | Simulated, half size | 801 x 1524 x 1524 | Memory.  One GPU limited to 19 GiB has the same shortage as four GPUs of 40 GB have for the full example. |
 | ORNL comparison scan (not public) | 2132 x 1456 x 1840 | Time on four GPUs, for a large scan that fits today |

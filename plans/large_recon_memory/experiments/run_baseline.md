@@ -1,0 +1,30 @@
+# Baseline: today's `recon` on the test scans
+
+These scripts measure today's `recon` with three random seeds.  The investigations use the same measurements, so their
+results can be compared with this baseline.
+
+- `measure.py` records the time, the memory, the projection work, and the error.  It works with any method that calls the
+  projectors of an mbirtorch model.
+- `test_scans.py` makes the simulated test scans.
+- `run_baseline.py` makes the converged reference of a scan and runs `recon`.
+
+```
+python run_baseline.py small --make-reference 400 --folder out
+python run_baseline.py small --seeds 0 1 2 --folder out
+```
+
+**Steps.**  Each step of `recon` has its own time, work, and peak memory: the direct reconstruction, the scaling with the error
+sinogram, the Hessian, and every iteration.  The first run in a process includes the compilation of the kernels.
+
+**Error.**  The reference is the mean of two long runs with different seeds.  These runs keep changing the partitions, because
+the default schedule repeats one partition after 103 iterations.  The error is computed in host memory, and its time does
+not count.
+
+**Checks on a CPU (2027-01-01, a scan of 48 x 48 x 48, mbirtorch prerelease 2cce2e0).**  The recorded error equals the error
+computed from the returned image.  The model divided over two devices gives the same errors as one device.  One run of 15
+iterations needs 17.05 units of projection work: 1.5 before the iterations and 15.55 in the iterations.  The excess of 0.55
+comes from voxels that fill up the subsets to equal size, and it is smaller for larger scans.
+
+## Results
+
+No baseline has run yet.
