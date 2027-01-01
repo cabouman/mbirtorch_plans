@@ -58,6 +58,26 @@ The host array had 32 GiB.  The rates are in GB/s for all GPUs together, and eac
 - **The way back stays slow.**  The change of the voxels needs about 9 GB/s for the copy to the host and 21 GB/s for the
   addition.  It is only one seventh of the data.
 
+### One H100 of 80 GB, 14 CPU cores (gautschi, job 21868268, 2027-01-01, torch 2.16.0)
+
+The host array had 32 GiB, with rows of 12,192 bytes.
+
+| Measurement | GB/s |
+| --- | --- |
+| The CPU collects the rows, 1, 4, and 14 threads | 9.1, 32.4, 60.1 |
+| The CPU collects the rows and the GPU copies them | 43.1 |
+| The same with pinned buffers that are spread over the memory, 64 MiB and 4 MiB | 43.0, 7.5 |
+| The GPU reads the scattered rows itself | 49.3 |
+| The GPU writes the scattered rows itself | 49.7 |
+| The GPU copies to the host | 36.7 |
+| The CPU adds rows to the host array | 54.9 |
+
+- **On this computer, both methods are fast.**  The CPU collects the rows almost as fast as the GPU can copy them.
+- **The GPU also writes scattered rows fast,** unlike the A100 (4.9 GB/s).
+- **Small buffers are slow.**  Buffers of 4 MiB reach only one sixth of the rate of 64 MiB.
+
+### Estimate for the large example
+
 **Estimate for one iteration of the unpadded example on four A100.**  The copies take 45 s if the CPU collects the rows, and
 15 s if the GPUs read them.  The projections take about two minutes, if their speed for each voxel and view is that of the
 fuel nozzle.  Most copies can run at the same time as the projections.
