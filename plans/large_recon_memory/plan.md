@@ -208,10 +208,10 @@ with a findings page of at most two pages that reports the five measurements.
 
 **Common rules.**
 
-- **Code.**  All three use mbirtorch prerelease 2cce2e0.  Prototypes stay outside the package, in a subfolder of `experiments/`.
-  They replace methods of a model or copy the loop of `recon`.
-- **Measurements.**  All three use `experiments/measure.py` and `experiments/test_scans.py` without changes.  A change that one
-  investigation needs is made once, in the shared file, so that the results stay comparable.
+- **Code.**  All three use mbirtorch prerelease 2cce2e0.  Prototypes stay outside the package, in a subfolder of
+  `experiments/`.  They replace methods of a model or copy the loop of `recon`.
+- **Measurements.**  All three use `experiments/measure.py` and `experiments/test_scans.py` without changes.
+  A change that one investigation needs is made once, in the shared file, so that the results stay comparable.
 - **Order.**  Each investigation starts with its first measurement, on the smallest scan that can answer the question.  It
   reports the result to Greg before it builds more.
 - **Cluster jobs.**  The group has four GPUs on gilbreth and three on gautschi at normal priority, and the three
