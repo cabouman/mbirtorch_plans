@@ -1,0 +1,253 @@
+# Large reconstructions in limited memory
+
+Status: PROPOSED
+Updated: 2027-01-01
+Code: none yet; the memory estimates use mbirtorch prerelease 2cce2e0
+Next step: Greg reviews this plan, and then the three investigations of Section 5 start.
+
+## Summary
+
+**We want `recon` to handle scans that do not fit on the GPUs today, with about the same number of operations as
+today.**  The slab sweep reconstructs such a scan one horizontal slab at a time.  It works, but thin slabs need more
+iterations.  This plan compares it with three other ideas before we commit to one:
+
+1. Keep the large arrays in host memory and copy parts of them to the GPUs.
+2. Store the large arrays in 16 bits.
+3. Start from a coarse reconstruction, and skip the subset counts that need the most memory.
+
+Each idea gets its own investigation, and each investigation uses the same test scans and the same five measurements.
+Then we combine the best ideas.  The result may be two or three methods rather than one, because GPU memory, host memory,
+and time trade against each other.
+
+Only one requirement is fixed: **scans that fit today must take the same time and the same memory as today.**  All other
+numbers in this plan are targets.
+
+## 1. What limits a large reconstruction today
+
+The example is the scan that ORNL reconstructed with LEAP on four A100 GPUs of 40 GB.  The measured sinogram has 1601
+views of 2032 x 2032 pixels.  ORNL padded it to 1601 x 3048 x 3048 and reconstructed 3048 x 3048 x 3048 voxels.
+
+`recon` keeps four large arrays on the GPUs during all iterations: the error sinogram, the weights, the reconstruction,
+and the diagonal of the Hessian.  Each step also needs temporary arrays.  The table gives the package's memory estimate
+for each of the four GPUs, without its safety margin of 15%.  A 40 GB GPU has about 38 GiB for these arrays.
+
+| GiB per GPU, four GPUs | Padded | Not padded (3048 x 3048 x 2032 voxels) |
+| --- | --- | --- |
+| The four arrays | 80 | 47 |
+| Largest step before the iterations | 108 | 62 |
+| Largest step of the iterations | 119 | 73 |
+| The same with 128 subsets only | 114 | 65 |
+
+Three facts follow from the table:
+
+- The four arrays alone do not fit, so at least one of them must become smaller or leave the GPUs.
+- The steps before the iterations do not fit either.  A method must also change these steps.
+- Skipping the small subset counts lowers the largest step by only 4% to 11%.  On one GPU, the value is 13% to 15%.
+
+`experiments/estimate_phase_memory.md` describes the calculation.
+
+## 2. What success means
+
+### Measurements
+
+Each method is measured by five numbers:
+
+| Measurement | Definition |
+| --- | --- |
+| GPU memory | Largest memory that torch reserves on any GPU |
+| Host memory | Largest memory of the process that is not a cached file |
+| Time | From the sinogram to the finished reconstruction, including reading and writing |
+| Projection work | Voxels times views in all forward and back projections, divided by the same number for one iteration of `recon` |
+| Error | RMS difference from a converged reconstruction inside the object, divided by the RMS of that reconstruction |
+
+Projection work counts a coarse reconstruction and the overlap of slabs by their true size.  Error is recorded after every
+iteration, so we compare curves and not single values.
+
+### Rule for dropping a method
+
+We drop a method only if another method is at least as good in all five measurements.  A difference counts only if it is
+larger than the run-to-run variability below.  Each remaining method adds code that we must maintain, so we expect to
+keep two or three.
+
+### Run-to-run variability
+
+- **Error.**  `recon` runs with three random seeds on each test scan.  The spread of these runs is the tolerance.  On the
+  fuel nozzle scan, three seeds agreed within 0.001 at an error of about 0.03.
+- **Time.**  The two methods alternate in one job on one node.  Nodes cannot be compared with each other: one node of
+  gautschi took 1.8 to 2.7 times as long as the others for the same work.
+- **Memory.**  In repeated nightly runs, the peaks differ by at most 0.4%, so one run is enough.
+
+### Fixed requirement
+
+For a scan that fits today, the peak memory stays within 1%, and the time stays within the spread of alternating runs of
+the old and the new code.  The simplest way to meet this requirement is to leave the present code path unchanged for
+these scans.  The nightly run checks it afterwards.
+
+### Targets
+
+These targets describe a good result.  A method that misses one target can still be useful if it is much better in
+another measurement.
+
+| Measurement | Target |
+| --- | --- |
+| Error | The error that `recon` reaches in 15 iterations, within the tolerance |
+| Projection work | At most 1.25 times the work of `recon` to reach that error |
+| Time | At most 1.5 times the GPU-hours of `recon`, on a scan that fits today |
+| GPU memory | The padded example on four GPUs of 40 GB |
+| Host memory | The padded example in 500 GiB |
+| Use | No new setting that the user must choose, and no divergence on any test scan |
+
+## 3. Computers
+
+Nodes with several GPUs come first.
+
+| Case | GPUs | Host memory of one job | Use |
+| --- | --- | --- | --- |
+| gilbreth | 4 x A100, 40 GB | up to 1 TB per node; the limit for one job is being checked | main case |
+| gautschi | 4 x H100, 80 GB | 503 GiB, because each GPU comes with 126 GiB | check of the time on newer GPUs |
+| One GPU | 1 x A100 or H100 | 126 GiB on gautschi | later, with the combinations |
+
+**Host memory.**  In float32, the four arrays of the padded example need 322 GiB, and those of the unpadded example need
+190 GiB.  Both fit in 500 GiB if the temporary copies stay small.  The target is therefore 500 GiB and not the 1 TB that
+ORNL used.
+
+**Disk.**  With 500 GiB, the disk is needed only to read the sinogram and to write the reconstruction in pieces.  With
+126 GiB, the four arrays must be on disk too.  This suits the slab sweep, because a slab is one contiguous block of a
+file.  It does not suit `recon`, because each of its subsets consists of cylinders that are scattered over the whole
+volume.
+
+**Limits of the accounts.**  On gautschi, the group can run three GPUs at normal priority, so a job with four GPUs needs
+the burst queue.  Gilbreth is closed from 8 to 15 January 2027.
+
+## 4. Test scans
+
+| Scan | Sinogram | Purpose |
+| --- | --- | --- |
+| Simulated, small | 256 x 256 x 256 | Correctness and rounding, without a GPU |
+| Fuel nozzle (public, ORNL) | 1050 x 1024 x 1024 | Error and work.  It fits on one GPU, and converged reconstructions exist. |
+| Simulated, half size | 801 x 1524 x 1524 | Memory.  One GPU limited to 19 GiB has the same shortage as four GPUs of 40 GB have for the full example. |
+| ORNL comparison scan (not public) | 2132 x 1456 x 1840 | Time on four GPUs, for a large scan that fits today |
+| Simulated, full size | 1601 x 3048 x 3048 | Final test of the best one or two combinations |
+
+- **Half-size scan.**  It lets most memory tests run on one GPU.  It does not test the exchange of data between GPUs.
+- **Full-size scan.**  It exists on gilbreth from the slab sweep test of December 2026 (173 GB with the phantom).
+- **Converged reconstructions of the fuel nozzle.**  They are on the scratch disk of gautschi, which deletes files that
+  nobody has used for 60 days.  They were made on 28 November 2026, so we must copy them before the end of January.
+- **Public repository.**  Results of the scan that is not public appear only as tables.
+
+## 5. Three investigations
+
+The investigations run in parallel.  Each one changes one thing and leaves the rest of `recon` as it is.  Each one ends
+with a findings page of at most two pages that reports the five measurements.  Prototypes stay outside the package.
+
+### A. Arrays in host memory
+
+**Question.**  How much time does `recon` lose if the reconstruction and the Hessian are in host memory?
+
+**What we know.**  The order of the updates does not change, so the projection work stays equal to that of `recon`.  The
+sinogram arrays stay on the GPUs, where the padded example then needs 28 GiB per GPU plus the temporary arrays.  A design
+exists as Tier 2 of `plans/device_memory_tiers/plan.md`, but nobody has built or measured it.  Each iteration of the padded
+example moves about 620 GB.  The slab sweep copied 9.4 GB/s to one A100, which gives about one minute per iteration.
+
+**First measurement.**  Collecting scattered cylinders in host memory has never been timed.  All GPUs share this work, so
+it could limit the speed on four GPUs.
+
+**Also in this investigation:**
+- the steps before the iterations;
+- reading the sinogram and writing the reconstruction in pieces;
+- storing only the cylinders inside the region of reconstruction, which makes the reconstruction and the Hessian 21%
+  smaller without any loss.
+
+**Not planned.**  The sinogram arrays could be in host memory too.  Every subset uses all of the sinogram, so each iteration
+would copy it several hundred times at 128 subsets.  We estimate about 40 minutes per iteration for the padded example on
+one GPU.
+
+### B. Storage in 16 bits
+
+**Question.**  Which arrays can be stored in 16 bits without changing the result beyond the tolerance?
+
+**What we know.**  Storage in 16 bits halves the memory and the copying time of an array.  The arrays differ in how
+sensitive they are:
+
+- **Hessian and weights.**  They do not change during the iterations, so rounding errors cannot accumulate.
+- **Error sinogram.**  It is already a small residual.  Its rounding errors can accumulate, and a new forward projection
+  removes them.
+- **Reconstruction.**  Late updates are small compared with the values.  Rounding can therefore remove them.
+
+**First measurement.**  Round one array at a time to 16 bits, but keep the storage in float32.  This needs a few changed
+lines and no new storage code, and it runs on the small scans.
+
+**Formats to compare:** float16; 16-bit integers with one scale for each block; and float16 after a few low-frequency
+Fourier modes of each view or cylinder have been moved to float32.
+
+### C. Coarse start and choice of subsets
+
+**Question.**  Does a coarse reconstruction as the starting image reduce the work, and can it replace the small subset
+counts?
+
+**What we know.**  The default schedule uses 4, 16, and 64 subsets before 128.  The cost of skipping the first three depends
+on the scan:
+
+| Error with 128 subsets only, divided by the error with the default schedule | After 5 iterations | After 15 iterations |
+| --- | --- | --- |
+| Parallel beam, 165 to 1313 views | 1.3 to 2.9 | 1.3 to 3.8 |
+| Cone beam, fuel nozzle, 1050 views | 1.45 | 1.02 |
+| Cone beam, phantom without metal, 225 and 450 views | 0.95 and 0.96 | 0.95 and 0.93 |
+
+For these cone-beam scans, the penalty is gone after 15 iterations.  However, the first iteration with 128 subsets can raise
+the error above that of the starting image.  Multi-resolution notes from July 2026 exist in
+`archive/torch_port/closed/multires_direction.md`, but nobody has run the test that they propose.
+
+**First measurement.**  Compare four starts on the fuel nozzle scan: FDK or a coarse reconstruction, each with the default
+schedule and with 128 subsets only.
+
+**Also in this investigation.**  The slab sweep runs with both starts, because a coarse start may remove the extra iterations
+of thin slabs.
+
+### Methods for comparison
+
+- **`recon` of today** is the reference for work, time, and error.
+- **The slab sweep** (mbirtorch branch `claude/stream-to-disk`) is exact.  In small tests, slabs thinner than about the rise
+  of a ray through the object needed 2.5 to 5 times as many iterations.
+- **`recon_split_sino`** is already in the package and needs about half the memory.  It is approximate, and it does not fit
+  the example.
+
+## 6. Combinations
+
+The sizes of the four arrays show which combinations can fit.  Four GPUs of 40 GB have 152 GiB together.  The iterations
+also need at least one more sinogram in float32, which is 55 GiB for the padded example and 25 GiB for the unpadded one.
+
+| GiB on all GPUs together | Padded | Not padded |
+| --- | --- | --- |
+| Today | 322 | 190 |
+| All four arrays in 16 bits | 161 | 95 |
+| Reconstruction and Hessian in host memory | 111 | 49 |
+| The same, with sinogram arrays in 16 bits | 55 | 25 |
+
+These are sizes of arrays and not measured peaks.  They suggest that the padded example needs investigations A and B
+together.
+
+After the three investigations, we write a short model of time and memory for each combination.  We then run the best one or
+two on the full-size scan.  One GPU with 126 GiB of host memory and a disk is a separate case here, and the slab sweep with
+a coarse start is its first candidate.
+
+**Choice in the package.**  `recon` already estimates its memory before it starts.  We would add an estimate of the time,
+and `recon` would choose the fastest method that fits.  Increments 4 to 6 of `plans/device_memory_tiers/plan.md` describe
+this choice.  We propose that they wait for the result of this plan.
+
+## 7. Order of work
+
+1. Write one measurement script for the five measurements, and run `recon` with three seeds on the test scans.
+2. Run investigations A, B, and C in parallel.  Greg reviews each findings page.
+3. Write the model of time and memory, and choose the combinations.
+4. Run the best one or two combinations on the full-size scan.
+5. Decide which methods go into the package, and write the plan for the code.
+
+## 8. Risks
+
+- **Few scans.**  The three investigations measure the error mainly on one scan.  A result that matters for the decision is
+  repeated on the ORNL comparison scan.
+- **Converged reconstructions.**  The error measures the distance to a reconstruction of 360 iterations.  On the fuel
+  nozzle, errors below about 0.03 partly show slow changes of that reference.
+- **Interactions.**  The investigations change one thing at a time.  Two changes can behave differently together, and only
+  the combinations in step 4 test that.
