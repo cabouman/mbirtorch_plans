@@ -1,0 +1,77 @@
+main d9e89332 20261020: 70 tests, 5 below 1, 5 reported, 0 no longer below
+      parallel|forward|1024x1008x992|1             0.91
+      parallel|forward|512x448x384|1               0.96
+      parallel|forward|513x449x385|1               0.82
+      parallel|vcd_nonconst|512x448x384|1          0.98
+      parallel|vcd_nonconst|513x449x385|1          0.89
+main d9e89332 20261102: 70 tests, 5 below 1, 0 reported, 0 no longer below
+main d9e89332 20261117: 70 tests, 5 below 1, 0 reported, 0 no longer below
+main d9e89332 20261125: 70 tests, 5 below 1, 0 reported, 0 no longer below
+main d9e89332 20261202: 70 tests, 5 below 1, 0 reported, 0 no longer below
+main d9e89332 20261218: 70 tests, 5 below 1, 0 reported, 0 no longer below
+main ae82c8f5 20261219: 70 tests, 5 below 1, 0 reported, 0 no longer below
+main ae82c8f5 20261231: 79 tests, 6 below 1, 1 reported, 0 no longer below
+      parallel|forward|2048x1008x992|1             0.93
+prerelease 11ff658e: the comparison did not run: AttributeError: 'ParallelBeamModel' object has no attribute 'memory_check_margin'
+prerelease f27ed09f 20261012: 70 tests, 13 below 1, 13 reported, 0 no longer below
+      cone|forward|1024x1008x992|1                 0.92
+      cone|forward|512x448x384|1                   0.74
+      cone|forward|513x449x385|1                   0.74
+      cone|vcd_nonconst|512x448x384|1              0.99
+      cone|vcd_nonconst|513x449x385|1              0.99
+      multiaxis_parallel|forward|1024x1008x992|1   0.83
+      multiaxis_parallel|forward|512x448x384|1     0.87
+      multiaxis_parallel|forward|513x449x385|1     0.87
+      parallel|forward|1024x1008x992|1             0.82
+      parallel|forward|512x448x384|1               0.72
+      parallel|forward|513x449x385|1               0.62
+      parallel|vcd_nonconst|512x448x384|1          0.95
+      parallel|vcd_nonconst|513x449x385|1          0.87
+prerelease ebb71a1f 20261015: 70 tests, 13 below 1, 0 reported, 0 no longer below
+prerelease 296f7381 20261017: 70 tests, 5 below 1, 0 reported, 8 no longer below
+prerelease d9e89332 20261020: 70 tests, 5 below 1, 0 reported, 0 no longer below
+prerelease 3bad7e11 20261023: 70 tests, 5 below 1, 0 reported, 0 no longer below
+prerelease 0d4ed661 20261026: 70 tests, 5 below 1, 0 reported, 0 no longer below
+prerelease dfd0c2b7 20261118: 70 tests, 5 below 1, 0 reported, 0 no longer below
+prerelease e98075b3 20261128: 70 tests, 5 below 1, 0 reported, 0 no longer below
+prerelease 06c53f20 20261215: 70 tests, 5 below 1, 0 reported, 0 no longer below
+prerelease 2e2a987c 20261218: 70 tests, 5 below 1, 0 reported, 0 no longer below
+prerelease ae82c8f5 20261219: 70 tests, 5 below 1, 0 reported, 0 no longer below
+greg_dev ae82c8f5 20261226: 70 tests, 5 below 1, 5 reported, 0 no longer below
+      parallel|forward|1024x1008x992|1             0.91
+      parallel|forward|512x448x384|1               0.96
+      parallel|forward|513x449x385|1               0.82
+      parallel|vcd_nonconst|512x448x384|1          0.98
+      parallel|vcd_nonconst|513x449x385|1          0.89
+greg_dev 1d845d73 20261226: 70 tests, 5 below 1, 0 reported, 0 no longer below
+greg_dev 5fc0bcbc 20261226: 70 tests, 4 below 1, 0 reported, 1 no longer below
+greg_dev c96c619d 20261227: 70 tests, 4 below 1, 0 reported, 0 no longer below
+greg_dev 687707a2 20261227: 70 tests, 4 below 1, 0 reported, 0 no longer below
+greg_dev 920d5936 20261228: 70 tests, 4 below 1, 0 reported, 0 no longer below
+greg_dev a144ced9 20261229: 70 tests, 4 below 1, 0 reported, 0 no longer below
+
+Inserted errors, last run of greg_dev
+cone back projection: half the memory of each view: 9 estimates change, 7 reported
+      cone|back|1024x1008x992|2                    0.89
+      cone|back|1024x1008x992|4                    0.83
+      cone|back|200x208x160|1                      0.99
+      cone|back|512x448x384|1                      0.80
+      cone|back|512x448x384|2                      0.77
+      cone|back|512x448x384|4                      0.84
+      cone|back|513x449x385|1                      0.80
+cone forward projection: half the memory of each view: 14 estimates change, 5 reported
+      cone|forward|1024x1008x992|1                 0.92
+      cone|forward|1024x1008x992|2                 0.97
+      cone|forward|1024x1008x992|4                 0.96
+      cone|forward|512x448x384|1                   0.81
+      cone|forward|513x449x385|1                   0.82
+forward projection on one GPU: only one batch of pixels (corrected by 6747238): 13 estimates change, 6 reported
+      cone|forward|1024x1008x992|1                 0.92
+      cone|forward|512x448x384|1                   0.74
+      cone|forward|513x449x385|1                   0.74
+      multiaxis_parallel|forward|1024x1008x992|1   0.83
+      multiaxis_parallel|forward|512x448x384|1     0.87
+      multiaxis_parallel|forward|513x449x385|1     0.87
+VCD: 6 instead of 9 arrays for the prior: 0 estimates change, 0 reported
+VCD: 5 instead of 7 arrays for the update direction: 0 estimates change, 0 reported
+VCD: no temporary sinograms of the line search: 0 estimates change, 0 reported

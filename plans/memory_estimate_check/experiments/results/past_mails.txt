@@ -1,0 +1,120 @@
+---- Mail after the run of 20261020 ----
+main: mbirtorch's memory estimate is too low
+
+Tests that used more GPU memory than mbirtorch estimated:
+
+* Parallel beam, forward projection, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 1.14 GiB, used 1.40 GiB (22% more). This exceeds the safety margin.
+
+* Parallel beam, reconstruction, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 2.06 GiB, used 2.31 GiB (12% more).
+
+* Parallel beam, forward projection, sinogram 1024 x 1008 x 992, 1 GPU
+  Estimated 8.63 GiB, used 9.51 GiB (10% more).
+
+* Parallel beam, forward projection, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 1.13 GiB, used 1.18 GiB (5% more).
+
+* Parallel beam, reconstruction, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 2.04 GiB, used 2.10 GiB (3% more).
+
+mbirtorch adds a safety margin of 15% to its estimate.  If a reconstruction needs more than the estimate and this margin, it can start and then run out of GPU memory.
+
+Measured: commit d9e89332 with torch 2.14.1+cu130.
+
+---- Mail after the run of 20261231 ----
+main: mbirtorch's memory estimate is too low
+
+Tests that used more GPU memory than mbirtorch estimated:
+
+* Parallel beam, forward projection, sinogram 2048 x 1008 x 992, 1 GPU
+  Estimated 12.44 GiB, used 13.32 GiB (7% more).
+
+mbirtorch adds a safety margin of 15% to its estimate.  If a reconstruction needs more than the estimate and this margin, it can start and then run out of GPU memory.
+
+Tests that already had this problem in the previous run and are not listed: 5.
+
+Measured: commit ae82c8f5 with torch 2.14.1+cu132.
+
+---- Mail after the run of 20261011 ----
+prerelease: the memory estimate was not checked
+
+The run could not compare mbirtorch's memory estimate with the memory that the tests used.
+All other results of the run are complete.
+The error was: AttributeError: 'ParallelBeamModel' object has no attribute 'memory_check_margin'
+
+Measured: commit 11ff658e with torch 2.14.0+cu130.
+
+---- Mail after the run of 20261012 ----
+prerelease: mbirtorch's memory estimate is too low
+
+Tests that used more GPU memory than mbirtorch estimated:
+
+* Parallel beam, forward projection, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 0.87 GiB, used 1.40 GiB (61% more). This exceeds the safety margin.
+
+* Parallel beam, forward projection, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 0.86 GiB, used 1.18 GiB (38% more). This exceeds the safety margin.
+
+* Cone beam, forward projection, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 0.92 GiB, used 1.24 GiB (35% more). This exceeds the safety margin.
+
+* Cone beam, forward projection, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 0.93 GiB, used 1.25 GiB (34% more). This exceeds the safety margin.
+
+* Parallel beam, forward projection, sinogram 1024 x 1008 x 992, 1 GPU
+  Estimated 7.84 GiB, used 9.51 GiB (21% more). This exceeds the safety margin.
+
+* Multi-axis parallel beam, forward projection, sinogram 1024 x 1008 x 992, 1 GPU
+  Estimated 7.83 GiB, used 9.43 GiB (21% more). This exceeds the safety margin.
+
+* Parallel beam, reconstruction, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 2.00 GiB, used 2.31 GiB (15% more). This exceeds the safety margin.
+
+* Multi-axis parallel beam, forward projection, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 862 MiB, used 987 MiB (15% more).
+
+* Multi-axis parallel beam, forward projection, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 872 MiB, used 997 MiB (14% more).
+
+* Cone beam, forward projection, sinogram 1024 x 1008 x 992, 1 GPU
+  Estimated 7.90 GiB, used 8.59 GiB (9% more).
+
+* Parallel beam, reconstruction, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 1.99 GiB, used 2.10 GiB (5% more).
+
+* Cone beam, reconstruction, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 2.13 GiB, used 2.15 GiB (1% more).
+
+* Cone beam, reconstruction, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 2.15 GiB, used 2.17 GiB (less than 1% more).
+
+mbirtorch adds a safety margin of 15% to its estimate.  If a reconstruction needs more than the estimate and this margin, it can start and then run out of GPU memory.
+
+Measured: commit f27ed09f with torch 2.14.0+cu130.
+
+---- Mail after the run of 20261226 ----
+greg_dev: mbirtorch's memory estimate is too low
+
+Tests that used more GPU memory than mbirtorch estimated:
+
+* Parallel beam, forward projection, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 1.14 GiB, used 1.40 GiB (22% more). This exceeds the safety margin.
+
+* Parallel beam, reconstruction, sinogram 513 x 449 x 385, 1 GPU
+  Estimated 2.06 GiB, used 2.31 GiB (12% more).
+
+* Parallel beam, forward projection, sinogram 1024 x 1008 x 992, 1 GPU
+  Estimated 8.63 GiB, used 9.51 GiB (10% more).
+
+* Parallel beam, forward projection, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 1.13 GiB, used 1.18 GiB (5% more).
+
+* Parallel beam, reconstruction, sinogram 512 x 448 x 384, 1 GPU
+  Estimated 2.04 GiB, used 2.10 GiB (3% more).
+
+mbirtorch adds a safety margin of 15% to its estimate.  If a reconstruction needs more than the estimate and this margin, it can start and then run out of GPU memory.
+
+Measured: commit ae82c8f5 with torch 2.14.1+cu132.
+
+26 runs compared.  Each mail names as many tests as results/past_runs.txt.

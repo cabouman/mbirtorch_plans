@@ -1,0 +1,2 @@
+voxel_row_aspect 2.0: the copy has 2.0, and its projection is 1 times the projection of the model
+voxel_row_aspect 1.0: the copy has 1000.0, and its projection is 1000 times the projection of the model
