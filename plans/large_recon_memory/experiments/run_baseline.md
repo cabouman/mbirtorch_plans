@@ -72,3 +72,5 @@ fuel nozzle and 11.7 s on the small scan.
   those of today's `recon` at the same iteration.
 - **Reserved memory.**  torch reserved 50% more than the arrays needed.  It keeps freed blocks while the GPU has room, and it
   releases them when an allocation would fail.  The allocated memory is therefore the better measure of what a method needs.
+- **Memory estimate.**  For the fuel nozzle, the package estimates 21.6, 22.8, 22.1, and 25.2 GiB for the four steps, without its
+  safety margin.  These values are 2% to 6% above the allocated memory.
