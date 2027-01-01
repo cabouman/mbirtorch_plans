@@ -1,9 +1,9 @@
 # Compare the memory estimate with the nightly measurements
 
 Status: ACTIVE
-Updated: 2026-12-31
+Updated: 2027-01-01
 Code: mbirtorch_metrics main (8cd0b68, pull request 12); no change in mbirtorch
-Next step: Claude checks the results of the first nightly run, which is on 2027-01-01.
+Next step: The review after two months (step 8 in Section 4), about 2027-03-01.
 
 ## Summary
 
@@ -138,7 +138,7 @@ Three more limits are important:
 
 ## 4. Steps
 
-Steps 1 to 6 are done, and steps 7 and 8 follow.
+Steps 1 to 7 are done, and step 8 follows.
 
 1. **Write the comparison.**  It is in `tooling/scaling_tests/performance_tracking.py`.
 2. **Add the mail.**  It is in `tooling/regression/run_regression.sh`.  The exit code of the run does not change.
@@ -150,12 +150,12 @@ Steps 1 to 6 are done, and steps 7 and 8 follow.
    [pull request 12](https://github.com/cabouman/mbirtorch_metrics/pull/12) of `mbirtorch_metrics`.
 6. **Merge the pull request.**  Greg merged it on 2026-12-31.  Gautschi needs no update by hand, because each nightly run first updates its own copy of
    `mbirtorch_metrics`.
-7. **Read the first mails.**  On the first night that measures a branch, we expect 4 to 6 tests of ordinary parallel beam for
-   it.  The nightly run sends one mail for all branches that it measured.  Other tests in the mail need an explanation.
+7. **Check the first nightly run.**  The comparison ran on the GPU computer on 2027-01-01 for all three branches, without an
+   error.  Each run compared 79 of its 131 tests.  The estimate was too low for 6 tests of main and for 4 tests each of
+   prerelease and greg_dev.  All of them are ordinary parallel beam on one GPU, as we expected.  The lowest ratio is 0.84,
+   for the forward projection of the 513 x 449 x 385 test on main.
 8. **Review after two months.**  We count the errors found, the false reports, and the time spent.  If the comparison
    found nothing useful, we remove it.
-
-The finished code has not run on a GPU yet.  Its first run there is the first nightly run after the merge.
 
 **Main risks:**
 
