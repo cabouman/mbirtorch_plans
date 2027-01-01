@@ -170,6 +170,21 @@ a better image, because the error of today's `recon` rises from iteration 6 to 1
 **Weights in 8 bits change the image slightly more than another seed does.**  The difference is 98 and not 68.  It hardly grows
 between iterations 6 and 15.
 
+### Patterns in the images of the fuel nozzle
+
+We compared three central slices of each case with today's image after 15 iterations.  The differences below are D, the case minus
+today's image, for seed 0.
+
+- **`int16_short` for all five arrays:** D has straight bands along the walls and faint steps along the axis.  The largest step is about
+  0.03% of the value of the wall.  The steps are 95 to 96 slices apart.  They do not follow the blocks of 32 voxels, but they fit a grid of
+  32 detector rows projected into the volume.  The blocks of the error sinogram are therefore the probable cause.  A run with only the
+  error sinogram in `int16_short` would test this.
+- **`float16` for all five arrays:** D has the same bands without steps, and they are about 37 times as strong.
+- **The smallest formats:** D is mostly noise and fine streaks.  It has one strong spot of 0.10 at the rotation axis in slice 1088, where
+  today's image has an artifact from +0.54 to -0.47.  The value of the wall is 0.057.  The spot comes from the Hessian at half resolution.  The
+  reference and its mask cover slices 141 to 1012, so the error does not include the spot.
+- **Borders of the blocks of the volume:** no case has larger jumps there than elsewhere in slices 96 to 1055.
+
 On the small scan, the same job gave the results of the CPU tests above.  `results/rounding_tables.md` has both tables.
 
 ## Estimated GPU memory
@@ -198,5 +213,4 @@ time.  The new loop would process the views in batches and write each batch in 1
 - Only the fuel nozzle scan is a measured scan, and each of its cases ran with one seed.
 - No run on a large scan had more than 15 iterations.
 - The test measures neither time nor memory.  `recon_16_bits.md` measures both with real 16-bit storage.
-- RMS values do not show patterns such as visible steps in flat regions.  The job saved three central slices of each image, and nobody
-  has looked at them yet.
+- The check for patterns used three slices of one scan and one seed.

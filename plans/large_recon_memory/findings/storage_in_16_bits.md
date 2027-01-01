@@ -57,7 +57,13 @@ The table gives the RMS difference from today's image on the fuel nozzle after 1
 - **Low frequencies in float32.**  This idea makes float16 better for both arrays.  Integers with a shared scale are simpler, and they
   are accurate enough without it.  The test used eight cosine modes along each axis.
 - **Hessian at half resolution.**  A small scan with metal and 64 views needed 0.7 more iterations.  The fuel nozzle has 1050 views, and
-  there the cost was not measurable.
+  there the cost was not measurable.  Above the slices that the detector measures, the image differs at the rotation axis, where
+  today's image has a strong artifact.
+
+**Patterns in the images.**  We compared three central slices of the fuel nozzle with today's image.  With all arrays in 16 bits, the
+difference consists of faint bands along the walls with small steps.  The largest step is about 0.03% of the value of the wall.  The
+steps probably come from the blocks of 32 detector rows in the error sinogram, but we did not test this.  They do not follow the
+blocks of the volume.
 
 ## Estimate for the two large examples
 
@@ -86,7 +92,8 @@ that rule.  The steps before the iterations need less memory than the iterations
 ## What is not known
 
 - **More iterations.**  The difference of the 16-bit image grew from 0.00003 after 6 iterations to 0.0003 after 15.  We did not run a large
-  scan for longer.  If the growth matters, `recon` can compute the error sinogram again from the image, which costs half an iteration.
+  scan for longer, and the steps along the walls could grow too.  If this matters, `recon` can compute the error sinogram again from the
+  image, which costs half an iteration.
 - **Several GPUs.**  The prototype does not exchange data between GPUs.
 - **Other cases.**  The prototype needs weights, and it does not support positivity or `prox_map`.  The tests used cone beam only.
 - **One measured scan.**  Each rounding case on the fuel nozzle ran with one seed.
