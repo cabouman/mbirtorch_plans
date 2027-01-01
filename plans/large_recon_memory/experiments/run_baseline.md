@@ -120,3 +120,24 @@ seed 0 also compiled the kernels, and it took 384 s.
 - **Triton.**  Triton 3.9 warns that its next version, 3.10, turns off the fusion of multiplications and additions unless
   `TRITON_DEFAULT_FP_FUSION` is set.  mbirtorch does not set it.  Times and rounding can therefore change when an environment
   gets Triton 3.10.
+
+### One H100 of 80 GB (gautschi, job 21867758, 2027-01-01, torch 2.16.0)
+
+The table gives the mean of seeds 1 and 2 after 15 iterations.  The run of seed 0 also compiled the kernels: it took 9.4 s on the
+small scan, 188 s on the fuel nozzle, and 351 s on the half-size scan.
+
+| Scan | Seconds | Seconds per iteration | Projection work | GPU memory, allocated | GPU memory, reserved | Host memory | Error |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Small | 4.5 | 0.30 | 16.53 | 0.1 GiB | 0.1 GiB | 1.2 GiB | 0.0030 |
+| Fuel nozzle | 142 | 8.7 | 16.50 | 23.8 GiB | 35.5 GiB | 38.1 GiB | 0.0281 |
+| Half size | 299 | 18.0 | 16.50 | 53.6 GiB | 67.0 GiB | 60.1 GiB | not measured |
+
+| Step, half-size scan | Seconds | GPU memory, allocated | GPU memory, reserved |
+| --- | --- | --- | --- |
+| FDK | 6.9 | 44.7 GiB | 46.7 GiB |
+| Scaling and error sinogram | 7.2 | 47.6 GiB | 67.0 GiB |
+| Hessian diagonal | 8.8 | 51.1 GiB | 67.0 GiB |
+| One iteration | 18.0 | 53.6 GiB | 67.0 GiB |
+
+- **Error.**  The errors on the small scan and the fuel nozzle are the same as on the A100.
+- **Memory.**  The fuel nozzle needs the same GPU memory as on the A100.
