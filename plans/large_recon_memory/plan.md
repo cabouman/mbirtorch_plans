@@ -3,7 +3,7 @@
 Status: ACTIVE
 Updated: 2027-01-01
 Code: none yet; the memory estimates use mbirtorch prerelease 2cce2e0
-Next step: The three investigations of Section 6 run, and the baseline jobs of step 1 finish.
+Next step: The three investigations of Section 6 run.  One baseline job of step 1, on one H100, still waits for a GPU.
 
 ## Summary
 

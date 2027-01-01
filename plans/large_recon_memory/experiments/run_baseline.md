@@ -98,3 +98,25 @@ half-size scan and 344 s on the fuel nozzle.  The GPU memory is that of the GPU 
   16 times as large.  `recon` would therefore need about 220 s per iteration on these GPUs if the arrays did fit.  This time is
   an extrapolation.
 - **Speed on four GPUs.**  On the fuel nozzle, four GPUs take half the time of one GPU, and not a quarter.
+
+### Four H100 of 80 GB (gautschi, job 21868089, 2027-01-01, torch 2.16.0)
+
+The job reconstructed the ORNL comparison scan.  The table gives the mean of seeds 1 and 2 after 15 iterations.  The run of
+seed 0 also compiled the kernels, and it took 384 s.
+
+| Scan | Seconds | Seconds per iteration | Projection work | GPU memory, allocated | GPU memory, reserved | Host memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| ORNL comparison scan | 267 | 16.3 | 16.50 | 23.3 GiB | 35.3 GiB | 71 GiB |
+
+| Step | Seconds | GPU memory, allocated | GPU memory, reserved |
+| --- | --- | --- | --- |
+| FDK | 4.8 | 22.4 GiB | 23.8 GiB |
+| Scaling and error sinogram | 4.6 | 21.3 GiB | 29.9 GiB |
+| Hessian diagonal | 5.3 | 19.4 GiB | 29.9 GiB |
+| One iteration | 16.3 | 23.3 GiB | 35.3 GiB |
+
+- **Comparison with the A100.**  The jobs on the two clusters use different versions of torch.  Their times therefore do not
+  compare the GPUs alone.
+- **Triton.**  Triton 3.9 warns that its next version, 3.10, turns off the fusion of multiplications and additions unless
+  `TRITON_DEFAULT_FP_FUSION` is set.  mbirtorch does not set it.  Times and rounding can therefore change when an environment
+  gets Triton 3.10.
