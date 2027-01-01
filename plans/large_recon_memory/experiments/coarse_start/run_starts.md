@@ -82,4 +82,67 @@ fine detail.
 
 ## Results
 
-The runs have not finished.
+### Simulated scan of 128 x 128 x 128 on a CPU (2027-01-01, one seed)
+
+This scan is small, so these results are only a first indication.  The fuel nozzle scan has to confirm them.  The unit of work is
+one forward plus one back projection of the full model.  A run of today's `recon` needs 16.5 units.
+
+| Variant | Work before the iterations | Work to an error of 0.03 | to 0.01 | to 0.0035 | Error after 15 iterations |
+| --- | --- | --- | --- | --- | --- |
+| `fdk` | 1.5 | 7.9 | 11.9 | 15.9 | 0.0030 |
+| `fdk_from_16` | 1.5 | 7.2 | 11.3 | 15.3 | 0.0026 |
+| `fdk_128` | 1.5 | 7.1 | 11.4 | 15.5 | 0.0027 |
+| `coarse42_detail_128` | 2.5 | 8.0 | 12.1 | 16.2 | 0.0024 |
+| `coarse2_detail_128` | 3.6 | 9.0 | 13.2 | 17.2 | 0.0024 |
+| `coarse42_128` | 2.0 | 8.9 | 12.9 | 16.9 | 0.0034 |
+| `coarse2_128_scaled` | 3.1 | 9.8 | 13.9 | 17.9 | 0.0033 |
+| `coarse2_128` | 3.1 | 9.9 | 13.9 | 17.9 | 0.0033 |
+| `coarse2` | 3.1 | 10.1 | 14.2 | not reached | 0.0036 |
+| `coarse2_128_nearest` | 3.1 | 10.2 | 14.3 | not reached | 0.0035 |
+| `coarse4_128` | 1.3 | 11.1 | 15.4 | not reached | 0.0079 |
+
+**Subset counts.**  Leaving out the small subset counts did not slow down the convergence on this scan.  `fdk_from_16` and
+`fdk_128` reached each error with 0.4 to 0.8 units less work than today's `recon`.
+
+**Coarse start.**  No coarse start repaid its work.  Each one reached each error with more work than `fdk`.  The coarse starts
+without the detail of FDK have two to three times the error of FDK before the first iteration.
+
+**Best possible coarse start.**  A separate test replaced the coarse reconstruction by the block means of the converged
+reference.  This start had errors of 0.1574, 0.0998, 0.0714, 0.0527, and 0.0394 after 0 to 4 iterations with 128 subsets.
+`fdk_128` had 0.1731, 0.1115, 0.0810, 0.0605, and 0.0460.  A perfect coarse image with a factor of 2 is thus worth about
+0.6 iterations on this scan.  The rest of the error is fine detail, which no coarse grid contains.
+
+**Regularization.**  The table gives the error of the coarse image, compared with the block means of the reference.
+
+| Factor | sigma_x factor | Start (FDK) | 2 iterations | 5 iterations | 15 iterations |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 0.25 | 0.174 | 0.123 | 0.110 | 0.108 |
+| 2 | 1.0 | 0.174 | 0.134 | 0.143 | 0.158 |
+| 2 | 1.12 | 0.174 | 0.134 | 0.146 | 0.162 |
+| 2 | 1.41 | 0.174 | 0.136 | 0.150 | 0.170 |
+| 4 | 1.0 | 0.151 | 0.215 | 0.243 | 0.269 |
+| 4 | 1.41 | 0.151 | 0.218 | 0.248 | 0.279 |
+
+With the sigma_x of the full grid, the error rises after 2 iterations for a factor of 2, and from the start for a factor of 4.
+A value of 0.25 times sigma_x removes the rise for a factor of 2.  The argument above for an unchanged sigma_x is thus not
+sufficient, and the cluster job tests values down to 0.125.  The coarse starts in the first table used the unchanged sigma_x.
+Their coarse images can therefore improve, but the test with the perfect coarse image limits the gain.  One run of
+`coarse2_detail_128` with 0.25 times sigma_x and 4 coarse iterations had an error of 0.0437 after 4 iterations.
+
+### Slab sweep on the same scan
+
+The sweep used 16 slabs of 8 slices, which is 0.6 times the rise of a ray, and the schedule that starts with 16 subsets.  In
+earlier tests, slabs of this thickness needed more iterations than `recon`.  A sweep with one slab first served as a check.  With
+the FDK start, its errors were those of `recon` to 9 decimals.  With the coarse start, they differed by at most 0.0003, because
+the sweep also scales a supplied start.
+
+| Method | Start | Error after 5 iterations | 10 | 15 | 20 | 30 | Smooth part after 15 iterations |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `recon` | FDK | 0.0358 | 0.0094 | 0.0026 | - | - | 0.0004 |
+| Sweep | FDK | 0.0345 | 0.0092 | 0.0036 | 0.0028 | 0.0024 | 0.0015 |
+| Sweep | FDK plus coarse correction, factor 2 | 0.0346 | 0.0088 | 0.0026 | 0.0012 | 0.0008 | 0.0006 |
+
+For the first 10 iterations, the sweep converged as fast as `recon` with both starts.  After that, the sweep that started from FDK
+slowed down, because the smooth part of its error fell slowly.  The coarse start removed most of this smooth part, and the
+sweep then reached the error of `recon` after 15 iterations.  These results indicate that a coarse start can help the slab
+sweep with thin slabs, although it does not help `recon`.  The gain appears only below an error of about 0.5% on this scan.
