@@ -132,9 +132,11 @@ of four GPUs, without a safety margin.  A 40 GB GPU has about 38 GiB for these a
 | Example | Subsets | `recon` | `int16` | `int16_coarse` | `int16_log8_coarse` |
 | --- | --- | --- | --- | --- | --- |
 | Not padded | 4 | 73 | 37 | 29 | 27 |
+| | 16 | 66 | 33 | 25 | 24 |
 | | 128 | 65 | 33 | 25 | 23 |
 | Padded | 4 | 119 | 61 | 50 | 46 |
+| | 16 | 115 | 55 | 43 | 39 |
 | | 128 | 114 | 54 | 42 | 38 |
 
-These values replace those of `rounding.md` for 4 subsets, because the prototype needs fewer temporary arrays.  The prototype
+The values of `recon` for 16 subsets come from investigation C.  These values replace those of `rounding.md` for 4 subsets, because the prototype needs fewer temporary arrays.  The prototype
 does not run on several GPUs yet, so the table does not include the copies between GPUs.

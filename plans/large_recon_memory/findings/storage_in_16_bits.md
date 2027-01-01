@@ -13,8 +13,9 @@ host memory stay the same.
 **The format matters.**  The arrays must hold 16-bit integers, and every 32 neighboring values share one scale.  The
 error sinogram must not be stored in float16, because the error then rises from 0.0281 to 0.0302.
 
-**With 16 bits, the unpadded example should fit on four GPUs of 40 GB.**  This is an estimate, because the prototype runs on one
-GPU only.  The padded example needs more than 16-bit storage.
+**The unpadded example should fit on four GPUs of 40 GB if the Hessian is also stored at half resolution.**  This needs 29 GiB per
+GPU.  With 16-bit storage alone, it needs 37 GiB, and the package's safety margin allows only 33 GiB.  These values are estimates,
+because the prototype runs on one GPU only.  The padded example needs more than these two changes.
 
 ## Measurements
 
@@ -67,15 +68,16 @@ blocks of the volume.
 
 ## Estimate for the two large examples
 
-The table gives GiB for each of four GPUs in the largest step, which is the iteration with 4 subsets.  It has no safety margin.  A
-40 GB GPU has about 38 GiB, or 33 GiB with the margin of 15% that the package uses.
+The table gives GiB for each of four GPUs in the iteration that needs the most memory.  This is the iteration with the fewest subsets.
+Today's schedule starts with 4 subsets, and investigation C also tests a start with 16.  The values have no safety margin.  A 40 GB GPU
+has about 38 GiB, or 33 GiB with the margin of 15% that the package uses.
 
-| Storage | Not padded | Padded |
-| --- | --- | --- |
-| Today | 73 | 119 |
-| All arrays in 16 bits | 37 | 61 |
-| The same, with the Hessian at half resolution | 29 | 50 |
-| The same, with 8-bit weights too | 27 | 46 |
+| Storage | Not padded, 4 subsets | Not padded, 16 subsets | Padded, 4 subsets | Padded, 16 subsets |
+| --- | --- | --- | --- | --- |
+| Today | 73 | 66 | 119 | 115 |
+| All arrays in 16 bits | 37 | 33 | 61 | 55 |
+| The same, with the Hessian at half resolution | 29 | 25 | 50 | 43 |
+| The same, with 8-bit weights too | 27 | 24 | 46 | 39 |
 
 The estimate comes from a rule that gives the measured peaks of the half-size scan within 1 GiB.  The last three rows depend on
 that rule.  The steps before the iterations need less memory than the iterations in the unpadded example.
@@ -84,7 +86,8 @@ that rule.  The steps before the iterations need less memory than the iterations
 
 1. Store the error sinogram, the weights, the reconstruction, and the projection of the update as 16-bit integers with a shared scale
    when a scan does not fit in float32.  Scans that fit today keep the present code.
-2. Store the Hessian at half resolution.  First test this on a scan with metal and many views.
+2. Store the Hessian at half resolution.  The unpadded example needs this to fit with the safety margin.  Before we rely on it, we must
+   test it on a scan with metal and many views.
 3. Keep the weights in 16 bits.  Weights in 8 bits save little, cost about 5% more time, and change the image more than another seed does.
 4. Combine this storage with investigation A for the padded example.  The sinogram arrays alone then need about 22 GiB per GPU in 16 bits.
    Copies between the host and the GPUs also become half as large.
