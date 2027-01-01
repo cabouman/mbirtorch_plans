@@ -5,7 +5,7 @@
 
 The script first checks the formats.  The compiled functions must give the values of the functions that are not compiled.
 The format log8 computes logarithms, which a compiled function can round differently, so small differences are normal there.
-The script then runs four reconstructions with the same random seed.  With float32 storage, the prototype must give the image of
+The script then runs the reconstructions with the same random seed.  With float32 storage, the prototype must give the image of
 ``recon`` up to rounding.  With 16-bit storage, its image must be close to that of the rounding test in rounding.py.
 """
 import argparse
@@ -104,6 +104,7 @@ def main():
     for variant, formats in (
             ('float32', {}),
             ('int16', dict.fromkeys(('error', 'weights', 'projected_update', 'recon', 'hessian'), short)),
+            ('int16_coarse', {**dict.fromkeys(('error', 'weights', 'projected_update', 'recon'), short), 'hessian': 2}),
             ('int16_log8_coarse', {'error': short, 'projected_update': short, 'recon': short,
                                    'weights': rounding.FORMATS['log8'], 'hessian': 2})):
         with recon_16_bits.arrays_in_16_bits(model, variant):

@@ -36,6 +36,8 @@ PIXEL_BATCHES = 16              # the steps before the iterations divide the pix
 VARIANTS = {                    # the format of each array; 'hessian_factor' is the distance between the samples of the Hessian
     'float32': {'error': 'float32', 'weights': 'float32', 'projection': 'float32', 'recon': 'float32', 'hessian': 'float32'},
     'int16': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16'},
+    'int16_coarse': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
+                     'hessian_factor': 2},
     'int16_log8_coarse': {'error': 'int16', 'weights': 'log8', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
                           'hessian_factor': 2},
 }

@@ -121,7 +121,7 @@ exponent, and such values do not need them.  After 150 iterations without metal,
 82 to 59, while `int16` reduces it to 11.  For the error sinogram, they give no gain.  A likely reason is that the error
 sinogram is mostly noise, which has little low-frequency content.  We tested only 8 modes along each axis.
 
-**The weights probably need only 8 bits.**  After 15 iterations, the difference stays far below the variability.  It
+**On these scans, the weights need only 8 bits.**  After 15 iterations, the difference stays far below the variability.  It
 does not decrease with more iterations, because other weights give a slightly different cost function.  After 40
 iterations without metal, it is as large as the variability.
 
@@ -130,6 +130,47 @@ iterations without metal, it is as large as the variability.
 the resolution, it is 0.6 iterations behind without metal.  The loss is smaller for the scan with 128 views.  Its
 difference after 15 iterations is 16 instead of 145.  We expect it to be smaller still with 1000 views, because the
 Hessian is then smoother.
+
+## Results on the fuel nozzle scan (one A100, gilbreth job 13883273, 2027-01-01)
+
+This measured scan has 1050 views of 1024 x 1024 pixels.  Its reference comes from runs of 360 iterations.  Each case ran with
+one seed.  The table gives values in units of 0.00001.
+
+| Case | Change of error, 6 iterations | Change of error, 15 iterations | Difference, 6 iterations | Difference, 15 iterations |
+| --- | --- | --- | --- | --- |
+| Two seeds of today's `recon` | 1 | below 1 | 823 | 68 |
+| All five arrays in `int16_short` | 0 | 0 | 3 | 26 |
+| All five arrays in `float16` | -2 | +210 | 106 | 1098 |
+| `error` in `float16` | -2 | +210 | 103 | 1098 |
+| `error` in `modes_float16` | 0 | +38 | 32 | 457 |
+| `recon` in `float16` | 0 | 0 | 23 | 26 |
+| `recon` in `modes_float16` | 0 | 0 | 5 | 6 |
+| `weights` in `log8` | +2 | +2 | 88 | 98 |
+| `hessian` in `coarse2` | 0 | 0 | 3 | 1 |
+| `hessian` in `coarse4` | 0 | -124 | 221 | 304 |
+| `int16_short`, `weights` in `log8`, `hessian` in `coarse2` | +2 | +2 | 88 | 101 |
+
+**The error sinogram must not be stored in float16.**  After 15 iterations, the difference is 16 times the difference between
+two seeds, and the error rises from 0.0281 to 0.0302.  The stored error sinogram then differs by 2.7% from the sinogram minus
+the projection of the image.  With `int16_short`, it differs by 0.1%.
+
+**We think that float16 loses small updates.**  Late updates change the error sinogram very little.  If a change is smaller
+than half a step of the format, the rounded value stays the same.  Such losses add up, because the image still receives its
+update.  The steps of `int16_short` are 16 times finer for the largest values of a block.  We did not test this
+explanation.
+
+**`int16_short` passes this test, but its difference grows.**  It is 3 after 6 iterations and 26 after 15, and two seeds
+differ by 68.  Runs with many more iterations therefore need a test, or a new computation of the error sinogram from the
+image.  That computation costs as much as half an iteration.
+
+**The Hessian at half resolution costs nothing on this scan.**  The metal scan above is a counterexample, where
+`recon` was 0.7 iterations behind.  At one quarter of the resolution, the image differs by 304.  The lower error does not mean
+a better image, because the error of today's `recon` rises from iteration 6 to 15.
+
+**Weights in 8 bits change the image slightly more than another seed does.**  The difference is 98 and not 68.  It hardly grows
+between iterations 6 and 15.
+
+On the small scan, the same job gave the results of the CPU tests above.  `results/rounding_tables.md` has both tables.
 
 ## Estimated GPU memory
 
@@ -146,17 +187,16 @@ GPU for four GPUs, without the safety margin of 15%.  A 40 GB GPU has about 38 G
 | | 16 bits, weights in 8 bits, Hessian at half resolution | 63 | 40 |
 
 With 16 bits, the iterations with 128 subsets of the unpadded example would fit on four GPUs of 40 GB without any array
-in host memory.  The estimate is 37 GiB with the safety margin.  The iterations with 4 subsets would not fit, because
-the temporary arrays of a subset with one quarter of the cylinders are too large.  Investigation C or smaller groups of
-cylinders must solve this.  The steps before the iterations are not in this table.
+in host memory.  The estimate is 37 GiB with the safety margin.  The values for 4 subsets are out of date: the prototype needs
+fewer temporary arrays, and `recon_16_bits.md` has a new estimate.  The steps before the iterations are not in this table.
 
 The estimate assumes one change of the loop.  Today, the projection of the update exists twice in float32 for a short
 time.  The new loop would process the views in batches and write each batch in 16 bits.
 
 ## Limits of this test
 
-- The scans are small and simulated.  The fuel nozzle scan is the next test.
-- The test measures neither time nor memory.  Every subset must convert the whole error sinogram from 16 bits and back.  Only a
-  prototype with real 16-bit storage can show what this costs.
-- RMS values do not show patterns such as visible steps in flat regions.  The test on the fuel nozzle also saves three central
-  slices of each image for a visual check.
+- Only the fuel nozzle scan is a measured scan, and each of its cases ran with one seed.
+- No run on a large scan had more than 15 iterations.
+- The test measures neither time nor memory.  `recon_16_bits.md` measures both with real 16-bit storage.
+- RMS values do not show patterns such as visible steps in flat regions.  The job saved three central slices of each image, and nobody
+  has looked at them yet.

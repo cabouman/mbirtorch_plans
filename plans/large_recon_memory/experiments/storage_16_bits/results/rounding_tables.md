@@ -73,3 +73,40 @@ The reference of this scan is a run of 15 iterations with another seed, so the c
 | recon=modes_float16 | 1 | -0.00000 | +0.00004 | 0.00019 | 0.00027 |
 | hessian=coarse2 | 1 | +0.00024 | +0.00002 | 0.00119 | 0.00016 |
 | recon=int16_short,error=int16_short,weights=log8,hessian=coarse2,projected_update=int16_short | 1 | +0.00027 | +0.00005 | 0.00124 | 0.00030 |
+
+## Small scan of the plan on an A100, 40 iterations (gilbreth, job 13883273, 2027-01-01)
+
+These runs have the converged reference of `../run_baseline.md`.
+
+| Case | Seeds | Change of error, 5 | Change of error, 15 | Change of error, 40 | Difference, 5 | Difference, 15 | Difference, 40 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| float32: error, and difference between seeds | 3 | 0.04356 to 0.04378 | 0.00292 to 0.00301 | 0.00016 to 0.00016 | 0.01632 | 0.00096 | 0.00001 |
+| all five arrays in int16_short | 3 | +0.00000 | +0.00000 | +0.00003 | 0.00004 | 0.00006 | 0.00009 |
+| all five arrays in float16 | 3 | +0.00000 | +0.00003 | +0.00051 | 0.00033 | 0.00046 | 0.00062 |
+| recon=int16_short,error=int16_short,weights=log8,hessian=coarse2,projected_update=int16_short | 3 | +0.00026 | +0.00003 | +0.00015 | 0.00122 | 0.00030 | 0.00026 |
+| hessian=coarse2 | 3 | +0.00024 | +0.00002 | -0.00000 | 0.00118 | 0.00016 | 0.00000 |
+| hessian=coarse4 | 3 | +0.00088 | +0.00012 | -0.00000 | 0.00185 | 0.00027 | 0.00001 |
+| weights=log8 | 3 | +0.00002 | +0.00001 | +0.00014 | 0.00029 | 0.00025 | 0.00025 |
+| recon=float16 | 3 | +0.00000 | +0.00003 | +0.00046 | 0.00032 | 0.00041 | 0.00056 |
+| recon=modes_float16 | 3 | +0.00000 | +0.00001 | +0.00031 | 0.00019 | 0.00027 | 0.00042 |
+| error=float16 | 3 | +0.00000 | +0.00000 | +0.00017 | 0.00010 | 0.00020 | 0.00029 |
+| error=modes_float16 | 3 | +0.00000 | +0.00001 | +0.00018 | 0.00011 | 0.00022 | 0.00030 |
+
+## Fuel nozzle on an A100, 15 iterations (the same job)
+
+The drift is the difference between the stored error sinogram and the sinogram minus the projection of the final image,
+divided by the RMS of the latter.
+
+| Case | Seeds | Change of error, 6 | Change of error, 15 | Difference, 6 | Difference, 15 | Drift |
+| --- | --- | --- | --- | --- | --- | --- |
+| float32: error, and difference between seeds | 2 | 0.02209 to 0.02210 | 0.02814 to 0.02814 | 0.00823 | 0.00068 | 0.00001 |
+| all five arrays in int16_short | 1 | +0.00000 | +0.00000 | 0.00003 | 0.00026 | 0.0012 |
+| all five arrays in float16 | 1 | -0.00002 | +0.00210 | 0.00106 | 0.01098 | 0.027 |
+| recon=int16_short,error=int16_short,weights=log8,hessian=coarse2,projected_update=int16_short | 1 | +0.00002 | +0.00002 | 0.00088 | 0.00101 | 0.0012 |
+| hessian=coarse2 | 1 | +0.00000 | -0.00000 | 0.00003 | 0.00001 | 0.00001 |
+| hessian=coarse4 | 1 | -0.00000 | -0.00124 | 0.00221 | 0.00304 | 0.00001 |
+| weights=log8 | 1 | +0.00002 | +0.00002 | 0.00088 | 0.00098 | 0.00001 |
+| recon=float16 | 1 | +0.00000 | +0.00000 | 0.00023 | 0.00026 | 0.0004 |
+| recon=modes_float16 | 1 | +0.00000 | +0.00000 | 0.00005 | 0.00006 | 0.0002 |
+| error=float16 | 1 | -0.00002 | +0.00210 | 0.00103 | 0.01098 | 0.027 |
+| error=modes_float16 | 1 | -0.00000 | +0.00038 | 0.00032 | 0.00457 | 0.016 |

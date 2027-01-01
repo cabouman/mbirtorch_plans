@@ -28,7 +28,8 @@ python run_recon_16_bits.py half --methods int16 --iterations 6 --results out
 | --- | --- |
 | `recon` | today's reconstruction |
 | `int16` | All five arrays hold 16-bit integers.  Every 32 neighboring values share one scale. |
-| `int16_log8_coarse` | The same, but the weights hold an 8-bit logarithm, and the Hessian is computed at every second voxel along each axis. |
+| `int16_coarse` | The same, but the Hessian is computed at every second voxel along each axis.  This variant has not run on a GPU. |
+| `int16_log8_coarse` | The same as `int16_coarse`, but the weights hold an 8-bit logarithm. |
 | `float32` | The loop of the prototype with all arrays in float32.  Its time shows the cost of the loop without the conversions. |
 
 ## How the loop avoids large temporary arrays
@@ -54,11 +55,12 @@ sinograms have the order of the GPU kernels.
 | --- | --- | --- | --- |
 | `float32` | 0.0000006 | 0.0000006 | 0 |
 | `int16` | 0.000083 | 0.000087 | 0.000082 |
+| `int16_coarse` | 0.0088 | 0.000087 | 0.0088 |
 | `int16_log8_coarse` | 0.0088 | 0.00024 | 0.0088 |
 
 With float32 storage, the prototype therefore computes the same updates as `recon`.  With 16-bit storage, its difference
-from `recon` is as small as that of the rounding test.  The larger difference of the last variant comes from the coarser
-Hessian, and it shrinks with more iterations (see `rounding.md`).
+from `recon` is as small as that of the rounding test.  The larger difference of the last two variants comes from the
+coarser Hessian, and it shrinks with more iterations (see `rounding.md`).
 
 ## Results on one A100 of 40 GB (gilbreth, job 13883723, 2027-01-01, torch 2.14.1)
 
@@ -127,12 +129,12 @@ The measured peaks on one GPU follow a simple rule.  In the iterations, the peak
 The rule gives the peaks of the half-size scan within 1 GiB.  The table applies it to the two large examples.  It gives GiB for each
 of four GPUs, without a safety margin.  A 40 GB GPU has about 38 GiB for these arrays.
 
-| Example | Subsets | `recon` | `int16` | `int16_log8_coarse` |
-| --- | --- | --- | --- | --- |
-| Not padded | 4 | 73 | 37 | 27 |
-| | 128 | 65 | 33 | 23 |
-| Padded | 4 | 119 | 61 | 46 |
-| | 128 | 114 | 54 | 38 |
+| Example | Subsets | `recon` | `int16` | `int16_coarse` | `int16_log8_coarse` |
+| --- | --- | --- | --- | --- | --- |
+| Not padded | 4 | 73 | 37 | 29 | 27 |
+| | 128 | 65 | 33 | 25 | 23 |
+| Padded | 4 | 119 | 61 | 50 | 46 |
+| | 128 | 114 | 54 | 42 | 38 |
 
 These values replace those of `rounding.md` for 4 subsets, because the prototype needs fewer temporary arrays.  The prototype
 does not run on several GPUs yet, so the table does not include the copies between GPUs.
