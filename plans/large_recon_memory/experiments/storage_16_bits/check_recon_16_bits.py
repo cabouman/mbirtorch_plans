@@ -3,8 +3,9 @@
     python check_recon_16_bits.py
     python check_recon_16_bits.py --kernel-order      # on a CPU, store the sinograms in the order of the GPU kernels
 
-The script first checks the formats: the compiled functions must give the values of the functions that are not compiled.  It
-then runs four reconstructions with the same random seed.  With float32 storage, the prototype must give the image of
+The script first checks the formats.  The compiled functions must give the values of the functions that are not compiled.
+The format log8 computes logarithms, which a compiled function can round differently, so small differences are normal there.
+The script then runs four reconstructions with the same random seed.  With float32 storage, the prototype must give the image of
 ``recon`` up to rounding.  With 16-bit storage, its image must be close to that of the rounding test in rounding.py.
 """
 import argparse
@@ -65,10 +66,11 @@ def check_formats(device):
         largest = stored_arrays.in_blocks(original).abs().amax(dim=-1, keepdim=True).clamp(min=1e-30)
         error = (stored_arrays.in_blocks(result - stored_arrays.with_full_blocks(original)).abs() / largest).max()
         compiled = projectors.maybe_compile(encode, True)(original)
-        same = all(torch.equal(a, b) for a, b in zip(stored, compiled)) and torch.equal(
-            result, projectors.maybe_compile(decode, True)(*stored))
-        print(f'{name}: largest error {error:.2e} of the largest value of a block; compiled functions agree: {same}',
-              flush=True)
+        codes, exponents = ((a.int() - b.int()).abs().max() for a, b in zip(stored, compiled))
+        values = (projectors.maybe_compile(decode, True)(*stored) - result).abs()
+        print(f'{name}: largest error {error:.2e} of the largest value of a block; largest difference between compiled and '
+              f'other functions: {codes} in the codes, {exponents} in the exponents, and relative '
+              f'{(values / result.abs().clamp(min=1e-30)).max():.1e} in the values', flush=True)
 
 
 def relative_difference(image, expected):
