@@ -33,6 +33,14 @@ computed from the returned image.  The model divided over two devices gives the 
 iterations needs 17.05 units of projection work: 1.5 before the iterations and 15.55 in the iterations.  The excess of 0.55
 comes from voxels that fill up the subsets to equal size, and it is smaller for larger scans.
 
+**Jobs.**  `run_baseline.sbatch` runs the steps on a cluster.
+
+| Job | Cluster | Steps |
+| --- | --- | --- |
+| `one_gpu` | gilbreth, one A100 of 40 GB | small scan, fuel nozzle |
+| `four_gpus` | gilbreth, four A100 of 40 GB | half-size scan, fuel nozzle |
+| `one_large_gpu` | gautschi, one H100 of 80 GB | small scan, fuel nozzle, half-size scan |
+
 ## Results
 
 No baseline has run yet.

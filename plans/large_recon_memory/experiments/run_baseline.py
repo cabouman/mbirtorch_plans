@@ -62,7 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED])
     parser.add_argument('--source', help='file or folder of a measured scan; see test_scans.load')
-    parser.add_argument('--folder', required=True, help='folder of the reference, the files reference.npy and mask.npy')
+    parser.add_argument('--folder', required=True, help='folder of the reference')
     parser.add_argument('--results', help='folder of the results (default: the folder of the reference)')
     parser.add_argument('--seeds', type=int, nargs='+', default=[0, 1, 2])
     parser.add_argument('--num-gpus', type=int, help='number of GPUs (default: the package chooses)')
@@ -83,8 +83,8 @@ def main():
         return
     reference = mask = None
     if not args.no_error:
-        reference, mask = (np.load(os.path.join(args.folder, name), mmap_mode='r') for name in ('reference.npy', 'mask.npy'))
-        if reference.shape != tuple(model.get_params('recon_shape')):
+        reference, mask = test_scans.load_reference(args.scan, args.folder)
+        if tuple(reference.shape) != tuple(model.get_params('recon_shape')):
             parser.error(f'The reference has the shape {reference.shape}, not {model.get_params("recon_shape")}.')
     records = []
     for seed in args.seeds:

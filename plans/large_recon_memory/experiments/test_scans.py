@@ -6,6 +6,7 @@ import json
 import os
 import sys
 
+import h5py
 import numpy as np
 
 import mbirtorch
@@ -21,6 +22,8 @@ SIMULATED_SHAPES = {           # (views, detector rows, detector channels)
 }
 MEASURED = ('fuel_nozzle', 'ornl_comparison')
 NOZZLE_AXIAL_PAD = 1.0         # extends the volume above and below the detector, because the nozzle is longer than it
+NOZZLE_REFERENCE = 'setC3/hfn_c/reference.h5'        # the reference and its mask, in the folder of the references
+NOZZLE_SETTINGS = 'setC3/hfn/screen.json'            # the regularization of the reference, in the same folder
 NOZZLE_TOLERANCE = 1e-3        # largest relative difference between the computed and the stored regularization
 ORNL_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            '../../../surveys/leap_comparison/experiments/ornl')
@@ -35,11 +38,19 @@ def load(name, source=None, folder=None):
         name (str): A key of SIMULATED_SHAPES or an entry of MEASURED.
         source (str, optional): For the fuel nozzle, the HDF5 file of the scan.  For the ORNL comparison scan, the folder in
             which the reader keeps its copy of the weights and the parameters.
-        folder (str, optional): For the fuel nozzle, the folder with the reference and the file screen.json.
+        folder (str, optional): For the fuel nozzle, the folder of the references.
     """
     if name in SIMULATED_SHAPES:
         return simulated_scan(SIMULATED_SHAPES[name])
     return fuel_nozzle(source, folder) if name == 'fuel_nozzle' else ornl_comparison(source)
+
+
+def load_reference(name, folder):
+    """Return the converged reconstruction of a test scan and the mask for its error.  Both are read from disk in parts."""
+    if name == 'fuel_nozzle':
+        file = h5py.File(os.path.join(folder, NOZZLE_REFERENCE), 'r')
+        return file['mean'], file['mask']
+    return tuple(np.load(os.path.join(folder, file), mmap_mode='r') for file in ('reference.npy', 'mask.npy'))
 
 
 def simulated_scan(sinogram_shape, fan_ratio=FAN_RATIO):
@@ -63,7 +74,7 @@ def fuel_nozzle(path, folder):
     sinogram, model = mbirtorch.preprocess.pymbir.get_sino_and_model(path, auto_crop=True)
     weights = mbirtorch.gen_weights(sinogram, WEIGHT_TYPE)
     model.set_params(no_warning=True, verbose=0)
-    with open(os.path.join(folder, 'screen.json')) as file:
+    with open(os.path.join(folder, NOZZLE_SETTINGS)) as file:
         stored = json.load(file)['regularization']
     computed = model.auto_set_regularization_params(sinogram, weights=weights)
     for name, value in stored.items():
