@@ -21,12 +21,8 @@ import test_scans
 import coarse_recon
 
 NUM_ITERATIONS = 15
-CYCLED_PARTITIONS = (7, 8, 9, 10)  # positions of the four random partitions with 128 subsets in the package's list
-FIRST_PARTITIONS = {               # positions of the partitions of the first iterations, before those with 128 subsets
-    'default': (2, 4, 6),          # 4, 16, and 64 subsets
-    'from_16': (4, 6),             # 16 and 64 subsets
-    'only_128': (),
-}
+COARSE42 = {'factors': (4, 2), 'num_iterations': (15, 5)}
+LONG_COARSE42 = {'factors': (4, 2), 'sigma_x_factor': 0.5, 'schedule': 'few_subsets'}
 VARIANTS = {                       # 'start' holds arguments of coarse_recon.coarse_start; without it, recon starts from FDK
     'fdk': {},
     'fdk_from_16': {'schedule': 'from_16'},
@@ -36,19 +32,19 @@ VARIANTS = {                       # 'start' holds arguments of coarse_recon.coa
     'coarse2_128_scaled': {'start': {'factors': (2,)}, 'schedule': 'only_128', 'scale': True},
     'coarse2_128_nearest': {'start': {'factors': (2,), 'interpolation': 'nearest'}, 'schedule': 'only_128'},
     'coarse4_128': {'start': {'factors': (4,)}, 'schedule': 'only_128'},
-    'coarse42_128': {'start': {'factors': (4, 2), 'num_iterations': (15, 5)}, 'schedule': 'only_128'},
+    'coarse42_128': {'start': COARSE42, 'schedule': 'only_128'},
     'coarse2_detail_128': {'start': {'factors': (2,), 'detail_from_direct': True}, 'schedule': 'only_128'},
-    'coarse42_detail_128': {'start': {'factors': (4, 2), 'num_iterations': (15, 5), 'detail_from_direct': True},
-                            'schedule': 'only_128'},
+    'coarse42_detail_128': {'start': {**COARSE42, 'detail_from_direct': True}, 'schedule': 'only_128'},
+    # Variants of the follow-up.  Each one differs from the one before it in one setting, except where the comment says so.
+    'fdk_from_16_long': {'schedule': 'from_16', 'num_iterations': 60},
+    'coarse42_sigma_128': {'start': {**COARSE42, 'sigma_x_factor': 0.5}, 'schedule': 'only_128'},     # differs from coarse42_128
+    'coarse42_few_128': {'start': {**COARSE42, 'sigma_x_factor': 0.5, 'schedule': 'few_subsets'}, 'schedule': 'only_128'},
+    'coarse42_100_128': {'start': {**LONG_COARSE42, 'num_iterations': (100, 5)}, 'schedule': 'only_128'},
+    'coarse42_200_128': {'start': {**LONG_COARSE42, 'num_iterations': (200, 5)}, 'schedule': 'only_128'},
+    'coarse42_200_20_128': {'start': {**LONG_COARSE42, 'num_iterations': (200, 20)}, 'schedule': 'only_128'},
 }
 MAIN_VARIANTS = ('fdk', 'fdk_from_16', 'fdk_128', 'coarse2', 'coarse2_128')
 BLOCK = 8                          # the smooth part of the error is its mean over blocks of this many voxels in each direction
-
-
-def partition_sequence(schedule, num_iterations):
-    """Return the position of the partition of each iteration in the package's list of partitions."""
-    num_cycles = num_iterations // len(CYCLED_PARTITIONS) + 1
-    return list((FIRST_PARTITIONS[schedule] + CYCLED_PARTITIONS * num_cycles)[:num_iterations])
 
 
 def block_sums(values):
@@ -135,14 +131,15 @@ def scale_the_start(model):
     model._initial_error_state = _initial_error_state
 
 
-def run(model, sinogram, weights, seed, reference, mask, start=None, schedule='default', scale=False):
+def run(model, sinogram, weights, seed, reference, mask, start=None, schedule='default', scale=False,
+        num_iterations=NUM_ITERATIONS):
     """Run one variant, and return its record and its image."""
-    model.set_params(no_warning=True, partition_sequence=partition_sequence(schedule, NUM_ITERATIONS))
+    model.set_params(no_warning=True, partition_sequence=coarse_recon.partition_sequence(schedule, num_iterations))
     if scale:
         scale_the_start(model)        # the recorder removes this change when it ends
     with StartRecorder(model, reference, mask) as recorder:
         image = None if start is None else recorder.run_coarse_start(model, sinogram, weights, seed=seed, **start)
-        image, _ = model.recon(sinogram, weights=weights, init_recon=image, max_iterations=NUM_ITERATIONS,
+        image, _ = model.recon(sinogram, weights=weights, init_recon=image, max_iterations=num_iterations,
                                stop_threshold_change_pct=0, rng=np.random.default_rng(seed), logfile_path=None,
                                print_logs=False)
     return recorder.result(), image

@@ -1,5 +1,7 @@
 #!/bin/bash
-# Run the first measurement of run_starts.md on the fuel nozzle scan with one GPU.
+# Run the steps of one job of run_starts.md on the fuel nozzle scan with one GPU.
+#
+#   sbatch [options] run_on_cluster.sh first | follow_up
 #
 # ROOT is a folder on the scratch disk that holds
 #   mbirtorch/        a clone of mbirtorch at the commit to measure
@@ -29,10 +31,24 @@ hostname; nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 git -C "$ROOT/mbirtorch" log --oneline -1; git -C "$ROOT/mbirtorch_plans" log --oneline -1
 cd "$SCRIPTS" || exit 1
 step versions -c "import torch, triton, mbirtorch; print(torch.__version__, triton.__version__, mbirtorch.__file__, torch.cuda.device_count())"
-# The two steps of run_starts.py write to the same file name, so each step has its own folder.  The first step runs the
-# main variants.
-step four_starts run_starts.py $SCAN --results "$RESULTS/four_starts" --seeds 0 1 2
-step other_starts run_starts.py $SCAN --results "$RESULTS/other_starts" --variants \
-  fdk coarse2_128_scaled coarse2_detail_128 coarse42_128 coarse42_detail_128 coarse4_128
-step regularization match_regularization.py $SCAN --results "$RESULTS"
+case $1 in
+first)
+  # The two steps of run_starts.py write to the same file name, so each step has its own folder.  The first step runs the
+  # main variants.
+  step four_starts run_starts.py $SCAN --results "$RESULTS/four_starts" --seeds 0 1 2
+  step other_starts run_starts.py $SCAN --results "$RESULTS/other_starts" --variants \
+    fdk coarse2_128_scaled coarse2_detail_128 coarse42_128 coarse42_detail_128 coarse4_128
+  step regularization match_regularization.py $SCAN --results "$RESULTS"
+  ;;
+follow_up)
+  step coarse_4_few match_regularization.py $SCAN --results "$RESULTS/coarse_4" --factors 4 --sigma-x-factors 0.5 0.71 1.0 \
+    --schedule few_subsets --iterations 200
+  step coarse_4_default match_regularization.py $SCAN --results "$RESULTS/coarse_4" --factors 4 --sigma-x-factors 0.5 --iterations 200
+  step coarse_2_few match_regularization.py $SCAN --results "$RESULTS/coarse_2" --factors 2 --sigma-x-factors 0.5 1.0 \
+    --schedule few_subsets --iterations 60
+  step long_starts run_starts.py $SCAN --results "$RESULTS/long_starts" --variants \
+    fdk coarse42_sigma_128 coarse42_few_128 coarse42_100_128 coarse42_200_128 coarse42_200_20_128 fdk_from_16_long
+  ;;
+*) echo "unknown job: $1"; exit 1 ;;
+esac
 echo "all steps ended $(date)"

@@ -13,6 +13,21 @@ import mbirtorch
 
 VIEWS_PER_BATCH = 32      # views whose pixels are averaged at a time
 ROWS_PER_BATCH = 8        # image rows that are interpolated at a time
+# A schedule gives the partitions of the first iterations, and then the partitions that the later iterations repeat in turn.
+# Each number is the position of a partition in the package's list, in which position k has 2**k subsets up to position 7,
+# and positions 7 to 10 hold four random partitions with 128 subsets.
+SCHEDULES = {
+    'default': ((2, 4, 6), (7, 8, 9, 10)),        # 4, 16, and 64 subsets, and then 128, as in today's recon
+    'from_16': ((4, 6), (7, 8, 9, 10)),           # 16 and 64 subsets, and then 128
+    'only_128': ((), (7, 8, 9, 10)),
+    'few_subsets': ((), (3, 4, 5, 6)),            # 8, 16, 32, and 64 subsets, which take less time on a small grid
+}
+
+
+def partition_sequence(schedule, num_iterations):
+    """Return the position of the partition of each iteration in the package's list of partitions."""
+    first, repeated = SCHEDULES[schedule]
+    return list((first + repeated * (num_iterations // len(repeated) + 1))[:num_iterations])
 
 
 def padded_length(length, factor):
@@ -123,7 +138,7 @@ def average_blocks(volume, factor, new_shape, device='cpu'):
 
 
 def coarse_start(model, sinogram, weights, factors=(2,), num_iterations=15, sigma_x_factor=1.0, interpolation='linear',
-                 detail_from_direct=False, seed=0, watch=None):
+                 detail_from_direct=False, schedule=None, seed=0, watch=None):
     """Return a starting image for ``model.recon`` from one or more coarse reconstructions.
 
     Args:
@@ -137,6 +152,8 @@ def coarse_start(model, sinogram, weights, factors=(2,), num_iterations=15, sigm
         detail_from_direct (bool): If True, the result is the direct reconstruction on the full grid plus a smooth
             correction.  The correction is the difference between the last coarse reconstruction and the block means of the
             direct reconstruction.  The fine detail then comes from the direct reconstruction.
+        schedule (str, optional): The schedule of subset counts on the coarse grids, a name in SCHEDULES.  The default is the
+            schedule of ``model``.
         seed (int): The seed of the random subsets.
         watch (callable, optional): A function that is called with each coarse model before its reconstruction.
     """
@@ -145,6 +162,8 @@ def coarse_start(model, sinogram, weights, factors=(2,), num_iterations=15, sigm
     image = previous_factor = None
     for factor, count in zip(factors, iterations):
         coarse = coarse_model(model, factor, sigma_x_factor ** np.log2(factor))
+        if schedule is not None:
+            coarse.set_params(no_warning=True, partition_sequence=partition_sequence(schedule, count))
         if watch is not None:
             watch(coarse)
         if image is not None:

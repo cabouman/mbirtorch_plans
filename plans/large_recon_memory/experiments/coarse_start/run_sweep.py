@@ -46,7 +46,7 @@ def run(sweep, cone, model, sinogram, weights, num_slabs, start, schedule, num_i
     rng = np.random.default_rng(SEED)
     partitions = sweep.vcd_utils.gen_set_of_pixel_partitions(recon_shape, model.get_params('granularity'),
                                                              device=model.torch_device, rng=rng)
-    sequence = run_starts.partition_sequence(schedule, num_iterations)
+    sequence = coarse_recon.partition_sequence(schedule, num_iterations)
     with run_starts.StartRecorder(model, reference, mask) as recorder:
         for part in parts:
             recorder.watch(part)
@@ -76,7 +76,7 @@ def main():
     parser.add_argument('--sweep-code', required=True, help='folder experiments/stream_to_disk of the branch claude/stream-to-disk')
     parser.add_argument('--slabs', type=int, nargs='+', required=True, help='numbers of slabs')
     parser.add_argument('--starts', nargs='+', choices=STARTS, default=['fdk', 'coarse2'])
-    parser.add_argument('--schedule', choices=run_starts.FIRST_PARTITIONS, default='default')
+    parser.add_argument('--schedule', choices=coarse_recon.SCHEDULES, default='default')
     parser.add_argument('--iterations', type=int, default=run_starts.NUM_ITERATIONS)
     parser.add_argument('--no-compile', action='store_true', help='do not compile; this is faster for a small scan on a CPU')
     args = parser.parse_args()

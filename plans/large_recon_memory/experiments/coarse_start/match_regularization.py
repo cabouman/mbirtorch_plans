@@ -28,8 +28,12 @@ def main():
     parser.add_argument('--factors', type=int, nargs='+', default=[2, 4])
     parser.add_argument('--sigma-x-factors', type=float, nargs='+', default=[0.125, 0.25, 0.5, 1.0, 1.41],
                         help='factors between sigma_x of a grid and sigma_x of a grid with voxels half as large')
+    parser.add_argument('--schedule', choices=coarse_recon.SCHEDULES, default='default')
+    parser.add_argument('--iterations', type=int, default=run_starts.NUM_ITERATIONS)
     args = parser.parse_args()
 
+    results = args.results or args.folder
+    os.makedirs(results, exist_ok=True)
     model, sinogram, weights = test_scans.load(args.scan, args.source, args.folder)
     model.auto_set_regularization_params(sinogram, weights=weights)
     model.configure_devices(num_devices=1)
@@ -43,13 +47,13 @@ def main():
         inside = coarse_recon.average_blocks(mask.astype(np.float32), factor, shape, device) >= MASK_LEVEL
         for sigma_x_factor in args.sigma_x_factors:
             coarse = coarse_recon.coarse_model(model, factor, sigma_x_factor ** np.log2(factor))
-            record, _ = run_starts.run(coarse, *data, 0, means, inside)
-            records.append({'factor': factor, 'sigma_x_factor': sigma_x_factor, **record})
+            record, _ = run_starts.run(coarse, *data, 0, means, inside, schedule=args.schedule, num_iterations=args.iterations)
+            records.append({'factor': factor, 'sigma_x_factor': sigma_x_factor, 'schedule': args.schedule, **record})
             errors = [f'{error["total"]:.4f}' for error in record['error_after_each_iteration']]
             print(f'factor {factor}, sigma_x factor {sigma_x_factor}: {record["seconds"]:.1f} s, errors {" ".join(errors)}',
                   flush=True)
-            name = f'regularization_{args.scan}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
-            with open(os.path.join(args.results or args.folder, name), 'w') as file:
+            name = f'regularization_{args.scan}_{args.schedule}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
+            with open(os.path.join(results, name), 'w') as file:
                 json.dump({'environment': measure.environment(), 'scan': args.scan, 'runs': records}, file, indent=1)
 
 

@@ -9,7 +9,7 @@ small subset counts.
 - `estimate_subset_memory.py` prints the package's memory estimate of the iterations for each subset count.
 - `match_regularization.py` looks for the value of sigma_x that a coarse reconstruction needs.
 - `summarize.py` prints tables from the result files.
-- `run_on_cluster.sh` runs all steps for the fuel nozzle scan on one GPU.
+- `run_on_cluster.sh` runs the steps of one job, `first` or `follow_up`, for the fuel nozzle scan on one GPU.
 
 ```
 python ../run_baseline.py small --make-reference 150 --folder out      # once: the converged reference
@@ -48,7 +48,8 @@ of 2 needs 1/8 of the work of an iteration on the full grid, and a factor of 4 n
 
 ## Variants
 
-Every variant runs 15 iterations on the full grid.
+Every variant runs 15 iterations on the full grid.  The coarse grids use the same schedule of subset counts as the full grid.
+The variants of the follow-up are in the section on job 2.
 
 | Name | Start | Subsets |
 | --- | --- | --- |
@@ -145,6 +146,19 @@ The smooth part of the image changes slowly, and a coarse grid can represent it.
 the work of a full iteration.  Job 2 therefore tests whether 100 or more iterations on the coarse grids reach the smooth part
 of the converged image.  If they do, a few iterations on the full grid would give a lower error than today's `recon` after 15
 iterations, with less work.
+
+| Step or variant | What it runs |
+| --- | --- |
+| `match_regularization.py` | The coarse grid alone: factor 4 with 200 iterations, and factor 2 with 60 iterations, with several values of sigma_x |
+| `coarse42_sigma_128` | `coarse42_128` with a sigma_x factor of 0.5 |
+| `coarse42_few_128` | as above, with 8, 16, 32, and 64 subsets in turn on the coarse grids |
+| `coarse42_100_128` | as above, with 100 iterations for the factor of 4 |
+| `coarse42_200_128` | as above, with 200 iterations for the factor of 4 |
+| `coarse42_200_20_128` | as above, with 20 instead of 5 iterations for the factor of 2 |
+| `fdk_from_16_long` | `fdk_from_16` with 60 iterations, which shows how long the full grid needs for the slow change |
+
+The smaller subset counts are a test of speed.  On a small grid, an iteration with 128 subsets takes much more time than its
+work suggests.  GPU memory does not limit the subset count on a coarse grid.
 
 ### Simulated scan of 128 x 128 x 128 on a CPU (2027-01-01, one seed)
 
