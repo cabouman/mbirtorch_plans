@@ -505,7 +505,7 @@ class StageTimer:
         totals = collections.Counter()
         for (_, start), (stage, end) in zip(self.marks, self.marks[1:]):
             totals[stage] += start.elapsed_time(end) / 1000 if self.device.type == 'cuda' else end - start
-        self.marks = self.marks[-1:]
+        self.marks = []      # the time until the next mark, such as the computation of the error, does not count
         return dict(totals)
 
 

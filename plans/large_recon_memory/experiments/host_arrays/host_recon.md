@@ -36,6 +36,31 @@ filtered sinogram on the GPUs.  It then back projects one batch of pixels at a t
 
 **Not supported:** `positivity_flag`, `prox_map`, and a restart from a saved error sinogram.
 
+## Results
+
+### Fuel nozzle on one A100 of 40 GB (gilbreth, job 13878086, 2027-01-01, torch 2.14.1)
+
+The table gives seed 1 after 15 iterations.  The run of seed 0 also compiled the kernels.  Here the CPU collects the cylinders
+(`--methods host`).
+
+| Measurement | `recon` | Prototype |
+| --- | --- | --- |
+| GPU memory, allocated | 23.8 GiB | 13.3 GiB |
+| GPU memory, reserved | 35.5 GiB | 14.4 GiB |
+| Host memory | 38.2 GiB | 45.0 GiB |
+| Seconds | 294 | 317 (8% more) |
+| Seconds of an iteration with 128 subsets | 18.9 | 19.7 (4.5% more) |
+| Seconds of iterations 1, 2, and 3 (4, 16, and 64 subsets) | 13.6, 13.8, 16.0 | 18.0, 18.0, 17.3 |
+| Projection work | the same | the same |
+| Error | 0.02814 | 0.02814 |
+
+- **The copies cost no time here.**  The GPU never waited for cylinders in the iterations with 128 subsets, because the CPU
+  collected them during the back projection.
+- **Iterations 1 to 3 lose more time.**  The prototype divides their large subsets into batches as small as one of 128 subsets.
+  The projections are less efficient for small batches.
+- **Conditions.**  `recon` started with one CPU thread in this job.  Its time agrees with the baseline (294 s), which had 12.
+  Another GPU job ran on the same node.
+
 ## Check on a CPU (2027-01-01, a scan of 32 x 32 x 32, 4 iterations, mbirtorch 2cce2e0)
 
 The table gives the largest difference between two images, divided by the largest value of the image.
