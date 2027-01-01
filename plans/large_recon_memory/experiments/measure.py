@@ -111,6 +111,8 @@ class Recorder:
         return float(num_pixels) * model.get_params('recon_shape')[2] * model.get_params('sinogram_shape')[0]
 
     def __enter__(self):
+        if self.num_gpus:
+            torch.cuda.empty_cache()     # memory that torch kept from earlier work would count as reserved
         self.host = HostMemorySampler()
         self.host_at_start = self.host.current()
         self.watch(self.model)
