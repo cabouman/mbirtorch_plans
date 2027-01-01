@@ -44,4 +44,31 @@ comes from voxels that fill up the subsets to equal size, and it is smaller for 
 
 ## Results
 
-No baseline has run yet.
+### One A100 of 40 GB (gilbreth, job 13877502, 2027-01-01, torch 2.14.1)
+
+The table gives the mean of seeds 1 and 2 after 15 iterations.  The run of seed 0 also compiled the kernels: it took 371 s on the
+fuel nozzle and 11.7 s on the small scan.
+
+| Scan | Seconds | Seconds per iteration | Projection work | GPU memory, allocated | GPU memory, reserved | Host memory | Error |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Small | 5.3 | 0.35 | 16.53 | 0.1 GiB | 0.1 GiB | 1.1 GiB | 0.0030 |
+| Fuel nozzle | 294 | 18.1 | 16.50 | 23.8 GiB | 35.5 GiB | 38.3 GiB | 0.0281 |
+
+| Step, fuel nozzle | Seconds | GPU memory, allocated | GPU memory, reserved |
+| --- | --- | --- | --- |
+| FDK | 5.8 | 20.6 GiB | 22.6 GiB |
+| Scaling and error sinogram | 6.8 | 22.3 GiB | 31.3 GiB |
+| Hessian diagonal | 5.6 | 21.1 GiB | 31.3 GiB |
+| One iteration | 18.1 | 23.8 GiB | 35.5 GiB |
+
+| Error after iteration | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 15 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Small | 0.1548 | 0.1156 | 0.0792 | 0.0583 | 0.0438 | 0.0331 | 0.0190 | 0.0110 | 0.0029 |
+| Fuel nozzle | 0.0748 | 0.0609 | 0.0393 | 0.0269 | 0.0230 | 0.0221 | 0.0231 | 0.0248 | 0.0281 |
+
+- **Seeds.**  The three seeds differ by at most 0.0002 on the fuel nozzle.  They agree with the runs of November 2026 within 0.0003.
+- **Error of the fuel nozzle.**  It is smallest after iteration 6 and then rises slowly.  A lower error at iteration 15 is
+  therefore not a sign of a better method.  On this scan, compare the first six iterations, and compare later images with
+  those of today's `recon` at the same iteration.
+- **Reserved memory.**  torch reserved 50% more than the arrays needed.  It keeps freed blocks while the GPU has room, and it
+  releases them when an allocation would fail.  The allocated memory is therefore the better measure of what a method needs.
