@@ -5,6 +5,8 @@ small subset counts.
 
 - `coarse_recon.py` makes a starting image from reconstructions on coarser grids.
 - `run_starts.py` runs `recon` with each starting image and schedule, and it records the measurements of `../measure.py`.
+- `run_sweep.py` runs the slab sweep with each starting image.
+- `estimate_subset_memory.py` prints the package's memory estimate of the iterations for each subset count.
 - `match_regularization.py` looks for the value of sigma_x that a coarse reconstruction needs.
 - `run_on_cluster.sh` runs all steps for the fuel nozzle scan on one GPU.
 
@@ -13,6 +15,23 @@ python ../run_baseline.py small --make-reference 150 --folder out      # once: t
 python run_starts.py small --folder out --variants fdk fdk_128 coarse2 coarse2_128
 python match_regularization.py small --folder out
 ```
+
+## Memory of each subset count
+
+The estimate is in GiB per GPU, without the safety margin of 15%, for the two examples in Section 1 of `plan.md`.
+
+| Subsets | Padded, 4 GPUs | Not padded, 4 GPUs | Padded, 1 GPU | Not padded, 1 GPU |
+| --- | --- | --- | --- | --- |
+| 4 | 119.2 | 73.4 | 468.4 | 288.3 |
+| 8 | 116.6 | 66.8 | 400.6 | 239.9 |
+| 16 | 115.3 | 66.0 | 390.2 | 224.0 |
+| 32 | 114.6 | 65.5 | 385.1 | 220.6 |
+| 64 | 114.3 | 65.3 | 382.9 | 219.5 |
+| 128 | 114.1 | 65.2 | 382.4 | 219.4 |
+
+Most of the saving comes from the first iteration only, which uses 4 subsets.  For the unpadded example on four GPUs, a
+schedule that starts with 16 subsets saves 7.4 GiB, and a schedule with 128 subsets only saves 8.2 GiB.  The variant
+`fdk_from_16` therefore tests a schedule that leaves out only the first iteration with 4 subsets.
 
 ## How the coarse start works
 
@@ -33,6 +52,7 @@ Every variant runs 15 iterations on the full grid.
 | Name | Start | Subsets |
 | --- | --- | --- |
 | `fdk` | FDK, which is today's `recon` | 4, 16, 64, then 128 |
+| `fdk_from_16` | FDK | 16, 64, then 128 |
 | `fdk_128` | FDK | 128 only |
 | `coarse2` | coarse, factor 2, 15 iterations | 4, 16, 64, then 128 |
 | `coarse2_128` | coarse, factor 2, 15 iterations | 128 only |

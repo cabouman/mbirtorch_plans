@@ -29,7 +29,8 @@ hostname; nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 git -C "$ROOT/mbirtorch" log --oneline -1; git -C "$ROOT/mbirtorch_plans" log --oneline -1
 cd "$SCRIPTS" || exit 1
 step versions -c "import torch, triton, mbirtorch; print(torch.__version__, triton.__version__, mbirtorch.__file__, torch.cuda.device_count())"
-# The two steps of run_starts.py write to the same file name, so each step has its own folder.
+# The two steps of run_starts.py write to the same file name, so each step has its own folder.  The first step runs the
+# main variants.
 step four_starts run_starts.py $SCAN --results "$RESULTS/four_starts" --seeds 0 1 2
 step other_starts run_starts.py $SCAN --results "$RESULTS/other_starts" --variants \
   coarse2_128_scaled coarse2_detail_128 coarse42_128 coarse42_detail_128 coarse4_128

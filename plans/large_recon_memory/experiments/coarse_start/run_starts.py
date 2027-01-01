@@ -21,22 +21,34 @@ import test_scans
 import coarse_recon
 
 NUM_ITERATIONS = 15
-ONLY_128 = [7, 8, 9, 10]           # positions of the four random partitions with 128 subsets in the package's list
+CYCLED_PARTITIONS = (7, 8, 9, 10)  # positions of the four random partitions with 128 subsets in the package's list
+FIRST_PARTITIONS = {               # positions of the partitions of the first iterations, before those with 128 subsets
+    'default': (2, 4, 6),          # 4, 16, and 64 subsets
+    'from_16': (4, 6),             # 16 and 64 subsets
+    'only_128': (),
+}
 VARIANTS = {                       # 'start' holds arguments of coarse_recon.coarse_start; without it, recon starts from FDK
     'fdk': {},
-    'fdk_128': {'only_128': True},
+    'fdk_from_16': {'schedule': 'from_16'},
+    'fdk_128': {'schedule': 'only_128'},
     'coarse2': {'start': {'factors': (2,)}},
-    'coarse2_128': {'start': {'factors': (2,)}, 'only_128': True},
-    'coarse2_128_scaled': {'start': {'factors': (2,)}, 'only_128': True, 'scale': True},
-    'coarse2_128_nearest': {'start': {'factors': (2,), 'interpolation': 'nearest'}, 'only_128': True},
-    'coarse4_128': {'start': {'factors': (4,)}, 'only_128': True},
-    'coarse42_128': {'start': {'factors': (4, 2), 'num_iterations': (15, 5)}, 'only_128': True},
-    'coarse2_detail_128': {'start': {'factors': (2,), 'detail_from_direct': True}, 'only_128': True},
+    'coarse2_128': {'start': {'factors': (2,)}, 'schedule': 'only_128'},
+    'coarse2_128_scaled': {'start': {'factors': (2,)}, 'schedule': 'only_128', 'scale': True},
+    'coarse2_128_nearest': {'start': {'factors': (2,), 'interpolation': 'nearest'}, 'schedule': 'only_128'},
+    'coarse4_128': {'start': {'factors': (4,)}, 'schedule': 'only_128'},
+    'coarse42_128': {'start': {'factors': (4, 2), 'num_iterations': (15, 5)}, 'schedule': 'only_128'},
+    'coarse2_detail_128': {'start': {'factors': (2,), 'detail_from_direct': True}, 'schedule': 'only_128'},
     'coarse42_detail_128': {'start': {'factors': (4, 2), 'num_iterations': (15, 5), 'detail_from_direct': True},
-                            'only_128': True},
+                            'schedule': 'only_128'},
 }
-MAIN_VARIANTS = ('fdk', 'fdk_128', 'coarse2', 'coarse2_128')
+MAIN_VARIANTS = ('fdk', 'fdk_from_16', 'fdk_128', 'coarse2', 'coarse2_128')
 BLOCK = 8                          # the smooth part of the error is its mean over blocks of this many voxels in each direction
+
+
+def partition_sequence(schedule, num_iterations):
+    """Return the position of the partition of each iteration in the package's list of partitions."""
+    num_cycles = num_iterations // len(CYCLED_PARTITIONS) + 1
+    return list((FIRST_PARTITIONS[schedule] + CYCLED_PARTITIONS * num_cycles)[:num_iterations])
 
 
 def block_sums(values):
@@ -83,9 +95,21 @@ class StartRecorder(measure.Recorder):
 
     def run_coarse_start(self, *args, **kwargs):
         """Return coarse_recon.coarse_start(...), and record it as a step."""
-        return self._run_step('coarse start', coarse_recon.coarse_start, *args, watch=self.watch, **kwargs)
+        return self.run_as_step('coarse start', coarse_recon.coarse_start, *args, watch=self.watch, **kwargs)
 
-    def _record_error(self, recon, step):
+    def run_as_step(self, step, function, *args, **kwargs):
+        """Return function(...), and record its time, memory, and work as a step."""
+        return self._run_step(step, function, *args, **kwargs)
+
+    def end_iteration(self, recon):
+        """End an iteration of a loop that does not call ``_iteration_stats`` of the model, and record the error."""
+        self.segments[-1]['step'] = 'iteration'
+        self._end_segment()
+        self._start_segment('output')
+        self.record_error(recon, 'output')
+
+    def record_error(self, recon, step):
+        """Record the error of ``recon`` right after a step has ended, and then start the step ``step``."""
         self.segments.pop()
         self.errors.append(error_parts(recon, *self.error_arrays))
         self._start_segment(step)
@@ -93,12 +117,12 @@ class StartRecorder(measure.Recorder):
     def _run_step(self, step, original, *args, **kwargs):
         result = super()._run_step(step, original, *args, **kwargs)
         if original.__name__ == '_initial_error_state':
-            self._record_error(result[1], 'preparation')
+            self.record_error(result[1], 'preparation')
         return result
 
     def _run_statistics(self, original, error_sinogram, flat_recon, *args):
         result = super()._run_statistics(original, error_sinogram, flat_recon, *args)
-        self._record_error(flat_recon, 'output')
+        self.record_error(flat_recon, 'output')
         return result
 
 
@@ -111,18 +135,15 @@ def scale_the_start(model):
     model._initial_error_state = _initial_error_state
 
 
-def run(model, sinogram, weights, seed, reference, mask, start=None, only_128=False, scale=False):
+def run(model, sinogram, weights, seed, reference, mask, start=None, schedule='default', scale=False):
     """Run one variant, and return its record."""
-    default = model.get_params('partition_sequence')
-    if only_128:
-        model.set_params(no_warning=True, partition_sequence=ONLY_128 * (NUM_ITERATIONS // len(ONLY_128) + 1))
+    model.set_params(no_warning=True, partition_sequence=partition_sequence(schedule, NUM_ITERATIONS))
     if scale:
         scale_the_start(model)        # the recorder removes this change when it ends
     with StartRecorder(model, reference, mask) as recorder:
         image = None if start is None else recorder.run_coarse_start(model, sinogram, weights, seed=seed, **start)
         model.recon(sinogram, weights=weights, init_recon=image, max_iterations=NUM_ITERATIONS,
                     stop_threshold_change_pct=0, rng=np.random.default_rng(seed), logfile_path=None, print_logs=False)
-    model.set_params(no_warning=True, partition_sequence=default)
     return recorder.result()
 
 
