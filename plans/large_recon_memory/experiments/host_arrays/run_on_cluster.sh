@@ -65,7 +65,7 @@ case $1 in
     step small run_host_recon.py small --folder "$BASELINE/results/small" --results "$RESULTS" --num-gpus 4 --seeds 0 1 \
       --methods recon two_sinograms
     step fuel_nozzle run_host_recon.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS" \
-      --num-gpus 4 --seeds 0 1 --methods two_sinograms
+      --num-gpus 4 --seeds 0 1 --methods recon two_sinograms
     step padded run_host_recon.py padded --source "$PADDED" --results "$RESULTS" --num-gpus 4 --seeds 0 --iterations 5 \
       --methods two_sinograms;;
 esac

@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 
 import numpy as np
 import torch
@@ -52,16 +53,26 @@ def load(name, source, folder):
 
 
 def run(model, sinogram, weights, method, seed, iterations, reference, mask):
-    """Run one reconstruction and return its record."""
+    """Run one reconstruction, and return its image and its record."""
     def recon():
         with measure.Recorder(model, reference=reference, mask=mask) as recorder:
-            model.recon(sinogram, weights=weights, max_iterations=iterations, stop_threshold_change_pct=0,
-                        rng=np.random.default_rng(seed), logfile_path=None, print_logs=False)
-        return recorder.result()
+            image, _ = model.recon(sinogram, weights=weights, max_iterations=iterations, stop_threshold_change_pct=0,
+                                   rng=np.random.default_rng(seed), logfile_path=None, print_logs=False)
+        return image, recorder.result()
     if METHODS[method] is None:
         return recon()
     with arrays_in_host_memory(model, **METHODS[method]):
-        return {**recon(), 'stage_seconds': model.stage_seconds}
+        image, record = recon()
+        return image, {**record, 'stage_seconds': model.stage_seconds}
+
+
+def difference_of_images(image, first):
+    """Return the RMS difference of two images divided by the RMS of ``first``, and the two sums for each group of slices."""
+    everywhere = np.broadcast_to(np.True_, first.shape)
+    squares, norms = measure.squared_errors(torch.from_numpy(image).reshape(-1, image.shape[2]), first, everywhere)
+    return {'difference': float(squares.sum() / norms.sum()) ** 0.5,
+            'squared_differences_by_slices': measure.sums_by_group(squares),
+            'squared_image_by_slices': measure.sums_by_group(norms)}
 
 
 def main():
@@ -88,24 +99,38 @@ def main():
     os.makedirs(args.results, exist_ok=True)
     records = []
     for seed in args.seeds:
+        # The image of the first method is kept in a file, so that it does not count as host memory of the other methods.
+        file = tempfile.TemporaryFile(dir=args.results)
         for method in args.methods:
-            record = run(model, sinogram, weights, method, seed, args.iterations, reference, mask)
+            image, record = run(model, sinogram, weights, method, seed, args.iterations, reference, mask)
+            if method == args.methods[0]:
+                if len(args.methods) > 1:
+                    image.tofile(file)
+                    file.flush()
+                    first = np.memmap(file, dtype=np.float32, mode='r', shape=image.shape)
+            else:
+                record[f'difference_from_{args.methods[0]}'] = difference_of_images(image, first)
+                print(f'    relative RMS difference from the image of {args.methods[0]}: '
+                      f'{record[f"difference_from_{args.methods[0]}"]["difference"]:.2e}')
+            del image
             records.append({'method': method, 'seed': seed, **record})
             iterations = [s['seconds'] for s in record['segments'] if s['step'] == 'iteration']
             errors = record['error_after_each_iteration']
             print(f'{method:9s} seed {seed}: {record["seconds"]:.1f} s, last iteration {iterations[-1]:.2f} s, '
                   f'work {record["work"]:.2f}, GPU {record["gpu_reserved_gib"]:.1f} GiB reserved and '
                   f'{record["gpu_allocated_gib"]:.1f} allocated, host {record["host_gib"]:.1f} GiB'
-                  + (f', error {errors[-1]:.5f}' if errors else ''), flush=True)
+                  + (f', error {errors[-1]:.5f}' if errors else '')
+                  + (f', in the middle slices {measure.error_in_slices(record, *test_scans.NOZZLE_MIDDLE_SLICES)[-1]:.5f}'
+                     if errors and args.scan == 'fuel_nozzle' else ''), flush=True)
             for step in record['segments']:
                 print(f'    {step["step"]:28s} {step["seconds"]:8.2f} s  {max(step["gpu_allocated_gib"], default=0):6.2f} GiB '
                       f'allocated  {max(step["gpu_reserved_gib"], default=0):6.2f} GiB reserved')
             if method != 'recon':
                 print('    stages of the last iteration:', {k: round(v, 3) for k, v in record['stage_seconds'][-1].items()})
             # The file is written after each run, so a job that ends early keeps its finished runs.
-            with open(os.path.join(args.results, name), 'w') as file:
+            with open(os.path.join(args.results, name), 'w') as output:
                 json.dump({'environment': environment, 'scan': args.scan, 'num_gpus': args.num_gpus,
-                           'compile_errors': dict(projectors._COMPILE_ERRORS), 'runs': records}, file, indent=1)
+                           'compile_errors': dict(projectors._COMPILE_ERRORS), 'runs': records}, output, indent=1)
     print('functions that torch could not compile:', projectors._COMPILE_ERRORS or 'none')
 
 
