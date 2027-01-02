@@ -23,6 +23,7 @@ from mbirtorch import projectors
 
 LARGE_SINOGRAM = (1601, 2032, 2032)      # the large example of plan.md without padding
 LARGE_RECON = (3048, 3048, 2032)
+MEMORY_FOLDER = '/dev/shm'               # files in this folder are in host memory
 METHODS = {                              # options of arrays_in_host_memory; None stands for today's recon
     'recon': None,
     'host': {},
@@ -99,17 +100,23 @@ def main():
     os.makedirs(args.results, exist_ok=True)
     records = []
     for seed in args.seeds:
-        # The image of the first method is kept in a file, so that it does not count as host memory of the other methods.
-        file = tempfile.TemporaryFile(dir=args.results)
+        # The image of the first method is kept outside the memory of this process, so that it does not count as host memory
+        # of the other methods.  A file on the scratch disk of gilbreth would take many minutes to read.
+        file = tempfile.TemporaryFile(dir=MEMORY_FOLDER)
         for method in args.methods:
             image, record = run(model, sinogram, weights, method, seed, args.iterations, reference, mask)
             if method == args.methods[0]:
                 if len(args.methods) > 1:
-                    image.tofile(file)
-                    file.flush()
-                    first = np.memmap(file, dtype=np.float32, mode='r', shape=image.shape)
-            else:
-                record[f'difference_from_{args.methods[0]}'] = difference_of_images(image, first)
+                    try:
+                        image.tofile(file)
+                        file.flush()
+                    except OSError as error:      # without room for the image, the other methods still run
+                        print(f'The images are not compared: {error}')
+                        file = None
+            elif file is not None:
+                # The map ends with this statement, because its pages would count as memory of this process.
+                record[f'difference_from_{args.methods[0]}'] = difference_of_images(
+                    image, np.memmap(file, dtype=np.float32, mode='r', shape=image.shape))
                 print(f'    relative RMS difference from the image of {args.methods[0]}: '
                       f'{record[f"difference_from_{args.methods[0]}"]["difference"]:.2e}')
             del image
