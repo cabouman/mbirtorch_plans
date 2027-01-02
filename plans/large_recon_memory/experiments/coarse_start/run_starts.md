@@ -91,6 +91,7 @@ Job 3 measured this for `fdk` and for `coarse42_200_128`.
 
 | Slices | Error of `fdk` after 15 iterations | Error of `coarse42_200_128` |
 | --- | --- | --- |
+| 136 to 247, the start of the mask | 0.0005 to 0.013 | 0.0004 to 0.007 |
 | 248 to 823, the middle | at most 0.0006 | at most 0.0005 |
 | 824 to 935 | 0.0005 to 0.014 | 0.0005 to 0.016 |
 | 936 to 1015, the end of the mask | 0.026 to 0.20 | 0.026 to 0.19 |
