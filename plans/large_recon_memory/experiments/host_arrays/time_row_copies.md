@@ -52,11 +52,27 @@ The host array had 32 GiB.  The rates are in GB/s for all GPUs together, and eac
 
 - **The GPUs should read the host array themselves.**  Only this method becomes faster with more GPUs.  The pages of the array
   must be locked in memory first, which takes little time.
-- **The CPU does not collect faster with more threads or more GPUs.**  One possible cause is the placement of the pinned
-  buffers.  One thread allocates all of them, so they probably lie in one of the eight parts (NUMA nodes) of the memory, and
-  all copies then share the speed of that part.  The script now also measures buffers that are spread over the memory.
+- **The CPU does not collect faster with more threads or more GPUs.**  The cause is probably the placement of the pinned
+  buffers.  One thread allocates all of them, so they lie in one of the eight parts (NUMA nodes) of the memory, and all copies
+  share the speed of that part.  The next table supports this.
 - **The way back stays slow.**  The change of the voxels needs about 9 GB/s for the copy to the host and 21 GB/s for the
   addition.  It is only one seventh of the data.
+
+**Second job** (13880807, 2027-01-02, the same kind of node).  The GPUs read one array that holds all slices, as in the
+prototype.  The pinned buffers are also tested with pages that several threads write first, so that they are spread over the
+memory.
+
+| Measurement | 1 GPU | 4 GPUs |
+| --- | --- | --- |
+| The CPU collects the rows and the GPU copies them | 12.8 | 8.6 |
+| The same with spread buffers of 64 MiB | 14.6 | 22.8 |
+| The same with spread buffers of 4 MiB | 12.9 | 28.5 |
+| The GPU reads the scattered rows itself | 16.4 | 46.9 |
+| The GPU copies to ordinary host memory | 13.2 | 14.2 |
+| The same with spread buffers of 64 MiB | 14.9 | 26.1 |
+
+- **Spread buffers make the CPU method about three times as fast on four GPUs.**
+- **The rates vary between jobs.**  The GPUs read 66.6 GB/s in the first job and 46.9 GB/s in the second.
 
 ### One H100 of 80 GB, 14 CPU cores (gautschi, job 21868268, 2027-01-01, torch 2.16.0)
 

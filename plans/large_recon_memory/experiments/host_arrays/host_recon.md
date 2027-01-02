@@ -80,6 +80,52 @@ error sinogram 4.3 s, and the prior 0.8 s.  The GPU waits 1.2 s between the subs
 
 The option `expandable_segments` of the memory allocator changed neither the memory nor the time.
 
+### Four A100 of 40 GB (gilbreth, job 13880807, 2027-01-02, torch 2.14.1)
+
+The table gives seed 1 after 15 iterations.  GPU memory is the allocated memory of each GPU.  The time of an iteration is the
+median of iterations 4 to 15, which use 128 subsets.
+
+| Scan | Method | Seconds | Seconds per iteration | GPU memory | Host memory | Difference from the image of `recon` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Half size | `recon` | 232 | 14.7 | 14.7 GiB | 37.7 GiB | |
+| Half size | `host` | 308 | 18.2 | 5.7 GiB | 54.3 GiB | 3e-7 |
+| Half size | `gpu_reads` | 305 | 18.5 | 5.7 GiB | 56.6 GiB | 3e-7 |
+| Fuel nozzle | `recon` | 157 | 10.5 | 7.1 GiB | 27.9 GiB | |
+| Fuel nozzle | `host` | 209 | 13.3 | 3.3 GiB | 35.1 GiB | 3e-6 |
+| Fuel nozzle | `gpu_reads` | 199 | 11.8 | 3.3 GiB | 35.6 GiB | 3e-6 |
+
+The errors on the fuel nozzle are the same for all methods: 0.02814 in the whole object and 0.00031 in the middle slices.
+
+**The unpadded example** has a sinogram of 1601 x 2032 x 2032 and a volume of 3048 x 3048 x 2032 voxels.  Today's `recon`
+needs an estimated 73 GiB per GPU for it.  The job ran 5 iterations of seed 0.
+
+| Method | Seconds of iterations 1 to 5 | GPU memory, allocated and reserved | Host memory |
+| --- | --- | --- | --- |
+| `gpu_reads` (ran first) | 215, 133, 118, 121, 123 | 20.8 and 22.2 GiB | 221 GiB |
+| `host` | 160, 156, 116, 124, 117 | 20.8 and 22.1 GiB | 200 GiB |
+
+In the last iteration of `host`, the back projection took 53.0 s, the forward projection 52.0 s, the line search with the
+update of the error sinogram 5.8 s, and the prior 2.9 s.  The GPUs never waited for cylinders.
+
+- **On four GPUs, an iteration loses about 3 s.**  This is 25 ms for each of the 128 subsets, and the loss is in the back
+  projection.  It is not the time of the copies, because `gpu_reads` loses as much.  I have not found the cause.  One
+  possible cause is that the Python threads that start the copies slow the threads that start the GPU kernels.
+- **The loss matters little for a large scan.**  One iteration of the unpadded example would take 113 s if four GPUs were
+  exactly four times as fast as one GPU on the half-size scan.  The measured time is 116 to 124 s.
+- **`gpu_reads` has no clear advantage,** because the copies run during the back projection in both methods.
+
+### One H100 of 80 GB (gautschi, job 21872942, 2027-01-02, torch 2.16.0)
+
+The method `gpu_reads` stopped with an error in this job, because the code did not handle a device without an index.  The
+error is corrected, but the corrected code has not run on one GPU.  The job therefore gives only seed 0, which includes the
+compilation.
+
+| Scan | Method | Seconds of the last iteration | GPU memory | Host memory | Difference from the image of `recon` |
+| --- | --- | --- | --- | --- | --- |
+| Fuel nozzle | `recon` | 9.3 | 23.8 GiB | 38.2 GiB | |
+| Fuel nozzle | `host` | 10.0 | 13.4 GiB | 45.5 GiB | 4e-6 |
+| Half size, 6 iterations | `recon` | 18.6 | 53.7 GiB | 59.9 GiB | |
+
 ## Check on a CPU (2027-01-01, a scan of 32 x 32 x 32, 4 iterations, mbirtorch 2cce2e0)
 
 The table gives the largest difference between two images, divided by the largest value of the image.

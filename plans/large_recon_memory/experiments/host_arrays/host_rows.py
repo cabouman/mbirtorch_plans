@@ -64,9 +64,11 @@ class PageLockedArray:
     def on(self, device):
         """Return a tensor of the device that uses the memory of the host array."""
         # torch.as_tensor would copy the array to a device other than the one that locked the pages.
+        tensor = torch.empty(0, dtype=self.array.dtype, device=device)
+        # The device of the tensor has an index, such as cuda:0, and the storage needs the same one.
         storage = torch._C._construct_storage_from_data_pointer(
-            self.array.data_ptr(), torch.device(device), self.array.numel() * self.array.element_size())
-        return torch.empty(0, dtype=self.array.dtype, device=device).set_(storage, 0, self.array.shape)
+            self.array.data_ptr(), tensor.device, self.array.numel() * self.array.element_size())
+        return tensor.set_(storage, 0, self.array.shape)
 
     def release(self):
         """Release the pages.  The tensors from ``on`` must not be used afterwards."""
