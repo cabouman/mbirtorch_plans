@@ -26,7 +26,8 @@ sinogram, the Hessian, and every iteration.  The first run in a process includes
 
 **Error.**  The reference is the mean of two long runs with different seeds.  These runs keep changing the partitions, because
 the default schedule repeats one partition after 103 iterations.  The error is computed in host memory, and its time does
-not count.
+not count.  The scripts also record the squared error of each group of 8 slices, and `measure.error_in_slices` returns the
+error of a range of slices.  The jobs below ran before this was added.
 
 **Checks on a CPU (2027-01-01, a scan of 48 x 48 x 48, mbirtorch prerelease 2cce2e0).**  The recorded error equals the error
 computed from the returned image.  The model divided over two devices gives the same errors as one device.  One run of 15
@@ -67,9 +68,11 @@ fuel nozzle and 11.7 s on the small scan.
 | Fuel nozzle | 0.0748 | 0.0609 | 0.0393 | 0.0269 | 0.0230 | 0.0221 | 0.0231 | 0.0248 | 0.0281 |
 
 - **Seeds.**  The three seeds differ by at most 0.0002 on the fuel nozzle.  They agree with the runs of November 2026 within 0.0003.
-- **Error of the fuel nozzle.**  It is smallest after iteration 6 and then rises slowly.  A lower error at iteration 15 is
-  therefore not a sign of a better method.  On this scan, compare the first six iterations, and compare later images with
-  those of today's `recon` at the same iteration.
+- **Error of the fuel nozzle.**  It is smallest after iteration 6 and then rises slowly.  After 15 iterations, about 99% of
+  the squared error is in slices 936 to 1015, where the nozzle extends past the detector.  In slices 248 to 823, the error
+  is at most 0.0006.  Investigation C measured this (`coarse_start/run_starts.md`).  The errors of the
+  fuel nozzle on this page therefore mostly describe one end of it.  To compare two methods, use the error in slices 248 to 823, or the
+  difference from the image of today's `recon` at the same iteration.
 - **Reserved memory.**  torch reserved 50% more than the arrays needed.  It keeps freed blocks while the GPU has room, and it
   releases them when an allocation would fail.  The allocated memory is therefore the better measure of what a method needs.
 - **Memory estimate.**  For the fuel nozzle, the package estimates 21.6, 22.8, 22.1, and 25.2 GiB for the four steps, without its
