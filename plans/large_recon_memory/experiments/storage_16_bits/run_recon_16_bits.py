@@ -57,10 +57,10 @@ class ImageComparison:
         return os.path.join(self.folder, f'{self.name}_today_seed{seed}_iteration{iteration}.raw')
 
     def start_run(self, method, seed):
-        self.method, self.seed, self.done, self.differences = method, seed, 0, {}
+        self.method, self.seed, self.done, self.differences, self.squares = method, seed, 0, {}, {}
 
-    def relative_error(self, original, flat_recon, reference, mask):
-        """Compute the error as ``measure.relative_error`` does, and compare the image.  The time of both does not count."""
+    def squared_errors(self, original, flat_recon, reference, mask):
+        """Compute the errors as ``measure.squared_errors`` does, and compare the image.  The time of both does not count."""
         self.done += 1
         if self.done in self.iterations:
             volume = measure.tensors_of(flat_recon)[0]
@@ -68,7 +68,9 @@ class ImageComparison:
                 self._write(volume)
             other = self.path(self.seed if self.method != TODAY else self.first_seed, self.done)
             if os.path.exists(other):
-                self.differences[self.done] = original(flat_recon, ImageFile(other, reference.shape), mask)
+                squares, norms = original(flat_recon, ImageFile(other, reference.shape), mask)
+                self.differences[self.done] = float(squares.sum() / norms.sum()) ** 0.5
+                self.squares[self.done] = [measure.sums_by_group(values) for values in (squares, norms)]
             self._write_slices(volume, reference.shape)
         return original(flat_recon, reference, mask)
 
@@ -126,6 +128,17 @@ def report(method, seed, record):
         print('    stages of the last iteration:', {k: round(v, 3) for k, v in record['stage_seconds'][-1].items()}, flush=True)
 
 
+def report_middle(record):
+    """Print the error and the difference in the middle slices of the fuel nozzle."""
+    first, last = test_scans.NOZZLE_MIDDLE_SLICES
+    groups = slice(first // measure.SLICES_PER_GROUP, last // measure.SLICES_PER_GROUP)
+    print(f'    in slices {first} to {last - 1}: error after each iteration',
+          ' '.join(f'{error:.6f}' for error in measure.error_in_slices(record, first, last)))
+    print('        difference from recon', ', '.join(
+        f'{(sum(squares[groups]) / sum(norms[groups])) ** 0.5:.6f} after {iteration} iterations'
+        for iteration, (squares, norms) in record['squared_differences_by_slices'].items()), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED])
@@ -158,12 +171,15 @@ def main():
     runs = [(method, seed) for seed in args.seeds for method in args.methods]
     for method, seed in runs + [(TODAY, seed) for seed in args.more_recon_seeds]:
         comparison.start_run(method, seed)
-        original = measure.relative_error
-        with mock.patch.object(measure, 'relative_error', lambda *arrays: comparison.relative_error(original, *arrays)):
+        original = measure.squared_errors
+        with mock.patch.object(measure, 'squared_errors', lambda *arrays: comparison.squared_errors(original, *arrays)):
             record = run(model, sinogram, weights, method, seed, args.iterations, reference, mask)
         records.append({'method': method, 'seed': seed, 'view_block_gib': args.view_block_gib,
-                        'difference_from_recon': comparison.differences, **record})
+                        'difference_from_recon': comparison.differences, 'squared_differences_by_slices': comparison.squares,
+                        **record})
         report(method, seed, records[-1])
+        if args.scan == 'fuel_nozzle':
+            report_middle(records[-1])
         # The file is written after each run, so a job that ends early keeps its finished runs.
         with open(os.path.join(args.results, name + '.json'), 'w') as file:
             json.dump({'environment': environment, 'scan': args.scan, 'compile_errors': dict(projectors._COMPILE_ERRORS),
