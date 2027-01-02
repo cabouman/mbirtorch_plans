@@ -20,7 +20,7 @@ import measure
 import test_scans
 
 SEED = 0
-STARTS = ('fdk', 'coarse2', 'coarse42', 'coarse2_detail')
+STARTS = ('fdk', 'coarse2', 'coarse42', 'coarse2_detail', 'coarse42_200')
 START_SETTINGS = {name: run_starts.VARIANTS[f'{name}_128'].get('start') for name in STARTS}
 
 
@@ -47,7 +47,7 @@ def run(sweep, cone, model, sinogram, weights, num_slabs, start, schedule, num_i
     partitions = sweep.vcd_utils.gen_set_of_pixel_partitions(recon_shape, model.get_params('granularity'),
                                                              device=model.torch_device, rng=rng)
     sequence = coarse_recon.partition_sequence(schedule, num_iterations)
-    with run_starts.StartRecorder(model, reference, mask) as recorder:
+    with run_starts.StartRecorder(model, reference, mask, model.torch_device) as recorder:
         for part in parts:
             recorder.watch(part)
         if start is not None:

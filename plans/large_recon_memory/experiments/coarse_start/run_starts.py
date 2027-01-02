@@ -56,15 +56,15 @@ def block_sums(values):
     return padded.reshape(num_rows // BLOCK, BLOCK, num_cols // BLOCK, BLOCK, num_slices // BLOCK, BLOCK).sum((1, 3, 5))
 
 
-def error_parts(recon, reference, mask):
+def error_parts(recon, reference, mask, device=None):
     """Return the error of Section 3 of plan.md and the part of it that is smooth.
 
     The smooth part is the error after the difference from the reference has been averaged over blocks inside the mask.  The
-    sums run on the device of the reconstruction, one layer of blocks at a time.
+    sums run one layer of blocks at a time on ``device``, which is the device of the reconstruction by default.
     """
     num_rows, num_cols, num_slices = reference.shape
     shards = [shard.reshape(num_rows, num_cols, -1) for shard in measure.tensors_of(recon)]
-    device = shards[0].device
+    device = shards[0].device if device is None else device
     total = smooth = norm = 0.0
     for row in range(0, num_rows, BLOCK):
         rows = slice(row, min(row + BLOCK, num_rows))
@@ -79,15 +79,28 @@ def error_parts(recon, reference, mask):
     return {'total': (total / norm) ** 0.5, 'smooth': (smooth / norm) ** 0.5}
 
 
+def error_by_slice(recon, reference, mask):
+    """Return the error of an array over each group of BLOCK slices, or None for a group without voxels inside the mask."""
+    squares, norms = (np.zeros(reference.shape[2]) for _ in range(2))
+    for row in range(reference.shape[0]):
+        expected = np.array(reference[row], dtype=np.float32) * np.array(mask[row], dtype=np.float32)
+        difference = recon[row] * np.array(mask[row], dtype=np.float32) - expected
+        squares += np.sum(difference.astype(np.float64) ** 2, axis=0)
+        norms += np.sum(expected.astype(np.float64) ** 2, axis=0)
+    squares, norms = (np.add.reduceat(values, np.arange(0, len(values), BLOCK)) for values in (squares, norms))
+    return [float((a / b) ** 0.5) if b > 0 else None for a, b in zip(squares, norms)]
+
+
 class StartRecorder(measure.Recorder):
     """A Recorder that also records the error of the starting image and the smooth part of each error.
 
-    The time for the errors does not count, as in the parent class.
+    The time for the errors does not count, as in the parent class.  ``error_device`` is the device that computes the errors.
+    The default is the device of the reconstruction.
     """
 
-    def __init__(self, model, reference, mask):
+    def __init__(self, model, reference, mask, error_device=None):
         super().__init__(model)
-        self.error_arrays = (reference, mask)
+        self.error_arrays = (reference, mask, error_device)
 
     def run_coarse_start(self, *args, **kwargs):
         """Return coarse_recon.coarse_start(...), and record it as a step."""
@@ -169,7 +182,8 @@ def main():
             first_image = image if first_image is None else first_image
             difference = error_parts(torch.from_numpy(image), first_image, mask)
             records.append({'variant': name, 'settings': VARIANTS[name], 'seed': seed, **record,
-                            'difference_from_first_run': difference})
+                            'difference_from_first_run': difference,
+                            'error_by_slice': error_by_slice(image, reference, mask)})
             errors = [f'{error["total"]:.4f}' for error in record['error_after_each_iteration']]
             print(f'{name}, seed {seed}: {record["seconds"]:.1f} s, work {record["work"]:.2f}, '
                   f'GPU {record["gpu_allocated_gib"]:.1f} GiB, difference from the first run {difference["total"]:.4f}, '

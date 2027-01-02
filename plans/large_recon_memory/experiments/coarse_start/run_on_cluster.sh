@@ -1,11 +1,12 @@
 #!/bin/bash
 # Run the steps of one job of run_starts.md on the fuel nozzle scan with one GPU.
 #
-#   sbatch [options] run_on_cluster.sh first | follow_up
+#   sbatch [options] run_on_cluster.sh first | follow_up | sweep
 #
 # ROOT is a folder on the scratch disk that holds
 #   mbirtorch/        a clone of mbirtorch at the commit to measure
 #   mbirtorch_plans/  a clone of this repository
+#   mbirtorch_sweep/  a clone of mbirtorch at the branch claude/stream-to-disk (only for the job sweep)
 # ACTIVATE is a script that loads the Python environment.
 # The caller sets both with the option --export of sbatch, and gives the options for the account, the GPU, and the time.
 SCRIPTS=$ROOT/mbirtorch_plans/plans/large_recon_memory/experiments/coarse_start
@@ -48,6 +49,12 @@ follow_up)
     --schedule few_subsets --iterations 60
   step long_starts run_starts.py $SCAN --results "$RESULTS/long_starts" --variants \
     fdk coarse42_sigma_128 coarse42_few_128 coarse42_100_128 coarse42_200_128 coarse42_200_20_128 fdk_from_16_long
+  ;;
+sweep)
+  # The rise of a ray is about 130 slices.  The slabs are 1.5 and 0.37 times as thick.
+  step starts_by_slice run_starts.py $SCAN --results "$RESULTS/starts_by_slice" --variants fdk coarse42_200_128
+  step sweep run_sweep.py $SCAN --results "$RESULTS/sweep" --slabs 24 6 --starts fdk coarse42_200 --schedule from_16 \
+    --iterations 30 --sweep-code "$ROOT/mbirtorch_sweep/experiments/stream_to_disk"
   ;;
 *) echo "unknown job: $1"; exit 1 ;;
 esac

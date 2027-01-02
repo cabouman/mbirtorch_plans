@@ -160,6 +160,45 @@ iterations, with less work.
 The smaller subset counts are a test of speed.  On a small grid, an iteration with 128 subsets takes much more time than its
 work suggests.  GPU memory does not limit the subset count on a coarse grid.
 
+#### Results (gilbreth, one A100 of 40 GB, job 13884764, 2027-01-01, seed 0, scripts at 742ab9b)
+
+| Variant | Work before the iterations | Work to an error of 0.03 | to 0.025 | 3 iterations | 6 | 15 | 30 | 60 | Seconds, whole run | Seconds, coarse start |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `fdk` | 1.5 | 5.2 | 6.0 | 0.0393 | 0.0221 | 0.0281 | - | - | 305 | - |
+| `fdk_from_16_long` | 1.5 | 4.6 | 5.5 | 0.0303 | 0.0228 | 0.0285 | 0.0302 | 0.0258 | 1157 | - |
+| `coarse42_sigma_128` | 2.0 | 2.5 | not reached | 0.0257 | 0.0267 | 0.0285 | - | - | 375 | 75 |
+| `coarse42_few_128` | 2.0 | 2.7 | 3.9 | 0.0247 | 0.0263 | 0.0292 | - | - | 334 | 33 |
+| `coarse42_100_128` | 3.3 | 4.0 | 5.0 | 0.0234 | 0.0241 | 0.0260 | - | - | 383 | 83 |
+| `coarse42_200_128` | 4.9 | 5.5 | 6.2 | 0.0222 | 0.0227 | 0.0245 | - | - | 446 | 146 |
+| `coarse42_200_20_128` | 6.8 | 6.8 | 7.7 | 0.0229 | 0.0234 | 0.0245 | - | - | 482 | 182 |
+
+**The full grid needs more than 60 iterations.**  The error of `fdk_from_16_long` rose from 0.0228 after 6 iterations to 0.0302
+after 30, and it was 0.0258 after 60.  The reference comes from runs of 360 iterations.
+
+**A long run on the coarse grid lowers the later error, but not the lowest one.**  After 15 full iterations, `coarse42_200_128`
+had an error of 0.0245 instead of 0.0281.  It needed 3.4 units more work and 46% more time than `fdk`.  At equal work, the
+starts are about equal: `coarse42_200_128` had 0.0222 after 7.9 units, and `fdk` had 0.0221 after 7.5 units.
+
+**The coarse image itself does not reach the reference.**  With a factor of 4, its error was 0.0220 after 10 iterations and
+0.0230 after 200, compared with the block means of the reference.  The smooth part was 0.013 in both cases.  More iterations on
+the coarse grid therefore do not help much.  The two grids have slightly different solutions.
+
+**Few subsets suit a coarse grid.**  One iteration with 8 to 64 subsets took 0.63 s on the grid with a factor of 4, and one with
+128 subsets took 2.1 s.  The errors after 200 iterations were 0.0230 and 0.0228.
+
+**Values of sigma_x.**  A sigma_x factor of 0.5 stayed the best choice after many iterations.  With a factor of 4, the errors
+after 200 iterations were 0.0230, 0.0240, and 0.0284 for the sigma_x factors 0.5, 0.71, and 1.0.
+
+### Where is the remaining error, and does the coarse start help the slab sweep? (job 3)
+
+The job `sweep` has two steps.
+
+- `run_starts.py` runs `fdk` and `coarse42_200_128` again, and it records the error of each group of 8 slices.  This shows
+  whether the slow change is near the ends of the object.
+- `run_sweep.py` runs the slab sweep with 24 and with 6 slabs, each with the FDK start and with the start of
+  `coarse42_200_128`.  A ray rises by about 130 slices in this scan, so the slabs are 0.37 and 1.5 times as thick as the rise.
+  The ratio of 0.37 is that of the 3048 example on one A100.
+
 ### Simulated scan of 128 x 128 x 128 on a CPU (2027-01-01, one seed)
 
 This scan is small, so these results are only a first indication.  The fuel nozzle scan has to confirm them.  The unit of work is

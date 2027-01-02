@@ -75,8 +75,9 @@ def main():
     for part in ('total', 'smooth'):
         last = max(len(run['error_after_each_iteration']) for run in runs) - 1
         iterations = [k for k in args.iterations if k <= last]
+        errors = [dict(enumerate(error[part] for error in run['error_after_each_iteration'])) for run in runs]
         print_table([f'Error after iteration, {part}', *(str(k) for k in iterations)],
-                    [[name_of(run), *(run['error_after_each_iteration'][k][part] for k in iterations)] for run in runs])
+                    [[name_of(run), *(error.get(k) for k in iterations)] for run, error in zip(runs, errors)])
 
 
 if __name__ == '__main__':
