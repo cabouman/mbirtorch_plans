@@ -84,6 +84,24 @@ fine detail.
 
 ## Results
 
+### Read this first: most of the error of the fuel nozzle is at one end
+
+About 99% of the squared error after 15 iterations is in the last 80 slices of the mask, which are about 10% of its slices.
+Job 3 measured this for `fdk` and for `coarse42_200_128`.
+
+| Slices | Error of `fdk` after 15 iterations | Error of `coarse42_200_128` |
+| --- | --- | --- |
+| 248 to 823, the middle | at most 0.0006 | at most 0.0005 |
+| 824 to 935 | 0.0005 to 0.014 | 0.0005 to 0.016 |
+| 936 to 1015, the end of the mask | 0.026 to 0.20 | 0.026 to 0.19 |
+
+The object is longer than the detector.  Rays near the end also cross parts of the object that few other rays measure, which
+probably makes the end converge slowly.  This cause was not tested.
+
+The errors of whole runs below therefore compare the variants mostly at this end.  They do not show which start is best in the
+middle, where the image is almost converged after 15 iterations.  The job `by_slice` repeats the main runs and records the error
+of each group of 8 slices after each iteration.  Until then, the conclusions about the starts are open.
+
 ### Fuel nozzle on one A100 of 40 GB (gilbreth, job 13879023, 2027-01-01, torch 2.14.1, scripts at 2ad116d)
 
 The unit of work is one forward plus one back projection of the full model.  The first five rows are means over seeds 1 and 2
@@ -112,10 +130,10 @@ step that scales the start needs 22.3 GiB.  Leaving out the iteration with 16 su
 `coarse42_128`, needed 2.5 units instead of 5.2.  Its whole run took 88 seconds longer, because the small grids take much
 more time for each unit of work.  This code has not been tuned for speed.
 
-**Slow change of the image.**  After 15 iterations, every variant still differs from the reference by 0.026 to 0.029, and most
+**Slow change at the end of the object.**  After 15 iterations, every variant still differs from the reference by 0.026 to 0.029, and most
 of this difference is smooth.  The FDK starts pass closer to the reference around iteration 6, and then they move away from it.
-The smooth part of the image thus changes slowly, and 15 iterations on the full grid do not finish this change.  A low error
-at one iteration is therefore not a sign of convergence on this scan.
+Job 3 showed later that this slow change is at one end of the object.  A low error at one iteration is therefore not a sign of
+convergence on this scan.
 
 **Scaling and detail.**  Scaling the coarse start changed the error by less than 0.0001.  The detail of FDK helped on the small
 simulated scan, but it did not help here.
@@ -141,7 +159,7 @@ A sigma_x factor of 0.5 is a good choice for both grids.  The coarse starts in t
 **Memory warning.**  During `coarse42_detail_128`, one request for 4.2 GiB failed once.  The run continued and finished, but its
 time may be affected.
 
-### Follow-up: finish the slow change on the coarse grid (job 2)
+### Finish the slow change on the coarse grid (job 2)
 
 The smooth part of the image changes slowly, and a coarse grid can represent it.  One iteration with a factor of 4 needs 1/64 of
 the work of a full iteration.  Job 2 therefore tests whether 100 or more iterations on the coarse grids reach the smooth part
@@ -190,15 +208,29 @@ the coarse grid therefore do not help much.  The two grids have slightly differe
 **Values of sigma_x.**  A sigma_x factor of 0.5 stayed the best choice after many iterations.  With a factor of 4, the errors
 after 200 iterations were 0.0230, 0.0240, and 0.0284 for the sigma_x factors 0.5, 0.71, and 1.0.
 
-### Where is the remaining error, and does the coarse start help the slab sweep? (job 3)
+### Slab sweep with both starts (job 3, gilbreth 13887619, one A100 of 40 GB, 2027-01-01, seed 0, scripts at 58bcf7c)
 
-The job `sweep` has two steps.
+The sweep ran 30 iterations with 24 and with 6 slabs, with the schedule that starts with 16 subsets.  A ray rises by about 130
+slices in this scan, so the slabs are 0.37 and 1.5 times as thick as the rise.  The ratio of 0.37 is that of the 3048 example
+on one A100.
 
-- `run_starts.py` runs `fdk` and `coarse42_200_128` again, and it records the error of each group of 8 slices.  This shows
-  whether the slow change is near the ends of the object.
-- `run_sweep.py` runs the slab sweep with 24 and with 6 slabs, each with the FDK start and with the start of
-  `coarse42_200_128`.  A ray rises by about 130 slices in this scan, so the slabs are 0.37 and 1.5 times as thick as the rise.
-  The ratio of 0.37 is that of the 3048 example on one A100.
+| Slabs | Start | Work before the iterations | Work to an error of 0.03 | 3 iterations | 6 | 10 | 15 | 30 | GPU memory | Seconds per iteration |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| none (`recon`) | FDK, `fdk_from_16_long` | 1.5 | 4.6 | 0.0303 | 0.0228 | 0.0255 | 0.0285 | 0.0302 | 22.3 GiB | 19 |
+| 6 | FDK | 1.5 | 4.4 | 0.0287 | 0.0230 | 0.0257 | 0.0280 | 0.0293 | 5.7 GiB | 55 |
+| 24 | FDK | 1.5 | 4.6 | 0.0306 | 0.0235 | 0.0229 | 0.0230 | 0.0249 | 3.2 GiB | 137 |
+| 6 | coarse, as in `coarse42_200_128` | 4.9 | 6.5 | 0.0232 | 0.0220 | 0.0230 | 0.0238 | 0.0237 | 5.8 GiB | 63 |
+| 24 | coarse, as in `coarse42_200_128` | 4.9 | 6.4 | 0.0226 | 0.0205 | 0.0204 | 0.0205 | 0.0216 | 5.4 GiB | 107 |
+
+**Thin slabs.**  With the FDK start, the sweep with 24 slabs needed the same work as `recon` to reach an error of 0.03.  Thin
+slabs thus did not cost extra iterations down to this error.
+
+**Coarse start.**  The coarse start lowered the error at every later iteration, but it needed more work to reach 0.03.  Both
+statements hold for the whole mask, whose error is mostly at one end.
+
+**Time.**  An iteration of the sweep took 3 to 7 times as long as one of `recon`.  The sweep does 128 subset updates for each
+slab, and each update also handles the detector rows that the rays of the slab cross.  The prototype keeps the arrays in host
+memory and copies them without overlap.  The times varied by up to 1.7 times within a run, and the cause is unknown.
 
 ### Do the results hold in parallel beam? (job 4)
 

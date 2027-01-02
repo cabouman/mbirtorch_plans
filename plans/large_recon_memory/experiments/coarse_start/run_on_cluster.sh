@@ -2,12 +2,12 @@
 # Run the steps of one job of run_starts.md with one GPU.  The job parallel uses a parallel-beam scan, and the others the fuel
 # nozzle scan.
 #
-#   sbatch [options] run_on_cluster.sh first | follow_up | sweep | parallel
+#   sbatch [options] run_on_cluster.sh first | follow_up | sweep | parallel | by_slice
 #
 # ROOT is a folder on the scratch disk that holds
 #   mbirtorch/        a clone of mbirtorch at the commit to measure
 #   mbirtorch_plans/  a clone of this repository
-#   mbirtorch_sweep/  a clone of mbirtorch at the branch claude/stream-to-disk (only for the job sweep)
+#   mbirtorch_sweep/  a clone of mbirtorch at the branch claude/stream-to-disk (only for the jobs sweep and by_slice)
 # ACTIVATE is a script that loads the Python environment.
 # The caller sets both with the option --export of sbatch, and gives the options for the account, the GPU, and the time.
 SCRIPTS=$ROOT/mbirtorch_plans/plans/large_recon_memory/experiments/coarse_start
@@ -65,6 +65,13 @@ parallel)
     --iterations 30 --variants fdk fdk_from_16 fdk_128 coarse42_200_128 coarse42_200_from_16 coarse42_few_128
   step parallel_657 run_starts.py parallel_657 --source $PARALLEL --folder $PARALLEL_FOLDER --results "$RESULTS/parallel" \
     --iterations 30 --variants fdk fdk_from_16 fdk_128 coarse42_200_128 coarse42_200_from_16
+  ;;
+by_slice)
+  # These runs record the error of each group of slices after each iteration, because most of the error is at one end.
+  step starts_by_slice run_starts.py $SCAN --results "$RESULTS/by_slice" --variants \
+    fdk fdk_from_16 fdk_128 coarse42_few_128 coarse42_200_128
+  step sweep_by_slice run_sweep.py $SCAN --results "$RESULTS/by_slice" --slabs 24 6 --starts fdk coarse42_200 \
+    --schedule from_16 --sweep-code "$ROOT/mbirtorch_sweep/experiments/stream_to_disk"
   ;;
 *) echo "unknown job: $1"; exit 1 ;;
 esac

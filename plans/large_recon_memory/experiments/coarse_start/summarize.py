@@ -11,6 +11,7 @@ import json
 
 import numpy as np
 
+BLOCK = 8                      # slices in each group of run_starts.py
 NAMES = ('variant', 'slabs', 'start', 'schedule', 'factor', 'sigma_x_factor', 'seed')     # entries that identify a run
 
 
@@ -56,12 +57,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('files', nargs='+')
     parser.add_argument('--levels', type=float, nargs='+', required=True, help='error levels of the first table')
+    parser.add_argument('--slices', type=int, nargs=2, metavar=('FIRST', 'END'),
+                        help='use the error of these slices only; both numbers should be multiples of the block of run_starts.py')
     parser.add_argument('--iterations', type=int, nargs='+', default=[0, 1, 2, 3, 4, 5, 6, 8, 10, 15])
     args = parser.parse_args()
     runs = []
     for file in args.files:
         with open(file) as stream:
             runs += json.load(stream)['runs']
+    parts = ['total', 'smooth']
+    if args.slices:
+        parts = ['total']
+        groups = slice(args.slices[0] // BLOCK, args.slices[1] // BLOCK)
+        for run in runs:
+            for error in run['error_after_each_iteration']:
+                error['total'] = (sum(error['squares'][groups]) / sum(error['norms'][groups])) ** 0.5
 
     rows = []
     for run in runs:
@@ -72,7 +82,7 @@ def main():
                      run.get('difference_from_first_run', {}).get('total')])
     print_table(['Run', 'Work before the iterations', *(f'Work to {level}' for level in args.levels),
                  *(f'Seconds to {level}' for level in args.levels), 'GPU GiB', 'Difference from the first run'], rows)
-    for part in ('total', 'smooth'):
+    for part in parts:
         last = max(len(run['error_after_each_iteration']) for run in runs) - 1
         iterations = [k for k in args.iterations if k <= last]
         errors = [dict(enumerate(error[part] for error in run['error_after_each_iteration'])) for run in runs]

@@ -63,34 +63,30 @@ def error_parts(recon, reference, mask, device=None):
 
     The smooth part is the error after the difference from the reference has been averaged over blocks inside the mask.  The
     sums run one layer of blocks at a time on ``device``, which is the device of the reconstruction by default.
+
+    The result also holds the sums of squares of the difference ('squares') and of the reference ('norms') for each group of
+    BLOCK slices.  They give the error of any range of slices.
     """
     num_rows, num_cols, num_slices = reference.shape
     shards = [shard.reshape(num_rows, num_cols, -1) for shard in measure.tensors_of(recon)]
     device = shards[0].device if device is None else device
-    total = smooth = norm = 0.0
+    smooth = 0.0
+    squares, norms = (torch.zeros(num_slices, dtype=torch.float64, device=device) for _ in range(2))
     for row in range(0, num_rows, BLOCK):
         rows = slice(row, min(row + BLOCK, num_rows))
         inside = torch.from_numpy(np.array(mask[rows], dtype=np.float32)).to(device)
         expected = torch.from_numpy(np.array(reference[rows], dtype=np.float32)).to(device) * inside
         values = torch.cat([shard[rows].to(device) for shard in shards], dim=2)[:, :, :num_slices] * inside
-        norm += float(torch.sum(expected.double() ** 2))
+        norms += torch.sum(expected.double() ** 2, dim=(0, 1))
         difference = values.sub_(expected)
-        total += float(torch.sum(difference.double() ** 2))
+        squares += torch.sum(difference.double() ** 2, dim=(0, 1))
         counts = block_sums(inside).double().clamp(min=1)
         smooth += float(torch.sum(block_sums(difference).double() ** 2 / counts))
-    return {'total': (total / norm) ** 0.5, 'smooth': (smooth / norm) ** 0.5}
-
-
-def error_by_slice(recon, reference, mask):
-    """Return the error of an array over each group of BLOCK slices, or None for a group without voxels inside the mask."""
-    squares, norms = (np.zeros(reference.shape[2]) for _ in range(2))
-    for row in range(reference.shape[0]):
-        expected = np.array(reference[row], dtype=np.float32) * np.array(mask[row], dtype=np.float32)
-        difference = recon[row] * np.array(mask[row], dtype=np.float32) - expected
-        squares += np.sum(difference.astype(np.float64) ** 2, axis=0)
-        norms += np.sum(expected.astype(np.float64) ** 2, axis=0)
-    squares, norms = (np.add.reduceat(values, np.arange(0, len(values), BLOCK)) for values in (squares, norms))
-    return [float((a / b) ** 0.5) if b > 0 else None for a, b in zip(squares, norms)]
+    squares, norms = (torch.nn.functional.pad(values, (0, coarse_recon.padded_length(num_slices, BLOCK) - num_slices))
+                      .reshape(-1, BLOCK).sum(1).cpu() for values in (squares, norms))
+    norm = float(norms.sum())
+    return {'total': (float(squares.sum()) / norm) ** 0.5, 'smooth': (smooth / norm) ** 0.5,
+            'squares': squares.tolist(), 'norms': norms.tolist()}
 
 
 class StartRecorder(measure.Recorder):
@@ -188,8 +184,7 @@ def main():
             first_image = image if first_image is None else first_image
             difference = error_parts(torch.from_numpy(image), first_image, mask)
             records.append({'variant': name, 'settings': VARIANTS[name], 'seed': seed, **record,
-                            'difference_from_first_run': difference,
-                            'error_by_slice': error_by_slice(image, reference, mask)})
+                            'difference_from_first_run': difference})
             errors = [f'{error["total"]:.4f}' for error in record['error_after_each_iteration']]
             print(f'{name}, seed {seed}: {record["seconds"]:.1f} s, work {record["work"]:.2f}, '
                   f'GPU {record["gpu_allocated_gib"]:.1f} GiB, difference from the first run {difference["total"]:.4f}, '
