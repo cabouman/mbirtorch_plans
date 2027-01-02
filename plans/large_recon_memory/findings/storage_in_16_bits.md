@@ -1,6 +1,6 @@
 # Storage of the large arrays in 16 bits
 
-Date: 2027-01-01.  Status: measured, awaiting Greg's review.  This page is the result of investigation B of
+Date: 2027-01-02.  Status: measured, awaiting Greg's review.  This page is the result of investigation B of
 `plans/large_recon_memory/plan.md`.  All runs used mbirtorch prerelease 2cce2e0.  The records are `rounding.md` and
 `recon_16_bits.md` in `experiments/storage_16_bits/`.
 
@@ -35,6 +35,11 @@ and the volumes for one chunk of voxel cylinders at a time.  The table gives 15 
 
 Two seeds of today's `recon` differ by 0.0007.  In the run of today's `recon`, one iteration took 6 s longer than the others, so the
 difference in total time is about 11 s.
+
+**The error in the table says little about the middle of the nozzle.**  Investigation C found that about 99% of the squared error is in
+slices 936 to 1015, where the nozzle extends past the detector.  In slices 248 to 823, the error is at most 0.0006.  For the middle,
+the difference from today's image is therefore the better measure.  We have this difference only for the whole image so far.  The run
+with 40 iterations will give it for slices 248 to 823.
 
 The half-size scan does not fit on this GPU today, because it needs 53.6 GiB.  With 16-bit storage, it runs with 31.6 GiB and 46 s
 per iteration.  With the smaller weights and Hessian, it needs 23.9 GiB, and the time is the same.
@@ -94,9 +99,9 @@ that rule.  The steps before the iterations need less memory than the iterations
 
 ## What is not known
 
-- **More iterations.**  The difference of the 16-bit image grew from 0.00003 after 6 iterations to 0.0003 after 15.  We did not run a large
-  scan for longer, and the steps along the walls could grow too.  If this matters, `recon` can compute the error sinogram again from the
-  image, which costs half an iteration.
+- **More iterations.**  The difference of the 16-bit image grew from 0.00003 after 6 iterations to 0.0003 after 15, and the steps along
+  the walls could grow too.  A job with 40 iterations is in the queue on gilbreth.  It also tests a possible remedy: `recon` computes the
+  error sinogram again from the image, which costs half an iteration each time.
 - **Several GPUs.**  The prototype does not exchange data between GPUs.
 - **Other cases.**  The prototype needs weights, and it does not support positivity or `prox_map`.  The tests used cone beam only.
 - **One measured scan.**  Each rounding case on the fuel nozzle ran with one seed.
