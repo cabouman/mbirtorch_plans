@@ -92,7 +92,9 @@ def main():
         last = records[-1]
         errors = last['error_after_each_iteration']
         print(f'seed {seed}: {last["seconds"]:.1f} s, work {last["work"]:.2f}, GPU {last["gpu_reserved_gib"]:.1f} GiB, '
-              f'host {last["host_gib"]:.1f} GiB' + (f', error {errors[-1]:.4f}' if errors else ''), flush=True)
+              f'host {last["host_gib"]:.1f} GiB' + (f', error {errors[-1]:.4f}' if errors else '')
+              + (f', in the middle slices {measure.error_in_slices(last, *test_scans.NOZZLE_MIDDLE_SLICES)[-1]:.4f}'
+                 if errors and args.scan == 'fuel_nozzle' else ''), flush=True)
         # The file is written after each run, so a job that ends early keeps its finished runs.
         name = f'recon_{args.scan}_{measure.environment()["node"]}_{os.environ.get("SLURM_JOB_ID", "local")}.json'
         with open(os.path.join(results, name), 'w') as file:

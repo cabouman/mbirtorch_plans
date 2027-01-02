@@ -26,6 +26,7 @@ import mbirtorch
 GIB = 2 ** 30
 HOST_SAMPLE_SECONDS = 0.2     # time between two samples of the host memory
 ERROR_CHUNK_ROWS = 32         # image rows whose error is computed at a time
+SLICES_PER_GROUP = 8          # slices whose squared errors are recorded as one sum
 NAMED_STEPS = {               # methods of the model whose time and memory are recorded separately
     'recon_direct': 'direct reconstruction',
     '_initial_error_state': 'scaling and error sinogram',
@@ -38,25 +39,53 @@ def tensors_of(array):
     return list(array.tensors) if hasattr(array, 'tensors') else [array]
 
 
-def relative_error(flat_recon, reference, mask):
-    """Return the RMS difference from the reference inside the mask, divided by the RMS of the reference there.
+def squared_errors(flat_recon, reference, mask):
+    """Return two sums for each slice: the squared difference from the reference, and the squared reference.
 
-    ``flat_recon`` has the shape (pixels, slices), and it may be divided among the GPUs by slice.  ``reference`` and ``mask``
-    have the shape (rows, columns, slices), and they may be memory maps.  The sums are computed in host memory, so the
-    function needs no GPU memory.
+    Only voxels inside the mask count.  ``flat_recon`` has the shape (pixels, slices), and it may be divided among the GPUs by
+    slice.  ``reference`` and ``mask`` have the shape (rows, columns, slices), and they may be memory maps.  The sums are
+    computed in host memory, so the function needs no GPU memory.
     """
     num_rows, num_cols, num_slices = reference.shape
     shards = tensors_of(flat_recon)
-    difference = total = 0.0
+    differences, norms = (np.zeros(num_slices) for _ in range(2))
     for row in range(0, num_rows, ERROR_CHUNK_ROWS):
         rows = slice(row, min(row + ERROR_CHUNK_ROWS, num_rows))
         pixels = slice(rows.start * num_cols, rows.stop * num_cols)
         values = torch.cat([shard[pixels].cpu() for shard in shards], dim=1)[:, :num_slices]
-        inside = torch.from_numpy(np.array(mask[rows], dtype=bool)).reshape(values.shape)
-        expected = torch.from_numpy(np.array(reference[rows], dtype=np.float32)).reshape(values.shape)[inside]
-        difference += float(torch.sum((values[inside] - expected).double() ** 2))
-        total += float(torch.sum(expected.double() ** 2))
-    return (difference / total) ** 0.5
+        inside = torch.from_numpy(np.array(mask[rows], dtype=np.float32)).reshape(values.shape)
+        expected = torch.from_numpy(np.array(reference[rows], dtype=np.float32)).reshape(values.shape) * inside
+        differences += torch.sum((values * inside - expected).double() ** 2, dim=0).numpy()
+        norms += torch.sum(expected.double() ** 2, dim=0).numpy()
+    return differences, norms
+
+
+def relative_error(flat_recon, reference, mask):
+    """Return the RMS difference from the reference inside the mask, divided by the RMS of the reference there.
+
+    The arguments are those of ``squared_errors``.
+    """
+    differences, norms = squared_errors(flat_recon, reference, mask)
+    return float(np.sum(differences) / np.sum(norms)) ** 0.5
+
+
+def sums_by_group(values):
+    """Return the sums over groups of SLICES_PER_GROUP slices as a list."""
+    return np.add.reduceat(values, np.arange(0, len(values), SLICES_PER_GROUP)).tolist()
+
+
+def error_in_slices(record, first, last):
+    """Return the relative error after each iteration in the slices from ``first`` to ``last`` - 1.
+
+    Args:
+        record (dict): A result of ``Recorder.result``.
+        first, last (int): The range of slices.  Both are multiples of SLICES_PER_GROUP.
+    """
+    if first % SLICES_PER_GROUP or last % SLICES_PER_GROUP:
+        raise ValueError(f'The range of slices must start and end at a multiple of {SLICES_PER_GROUP}.')
+    groups = slice(first // SLICES_PER_GROUP, last // SLICES_PER_GROUP)
+    norm = sum(record['squared_reference_by_slices'][groups])
+    return [(sum(squares[groups]) / norm) ** 0.5 for squares in record['squared_errors_by_slices']]
 
 
 class HostMemorySampler(threading.Thread):
@@ -103,6 +132,7 @@ class Recorder:
         self.work = 0.0
         self.segments = []
         self.errors = []
+        self.squared_errors, self.squared_reference = [], []
         self._replaced = []
 
     @staticmethod
@@ -163,7 +193,10 @@ class Recorder:
         self.segments[-1]['step'] = 'iteration'
         self._end_segment()
         if self.reference is not None:
-            self.errors.append(relative_error(flat_recon, self.reference, self.mask))
+            differences, norms = squared_errors(flat_recon, self.reference, self.mask)
+            self.errors.append(float(np.sum(differences) / np.sum(norms)) ** 0.5)
+            self.squared_errors.append(sums_by_group(differences))
+            self.squared_reference = sums_by_group(norms)
         self._start_segment('output')
         return result
 
@@ -198,6 +231,8 @@ class Recorder:
             'host_gib': self.host.largest / GIB,
             'host_gib_at_start': self.host_at_start / GIB,
             'error_after_each_iteration': self.errors,
+            'squared_errors_by_slices': self.squared_errors,            # for each iteration, one sum for each group of slices
+            'squared_reference_by_slices': self.squared_reference,
             'segments': self.segments,
         }
 
