@@ -24,6 +24,7 @@ MEASURED = ('fuel_nozzle', 'ornl_comparison')
 NOZZLE_AXIAL_PAD = 1.0         # extends the volume above and below the detector, because the nozzle is longer than it
 NOZZLE_REFERENCE = 'setC3/hfn_c/reference.h5'        # the reference and its mask, in the folder of the references
 NOZZLE_SETTINGS = 'setC3/hfn/screen.json'            # the regularization of the reference, in the same folder
+NOZZLE_MIDDLE_SLICES = (248, 824)                    # slices that are far from both ends of the detector
 NOZZLE_TOLERANCE = 1e-3        # largest relative difference between the computed and the stored regularization
 ORNL_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            '../../../surveys/leap_comparison/experiments/ornl')

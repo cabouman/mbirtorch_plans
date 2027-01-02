@@ -1,9 +1,9 @@
 # Large reconstructions in limited memory
 
 Status: ACTIVE
-Updated: 2027-01-01
+Updated: 2027-01-02
 Code: none yet; the memory estimates use mbirtorch prerelease 2cce2e0
-Next step: The three investigations of Section 6 run, and the baseline jobs of step 1 finish.
+Next step: The three investigations of Section 6 run.  Then Greg reviews their findings pages.
 
 ## Summary
 
@@ -119,7 +119,7 @@ Each method is measured by five numbers:
 
 | Measurement | Definition |
 | --- | --- |
-| GPU memory | Largest memory that torch reserves on any GPU |
+| GPU memory | Largest memory of the arrays on any GPU, which torch calls allocated.  The reserved memory is recorded too. |
 | Host memory | Largest memory of the process that is not a cached file |
 | Time | From the sinogram to the finished reconstruction, including reading and writing |
 | Projection work | Voxels times views in all forward and back projections, divided by the same number for one iteration of `recon` |
@@ -127,6 +127,10 @@ Each method is measured by five numbers:
 
 Projection work includes FDK, the scaling, and the Hessian.  It counts a coarse reconstruction and the overlap of slabs by
 their true size.  Error is recorded after every iteration, so we compare curves and not single values.
+
+**Middle of the fuel nozzle.**  The nozzle is longer than the detector.  After 15 iterations of `recon`, about 99% of the
+squared error is in the last 80 of the about 870 slices that count for the error.  The error of the whole object therefore says
+little about the rest of the volume.  On this scan, we also report the error in the middle, which is slices 248 to 823.
 
 ### Rule for dropping a method
 
@@ -137,7 +141,7 @@ keep two or three.
 ### Run-to-run variability
 
 - **Error.**  `recon` runs with three random seeds on each test scan.  The spread of these runs is the tolerance.  On the
-  fuel nozzle scan, three seeds agreed within 0.001 at an error of about 0.03.
+  fuel nozzle scan, three seeds agree within 0.0002 at an error of about 0.03.
 - **Time.**  The two methods alternate in one job on one node.  Nodes cannot be compared with each other: one node of
   gautschi took 1.8 to 2.7 times as long as the others for the same work.
 - **Memory.**  In repeated nightly runs, the peaks differ by at most 0.4%, so one run is enough.
@@ -197,8 +201,8 @@ On gilbreth, the group can run four GPUs at normal priority.  Gilbreth is closed
 
 - **Half-size scan.**  It lets most memory tests run on one GPU.  It does not test the exchange of data between GPUs.
 - **Full-size scan.**  It exists on gilbreth from the slab sweep test of December 2026 (173 GB with the phantom).
-- **Converged reconstructions of the fuel nozzle.**  They are on the scratch disk of gautschi, which deletes files that
-  nobody has used for 60 days.  They were made on 28 November 2026, so we must copy them before the end of January.
+- **Converged reconstructions of the fuel nozzle.**  They are on the depot disk, in
+  `/depot/bouman/users/buzzard/large_recon_memory/fuel_nozzle_references`.
 - **Public repository.**  Results of the scan that is not public appear only as tables.
 
 ## 6. Three investigations
@@ -281,7 +285,8 @@ on the scan:
 | Cone beam, fuel nozzle, 1050 views | 1.45 | 1.02 |
 | Cone beam, phantom without metal, 225 and 450 views | 0.95 and 0.96 | 0.95 and 0.93 |
 
-For these cone-beam scans, the penalty is gone after 15 iterations.  However, the first iteration with 128 subsets can raise
+For these cone-beam scans, the penalty is gone after 15 iterations.  For the fuel nozzle, this ratio mostly describes the
+slices near one end.  However, the first iteration with 128 subsets can raise
 the error above that of the starting image.  Multi-resolution notes from July 2026 exist in
 `archive/torch_port/closed/multires_direction.md`, but nobody has run the test that they propose.
 
@@ -327,7 +332,8 @@ host memory and of the time, and `recon` would choose the fastest method that fi
 
 ## 8. Order of work
 
-1. Write one measurement script for the five measurements, and run `recon` with three seeds on the test scans.
+1. Write one measurement script for the five measurements, and run `recon` with three seeds on the test scans.  This step is
+   done, and `experiments/run_baseline.md` has the results.
 2. Run investigations A, B, and C in parallel.  Greg reviews each findings page.
 3. Write the model of time and memory, and choose the combinations.
 4. Run the best one or two combinations on the full-size scan.
@@ -338,7 +344,7 @@ host memory and of the time, and `recon` would choose the fastest method that fi
 - **Few scans.**  The three investigations measure the error mainly on one scan.  A result that matters for the decision
   is repeated on the ORNL comparison scan.
 - **Converged reconstructions.**  The error measures the distance to a reconstruction of 360 iterations.  On the fuel
-  nozzle, errors below about 0.03 partly show slow changes of that reference.
+  nozzle, the slices near one end still change after 15 iterations, and most of the error is there.
 - **One cone angle.**  The simulated scans use one cone angle.  The memory of FDK by slabs and of the slab sweep grows
   with the cone angle, so the final test should include a second angle.
 - **Interactions.**  The investigations change one thing at a time.  Two changes can behave differently together, and
