@@ -1,4 +1,4 @@
-"""Keep large arrays in 16 or 8 bits, and return parts of them in float32.
+"""Keep large arrays in 24, 16, or 8 bits, and return parts of them in float32.
 
     error = StoredArray((num_views, num_channels, num_rows), 'int16', device)
     error[first:last] = values            # float32 values are rounded and stored
@@ -13,6 +13,8 @@ import torch
 
 BLOCK = 32                   # number of neighboring values that share one scale
 LARGEST_INT16 = 2 ** 15 - 1
+LARGEST_INT24 = 2 ** 23 - 1
+LOW_STEPS = 2 ** 8           # a 24-bit integer is a 16-bit integer times this number, plus an 8-bit integer that is not negative
 LOG8_OCTAVES = 12            # the 8-bit code of a positive value covers this many factors of 2 below the scale
 LARGEST_LOG8 = 255           # the code of a value that equals the scale; the code 0 stands for the value 0
 SMALLEST_EXPONENT = -111     # the scale of a block is at least 2 ** -111, so that all factors below are normal float32 numbers
@@ -42,18 +44,63 @@ def block_exponents(blocks):
     return (torch.bitwise_right_shift(bits, FLOAT32_FRACTION_BITS) - FLOAT32_BIAS + 1).clamp(min=SMALLEST_EXPONENT)
 
 
-def encode_int16(values):
-    """Return the 16-bit integers and the exponents of float32 values."""
+def encode_int16(values, thresholds=None):
+    """Return the 16-bit integers and the exponents of float32 values.
+
+    Without ``thresholds``, each value is rounded to the nearest integer.  Otherwise, it is rounded up if its fraction is larger
+    than its threshold.  Random thresholds between 0 and 1 make the mean of the rounded value equal to the value.
+    """
     blocks = in_blocks(values)
     exponents = block_exponents(blocks)
-    codes = torch.round(blocks * power_of_two(15 - exponents)[..., None]).clamp(-LARGEST_INT16, LARGEST_INT16)
-    return codes.to(torch.int16).flatten(-2), exponents.to(torch.int8)
+    steps = blocks * power_of_two(15 - exponents)[..., None]
+    if thresholds is None:
+        codes = torch.round(steps)
+    else:
+        below = torch.floor(steps)
+        codes = below + (in_blocks(thresholds) < steps - below)
+    return codes.clamp(-LARGEST_INT16, LARGEST_INT16).to(torch.int16).flatten(-2), exponents.to(torch.int8)
+
+
+def random_numbers_for_axes(shape, generator):
+    """Return one vector of random numbers between 0 and 1 for each axis.  See ``thresholds_from``."""
+    return [torch.rand(length, generator=generator, device=generator.device) for length in shape]
+
+
+def thresholds_from(numbers):
+    """Return a random threshold between 0 and 1 for each element of an array with three axes.
+
+    A threshold is the sum of one random number for each axis, without the integer part.  The thresholds of two elements are
+    independent, so the sum of many rounding errors has the same variance as with one random number for each element.
+    """
+    first, second, third = numbers
+    return torch.remainder(first[:, None, None] + second[:, None] + third, 1.0)
 
 
 def decode_int16(codes, exponents):
     """Return the stored values in float32, including the zeros that fill the last block."""
     blocks = codes.unflatten(-1, (-1, BLOCK)).to(torch.float32)
     return (blocks * power_of_two(exponents.to(torch.int32) - 15)[..., None]).flatten(-2)
+
+
+def encode_int24(values):
+    """Return the parts of 24-bit integers.
+
+    The first array holds the upper 16 bits.  The second array holds 8-bit values: the exponent of each block, and then the lower
+    8 bits of each integer.
+    """
+    blocks = in_blocks(values)
+    exponents = block_exponents(blocks)
+    codes = torch.round(blocks * power_of_two(23 - exponents)[..., None]).clamp(-LARGEST_INT24, LARGEST_INT24)
+    upper = torch.floor(codes / LOW_STEPS)
+    lower = (codes - upper * LOW_STEPS).to(torch.uint8).view(torch.int8)
+    return upper.to(torch.int16).flatten(-2), torch.cat((exponents.to(torch.int8), lower.flatten(-2)), dim=-1)
+
+
+def decode_int24(upper, exponents_and_lower):
+    """Return the stored values in float32, including the zeros that fill the last block."""
+    exponents, lower = torch.split(exponents_and_lower, (upper.shape[-1] // BLOCK, upper.shape[-1]), dim=-1)
+    codes = upper.to(torch.float32) * LOW_STEPS + lower.contiguous().view(torch.uint8).to(torch.float32)
+    return (codes.unflatten(-1, (-1, BLOCK)) * power_of_two(exponents.to(torch.int32) - 23)[..., None]).flatten(-2)
 
 
 def encode_log8(values):
@@ -88,11 +135,13 @@ def read_float32(values, exponents):
     return values
 
 
-Format = collections.namedtuple('Format', ['encode', 'decode', 'dtype'])
+# ``block_bytes`` is the number of 8-bit values that a format stores for each block besides the codes.
+Format = collections.namedtuple('Format', ['encode', 'decode', 'dtype', 'block_bytes'])
 FORMATS = {
-    'int16': Format(encode_int16, decode_int16, torch.int16),
-    'log8': Format(encode_log8, decode_log8, torch.uint8),
-    'float32': Format(keep_float32, read_float32, torch.float32),
+    'int16': Format(encode_int16, decode_int16, torch.int16, 1),
+    'int24': Format(encode_int24, decode_int24, torch.int16, 1 + BLOCK),
+    'log8': Format(encode_log8, decode_log8, torch.uint8, 1),
+    'float32': Format(keep_float32, read_float32, torch.float32, 0),
 }
 
 
@@ -113,8 +162,9 @@ class StoredArray:
         num_blocks = -(-self.shape[-1] // BLOCK)
         self.codes = torch.zeros((*self.shape[:-1], num_blocks * BLOCK), dtype=self.format.dtype, device=device)
         self.exponents = None
-        if self.format.dtype != torch.float32:
-            self.exponents = torch.zeros((*self.shape[:-1], num_blocks), dtype=torch.int8, device=device)
+        if self.format.block_bytes:
+            self.exponents = torch.zeros((*self.shape[:-1], num_blocks * self.format.block_bytes), dtype=torch.int8,
+                                         device=device)
 
     @staticmethod
     def element_size():

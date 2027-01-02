@@ -28,10 +28,12 @@ python run_recon_16_bits.py half --methods int16 --iterations 6 --results out
 | --- | --- |
 | `recon` | today's reconstruction |
 | `int16` | All five arrays hold 16-bit integers.  Every 32 neighboring values share one scale. |
-| `int16_coarse` | The same, but the Hessian is computed at every second voxel along each axis.  This variant has not run on a GPU. |
+| `int16_coarse` | The same, but the Hessian is computed at every second voxel along each axis. |
 | `int16_log8_coarse` | The same as `int16_coarse`, but the weights hold an 8-bit logarithm. |
 | `int16_new_error` | The same as `int16`, but the error sinogram is computed again from the image after every 10 iterations.  This costs half an iteration each time. |
 | `int16_error_only` | Only the error sinogram holds 16-bit integers.  The other arrays stay in float32. |
+| `int16_random` | The same as `int16`, but each update of the error sinogram is rounded up or down at random.  The mean of the rounded value is the value. |
+| `int24_error` | The same as `int16`, but the error sinogram holds 24-bit integers. |
 | `float32` | The loop of the prototype with all arrays in float32.  Its time shows the cost of the loop without the conversions. |
 
 ## How the loop avoids large temporary arrays
@@ -92,6 +94,33 @@ The table gives seed 1.  The run of seed 0 also compiled the functions.
 - **Host memory.**  The baseline in `../run_baseline.md` has 38 GiB for `recon`.  This job used kernels that an earlier job had
   compiled.  We think that the difference comes from the compilation, but we did not test it.
 
+### Fuel nozzle, 40 iterations (job 13890587, 2027-01-02)
+
+The table gives RMS values relative to the image, in units of 0.00001, for slices 248 to 823.  About 99% of the squared error of the whole
+object is outside these slices, where the nozzle extends past the detector.  Every run has seed 0, except the last one.
+`results/long_tables.md` has the values for more iterations and for the whole object.
+
+| Variant | Difference, 15 iterations | Difference, 25 | Difference, 40 | Error, 15 iterations | Error, 25 | Error, 40 | Seconds of an iteration |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `recon` | 0 | 0 | 0 | 31 | 19 | 20 | 19.0 |
+| `int16` | 31 | 91 | 160 | 38 | 93 | 162 | 19.6 |
+| `int16_coarse` | 31 | 91 | 160 | 38 | 93 | 162 | 19.6 |
+| `int16_error_only` | 31 | 91 | 161 | 38 | 92 | 162 | 19.8 |
+| `int16_new_error` | 21 | 32 | 106 | 32 | 37 | 108 | 19.6 |
+| `recon`, seed 1 | 19 | 2 | 1 | 31 | 19 | 20 | 18.9 |
+
+- **The 16-bit image moves away from that of `recon`.**  From iteration 15 on, its error grows by about 5 in each iteration.
+- **The error sinogram causes nearly all of the difference.**  The difference is the same if the other arrays stay in float32.
+- **A new error sinogram after every 10 iterations is not a remedy.**  The error drops for two iterations and then grows again.
+- **The cause is the loss of small updates.**  The section "Lost updates" of `rounding.md` explains it, and it shows on a small
+  scan that random rounding and a 24-bit error sinogram avoid it.  The variants `int16_random` and `int24_error` contain these
+  remedies.  They have not run on a GPU.
+- **Steps along the walls.**  The largest step of `int16` grows from 0.03% of the value of the wall after 15 iterations to 0.13% after 40.
+  The steps of `int16_error_only` are the same.  Two seeds of `recon` differ by 0.03% and 0.003%.
+
+On the small scan of `check_small_updates.py`, the two new variants agree with the rounding test on a CPU.  With only the error sinogram in
+the new form, the differences after 40 iterations are 0.00011 with random rounding and below 0.00001 with 24 bits.
+
 ### Half-size scan, 6 iterations, seed 0
 
 Today's `recon` needs 53.6 GiB for this scan and does not fit on this GPU.
@@ -139,6 +168,8 @@ of four GPUs, without a safety margin.  A 40 GB GPU has about 38 GiB for these a
 | Padded | 4 | 119 | 61 | 50 | 46 |
 | | 16 | 115 | 55 | 43 | 39 |
 | | 128 | 114 | 54 | 42 | 38 |
+
+A 24-bit error sinogram adds 1.5 GiB in the example that is not padded, and 3.5 GiB in the padded one.
 
 The values of `recon` for 16 subsets come from investigation C.  These values replace those of `rounding.md` for 4 subsets, because the prototype needs fewer temporary arrays.  The prototype
 does not run on several GPUs yet, so the table does not include the copies between GPUs.

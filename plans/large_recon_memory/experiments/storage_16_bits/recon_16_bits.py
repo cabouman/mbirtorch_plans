@@ -29,12 +29,15 @@ from mbirtorch import qggmrf as _qggmrf
 from mbirtorch.projectors import maybe_compile
 from mbirtorch.tomography_model import _F32_EPS
 
-from stored_arrays import FORMATS, InterpolatedCylinders, StoredArray, with_full_blocks
+from stored_arrays import (FORMATS, InterpolatedCylinders, StoredArray, random_numbers_for_axes, thresholds_from,
+                           with_full_blocks)
 
 VIEW_BLOCK_BYTES = 2 ** 30      # largest size of a block of views in float32
 PIXEL_BATCHES = 16              # the steps before the iterations divide the pixels into this many batches
+ROUNDING_SEED = 0               # seed of the random numbers that round the error sinogram
 # The format of each array.  'hessian_factor' is the distance between the samples of the Hessian.  With 'new_error_every', the
-# error sinogram is computed again from the image after every such number of iterations.
+# error sinogram is computed again from the image after every such number of iterations.  With 'random_rounding', an update of
+# the error sinogram is rounded up or down at random.
 VARIANTS = {
     'float32': {'error': 'float32', 'weights': 'float32', 'projection': 'float32', 'recon': 'float32', 'hessian': 'float32'},
     'int16': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16'},
@@ -42,6 +45,9 @@ VARIANTS = {
                          'hessian': 'float32'},
     'int16_new_error': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
                         'new_error_every': 10},
+    'int16_random': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
+                     'random_rounding': True},
+    'int24_error': {'error': 'int24', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16'},
     'int16_coarse': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
                      'hessian_factor': 2},
     'int16_log8_coarse': {'error': 'int16', 'weights': 'log8', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
@@ -97,9 +103,13 @@ def error_update_function(error_format, projection_format):
     read_error, store = FORMATS[error_format].decode, FORMATS[error_format].encode
     read_projection = FORMATS[projection_format].decode
 
-    def updated_error(error, projection, alpha):
-        """Return the stored form of e - alpha p for one block of views."""
-        return store(read_error(*error) - alpha * read_projection(*projection))
+    def updated_error(error, projection, alpha, random_numbers):
+        """Return the stored form of e - alpha p for one block of views.
+
+        ``random_numbers`` is a result of ``random_numbers_for_axes``, or None for rounding to the nearest value.
+        """
+        values = read_error(*error) - alpha * read_projection(*projection)
+        return store(values) if random_numbers is None else store(values, thresholds_from(random_numbers))
     return updated_error
 
 
@@ -429,6 +439,9 @@ class SubsetUpdater:
         self.weighted_error = model._compiled(weighted_error_function(names['error'], names['weights']))
         self.line_search_terms = model._compiled(line_search_function(names['error'], names['weights'], names['projection']))
         self.updated_error = model._compiled(error_update_function(names['error'], names['projection']))
+        self.generator = None
+        if names.get('random_rounding'):
+            self.generator = torch.Generator(model.torch_device).manual_seed(ROUNDING_SEED)
         self.direction_terms = model._compiled(direction_function(names['recon']))
         self.pair_sum = model._compiled(pair_sum_function(names['recon']))
         # The temporary arrays of one chunk of pixels use a limited number of bytes.
@@ -473,7 +486,11 @@ class SubsetUpdater:
                  / (self.fm_constant * sum(quadratic) + prior_quadratic + _F32_EPS)).clamp(_F32_EPS, self.max_alpha).float()
         for first, last in self.model._view_blocks():
             views = slice(first, last)
-            self.error.set_parts(views, *self.updated_error(self.error.parts(views), self.projection.parts(views), alpha))
+            numbers = None
+            if self.generator is not None:
+                numbers = random_numbers_for_axes(self.error.codes[views].shape, self.generator)
+            self.error.set_parts(views, *self.updated_error(self.error.parts(views), self.projection.parts(views), alpha,
+                                                            numbers))
         self.timer.mark('update of the error sinogram')
         change = squares = 0
         for start in range(0, len(subset), self.chunk):

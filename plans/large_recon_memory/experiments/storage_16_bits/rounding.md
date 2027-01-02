@@ -5,6 +5,7 @@ format can hold, but the array stays in float32.  The test therefore measures th
 
 - `rounding.py` holds the formats and the class `RoundedStorage`, which rounds the arrays while `recon` runs.
 - `run_rounding.py` runs `recon` with and without rounding, and compares the images.
+- `check_small_updates.py` tests why a 16-bit error sinogram changes the image after many iterations.
 - `summarize.py` prints the tables below.
 - `estimate_memory.py` estimates the GPU memory of the two large examples with smaller arrays.
 - `run_on_cluster.sh rounding` runs the same test on a GPU, on the small scan and on the fuel nozzle scan.
@@ -154,14 +155,13 @@ one seed.  The table gives values in units of 0.00001.
 two seeds, and the error rises from 0.0281 to 0.0302.  The stored error sinogram then differs by 2.7% from the sinogram minus
 the projection of the image.  With `int16_short`, it differs by 0.1%.
 
-**We think that float16 loses small updates.**  Late updates change the error sinogram very little.  If a change is smaller
-than half a step of the format, the rounded value stays the same.  Such losses add up, because the image still receives its
-update.  The steps of `int16_short` are 16 times finer for the largest values of a block.  We did not test this
-explanation.
+**Float16 loses small updates.**  Late updates change the error sinogram very little.  If a change is smaller than half a step
+of the format, the rounded value stays the same.  Such losses add up, because the image still receives its update.  The
+steps of `int16_short` are 16 times finer for the largest values of a block, so it loses such updates later.  The section
+"Lost updates" below tests this explanation.
 
 **`int16_short` passes this test, but its difference grows.**  It is 3 after 6 iterations and 26 after 15, and two seeds
-differ by 68.  Runs with many more iterations therefore need a test, or a new computation of the error sinogram from the
-image.  That computation costs as much as half an iteration.
+differ by 68.  With 40 iterations, the difference grows to 134, and two seeds then differ by 21 (see `recon_16_bits.md`).
 
 **The Hessian at half resolution costs nothing on this scan.**  The metal scan above is a counterexample, where
 `recon` was 0.7 iterations behind.  At one quarter of the resolution, the image differs by 304.  The lower error does not mean
@@ -177,8 +177,8 @@ today's image, for seed 0.
 
 - **`int16_short` for all five arrays:** D has straight bands along the walls and faint steps along the axis.  The largest step is about
   0.03% of the value of the wall.  The steps are 95 to 96 slices apart.  They do not follow the blocks of 32 voxels, but they fit a grid of
-  32 detector rows projected into the volume.  The blocks of the error sinogram are therefore the probable cause.  A run with only the
-  error sinogram in `int16_short` would test this.
+  32 detector rows projected into the volume.  The blocks of the error sinogram are therefore the probable cause.  A later run of the
+  prototype with only the error sinogram in 16 bits has the same steps.
 - **`float16` for all five arrays:** D has the same bands without steps, and they are about 37 times as strong.
 - **The smallest formats:** D is mostly noise and fine streaks.  It has one strong spot of 0.10 at the rotation axis in slice 1088, where
   today's image has an artifact from +0.54 to -0.47.  The value of the wall is 0.057.  The spot comes from the Hessian at half resolution.  The
@@ -186,6 +186,41 @@ today's image, for seed 0.
 - **Borders of the blocks of the volume:** no case has larger jumps there than elsewhere in slices 96 to 1055.
 
 On the small scan, the same job gave the results of the CPU tests above.  `results/rounding_tables.md` has both tables.
+
+## Lost updates (CPU, 2027-01-02)
+
+`check_small_updates.py` tests the explanation on a simulated scan with 64 views of 32 x 64 pixels.  The image is smooth, so
+`recon` converges quickly, and the late updates are small.  Only the error sinogram is rounded, except in the last rows.  The
+table gives the RMS difference from today's image with the same seed, in units of 0.00001.
+
+| Case | 10 iterations | 20 | 40 | 80 | 120 |
+| --- | --- | --- | --- | --- | --- |
+| Two seeds of today's `recon` | 210 | 57 | 10 | below 1 | below 1 |
+| `error` in `int16_short` | 4 | 8 | 19 | 36 | 48 |
+| `error` in `int16_short_random` | 6 | 9 | 11 | 11 | 12 |
+| `error` in `int24_short` | below 1 | below 1 | below 1 | below 1 | below 1 |
+| `error` in `int12_short` | 79 | 183 | 363 | 607 | 769 |
+| `error` in `int12_short_random` | 84 | 109 | 118 | 123 | 127 |
+| `recon` in `int16_short` | 4 | 4 | 7 | 10 | 11 |
+| `recon` in `int16_short_random` | 6 | 6 | 11 | 10 | 11 |
+| `error` and `recon` in `int16_short` | 6 | 9 | 15 | 16 | 17 |
+| All five arrays in `int16_short`, `error` in `int16_short_random` | 7 | 10 | 13 | 15 | 15 |
+
+**The results agree with the explanation.**  Rounding to the nearest integer drops every update that is smaller than half a step.
+The gradient then stays the same, and the image receives the same update again in the next iteration.  The difference therefore keeps
+growing.  The formats with `random` in their name round up or down at random, so that the mean of the rounded value is
+the value.  Small updates then count on average, and the growth stops when the updates become small.
+
+**The reconstruction does not need this.**  A lost update of the image is not repeated, because the error sinogram has received it.
+The difference therefore stays small with both ways of rounding.
+
+**This scan does not predict the size of the effect on a large scan.**  If the reconstruction is also in 16 bits, the growth stops here.
+We think that the image then loses the repeated updates.  On the fuel nozzle, the growth is the same with and without a 16-bit
+reconstruction.
+
+**The same scan with the default sharpness hardly shows the effect.**  It converges more slowly, so we think that its updates are still
+larger than half a step after 40 iterations.  Random rounding is then worse by a factor of 1.3 to 1.4, because its error for each update
+is larger.
 
 ## Estimated GPU memory
 
@@ -211,6 +246,6 @@ time.  The new loop would process the views in batches and write each batch in 1
 ## Limits of this test
 
 - Only the fuel nozzle scan is a measured scan, and each of its cases ran with one seed.
-- No run on a large scan had more than 15 iterations.
+- The runs on the fuel nozzle had 15 iterations.  `recon_16_bits.md` has results for 40 iterations.
 - The test measures neither time nor memory.  `recon_16_bits.md` measures both with real 16-bit storage.
 - The check for patterns used three slices of one scan and one seed.

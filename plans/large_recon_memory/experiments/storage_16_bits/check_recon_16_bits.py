@@ -58,19 +58,19 @@ def check_formats(device):
     exponents = torch.randint(-LARGEST_TEST_EXPONENT, LARGEST_TEST_EXPONENT, (1000, 50, 1), generator=generator, device=device)
     values = torch.randn((1000, 50, 100), generator=generator, device=device) * torch.exp2(exponents.float())
     values[::7] = 0
-    for name in ('int16', 'log8'):
-        encode, decode, _ = stored_arrays.FORMATS[name]
+    for name in ('int16', 'int24', 'log8'):
+        encode, decode = stored_arrays.FORMATS[name][:2]
         original = values.abs() if name == 'log8' else values
         stored = encode(original)
         result = decode(*stored)
         largest = stored_arrays.in_blocks(original).abs().amax(dim=-1, keepdim=True).clamp(min=1e-30)
         error = (stored_arrays.in_blocks(result - stored_arrays.with_full_blocks(original)).abs() / largest).max()
         compiled = projectors.maybe_compile(encode, True)(original)
-        codes, exponents = ((a.int() - b.int()).abs().max() for a, b in zip(stored, compiled))
-        values = (projectors.maybe_compile(decode, True)(*stored) - result).abs()
+        codes, others = ((a.int() - b.int()).abs().max() for a, b in zip(stored, compiled))
+        differences = (projectors.maybe_compile(decode, True)(*stored) - result).abs()
         print(f'{name}: largest error {error:.2e} of the largest value of a block; largest difference between compiled and '
-              f'other functions: {codes} in the codes, {exponents} in the exponents, and relative '
-              f'{(values / result.abs().clamp(min=1e-30)).max():.1e} in the values', flush=True)
+              f'other functions: {codes} in the codes, {others} in the second array, and relative '
+              f'{(differences / result.abs().clamp(min=1e-30)).max():.1e} in the values', flush=True)
 
 
 def relative_difference(image, expected):
