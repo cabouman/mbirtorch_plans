@@ -2,6 +2,7 @@
 # Run one job of investigation B on one GPU.  The first argument names the job:
 #   rounding    the rounding test of rounding.md on the small scan and on the fuel nozzle scan
 #   prototype   the prototype of recon_16_bits.md on the small, the fuel nozzle, and the half-size scan
+#   long        the prototype with 40 iterations on the fuel nozzle scan
 #
 # ROOT is the folder of the baseline runs (see ../run_on_cluster.sh).  It holds activate.sh, mbirtorch/, and the reference of the
 # small scan.  PLANS is a clone of this repository.  The caller sets both with the option --export of sbatch, and gives the
@@ -41,5 +42,9 @@ case $1 in
       python run_recon_16_bits.py half --methods int16 --seeds 0 --iterations 5 --view-block-gib $size \
         --results "$RESULTS/prototype"
     done;;
+  long)
+    python run_recon_16_bits.py fuel_nozzle --source "$NOZZLE" --folder "$NOZZLE_FOLDER" --results "$RESULTS/long" \
+      --iterations 40 --compare-at 6 15 25 40 --methods recon int16 int16_new_error int16_coarse int16_error_only \
+      --seeds 0 --more-recon-seeds 1;;
 esac
 echo "all steps ended $(date)"

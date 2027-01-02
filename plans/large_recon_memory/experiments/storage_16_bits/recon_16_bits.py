@@ -33,9 +33,15 @@ from stored_arrays import FORMATS, InterpolatedCylinders, StoredArray, with_full
 
 VIEW_BLOCK_BYTES = 2 ** 30      # largest size of a block of views in float32
 PIXEL_BATCHES = 16              # the steps before the iterations divide the pixels into this many batches
-VARIANTS = {                    # the format of each array; 'hessian_factor' is the distance between the samples of the Hessian
+# The format of each array.  'hessian_factor' is the distance between the samples of the Hessian.  With 'new_error_every', the
+# error sinogram is computed again from the image after every such number of iterations.
+VARIANTS = {
     'float32': {'error': 'float32', 'weights': 'float32', 'projection': 'float32', 'recon': 'float32', 'hessian': 'float32'},
     'int16': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16'},
+    'int16_error_only': {'error': 'int16', 'weights': 'float32', 'projection': 'float32', 'recon': 'float32',
+                         'hessian': 'float32'},
+    'int16_new_error': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
+                        'new_error_every': 10},
     'int16_coarse': {'error': 'int16', 'weights': 'int16', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
                      'hessian_factor': 2},
     'int16_log8_coarse': {'error': 'int16', 'weights': 'log8', 'projection': 'int16', 'recon': 'int16', 'hessian': 'int16',
@@ -327,6 +333,12 @@ class ArraysIn16Bits:
             error[first:last] = values.sub_(blocks.pop(0), alpha=alpha)
         return error
 
+    def _compute_error_again(self, sinogram, recon, error):
+        """Replace the stored error sinogram by the sinogram minus the projection of the stored reconstruction."""
+        def use_block(first, last, block):
+            error[first:last] = self._in_kernel_order(self._views_from_host(sinogram, first, last)).sub_(block)
+        self.sparse_forward_project(recon, self.full_indices_device(), use_block=use_block)
+
     def _iteration_stats(self, error, recon, sigma_y, weights):
         """Return the forward model loss, the L1 norm of the reconstruction, and the RMSE of the error sinogram."""
         weighted = weight_sum = square = norm = 0.0
@@ -362,7 +374,10 @@ class ArraysIn16Bits:
         pair_lists, draw = {}, np.random if rng is None else rng
         updater = SubsetUpdater(self, recon, hessian, error, weights)
         self.stage_seconds = []          # seconds of each stage of the updates, for each iteration
+        new_error_every = self.formats.get('new_error_every')
         for iteration in range(num_iterations):
+            if new_error_every and iteration and iteration % new_error_every == 0:
+                self._compute_error_again(sinogram, recon, error)
             number = partition_sequence[iteration]
             partition = partitions[number]
             if number not in pair_lists:

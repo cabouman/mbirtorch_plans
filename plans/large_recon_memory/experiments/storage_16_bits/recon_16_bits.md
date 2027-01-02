@@ -30,6 +30,8 @@ python run_recon_16_bits.py half --methods int16 --iterations 6 --results out
 | `int16` | All five arrays hold 16-bit integers.  Every 32 neighboring values share one scale. |
 | `int16_coarse` | The same, but the Hessian is computed at every second voxel along each axis.  This variant has not run on a GPU. |
 | `int16_log8_coarse` | The same as `int16_coarse`, but the weights hold an 8-bit logarithm. |
+| `int16_new_error` | The same as `int16`, but the error sinogram is computed again from the image after every 10 iterations.  This costs half an iteration each time. |
+| `int16_error_only` | Only the error sinogram holds 16-bit integers.  The other arrays stay in float32. |
 | `float32` | The loop of the prototype with all arrays in float32.  Its time shows the cost of the loop without the conversions. |
 
 ## How the loop avoids large temporary arrays
