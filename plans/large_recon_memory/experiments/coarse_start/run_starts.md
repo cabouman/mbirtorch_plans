@@ -202,9 +202,9 @@ The job `sweep` has two steps.
 
 ### Do the results hold in parallel beam? (job 4)
 
-The job `parallel` runs 30 iterations on a measured parallel-beam scan, with 1313 and with 657 views.  The scan and its
-converged references come from the runs of November 2026 for the conference paper.  In those runs, 128 subsets only gave 3.8
-times the error of today's schedule after 15 iterations with 1313 views.
+The job `parallel` runs 30 iterations on a measured parallel-beam scan, with 1313 and with 657 views.  Its
+converged references come from runs of November 2026.  In those runs, 128 subsets only gave 3.8 times the error of today's
+schedule after 15 iterations with 1313 views.
 
 - The sinogram has 540 rows and 1280 channels, and the volume is 1664 x 1664 x 540.
 - The object is wider than the detector.  The error counts only the voxels of the object up to 600 voxels from the axis.

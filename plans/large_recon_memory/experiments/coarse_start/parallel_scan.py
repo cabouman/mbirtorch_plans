@@ -1,6 +1,6 @@
 """Read the parallel-beam scan of run_starts.md and its converged references.
 
-The scan and the references come from the runs of November 2026 for the conference paper on MBIRTorch.  This module has the same two
+The references come from runs of November 2026.  This module has the same two
 functions as ../test_scans.py, which does not hold a parallel-beam scan.
 """
 import os
