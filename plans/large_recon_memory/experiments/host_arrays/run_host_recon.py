@@ -64,7 +64,8 @@ def run(model, sinogram, weights, method, seed, iterations, reference, mask):
         return recon()
     with arrays_in_host_memory(model, **METHODS[method]):
         image, record = recon()
-        return image, {**record, 'stage_seconds': model.stage_seconds}
+        # step_errors has, for each subset, the estimated quadratic term of the line search divided by the measured one.
+        return image, {**record, 'stage_seconds': model.stage_seconds, 'step_errors': model.step_errors}
 
 
 def difference_of_images(image, first):

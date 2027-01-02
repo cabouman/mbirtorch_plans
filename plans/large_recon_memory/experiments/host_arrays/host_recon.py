@@ -463,6 +463,7 @@ class HostArrays:
                     norm_per_slice[iteration] += squares
                 updater.finish()
                 self.stage_seconds.append(updater.timer.seconds())
+                self.step_errors = getattr(updater, 'step_errors', None)
                 fm_rmse[iteration], recon_l1, _ = self._iteration_stats(
                     error, recon, sigma_y, weights, weights is None, float(math.prod(sinogram_shape)))
                 nmae[iteration] = change / recon_l1 if recon_l1 > 0 else 0.0
