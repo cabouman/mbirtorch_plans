@@ -19,6 +19,7 @@ import measure
 import test_scans
 
 import coarse_recon
+import parallel_scan
 
 NUM_ITERATIONS = 15
 COARSE42 = {'factors': (4, 2), 'num_iterations': (15, 5)}
@@ -41,6 +42,7 @@ VARIANTS = {                       # 'start' holds arguments of coarse_recon.coa
     'coarse42_few_128': {'start': {**COARSE42, 'sigma_x_factor': 0.5, 'schedule': 'few_subsets'}, 'schedule': 'only_128'},
     'coarse42_100_128': {'start': {**LONG_COARSE42, 'num_iterations': (100, 5)}, 'schedule': 'only_128'},
     'coarse42_200_128': {'start': {**LONG_COARSE42, 'num_iterations': (200, 5)}, 'schedule': 'only_128'},
+    'coarse42_200_from_16': {'start': {**LONG_COARSE42, 'num_iterations': (200, 5)}, 'schedule': 'from_16'},
     'coarse42_200_20_128': {'start': {**LONG_COARSE42, 'num_iterations': (200, 20)}, 'schedule': 'only_128'},
 }
 MAIN_VARIANTS = ('fdk', 'fdk_from_16', 'fdk_128', 'coarse2', 'coarse2_128')
@@ -160,25 +162,29 @@ def run(model, sinogram, weights, seed, reference, mask, start=None, schedule='d
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED])
-    parser.add_argument('--source', help='file of a measured scan; see test_scans.load')
+    parser.add_argument('scan', choices=[*test_scans.SIMULATED_SHAPES, *test_scans.MEASURED, *parallel_scan.SCANS])
+    parser.add_argument('--source', help='file of a measured scan; see test_scans.load and parallel_scan.load')
     parser.add_argument('--folder', required=True, help='folder of the reference')
     parser.add_argument('--results', help='folder of the results (default: the folder of the reference)')
     parser.add_argument('--variants', nargs='+', choices=VARIANTS, default=MAIN_VARIANTS)
     parser.add_argument('--seeds', type=int, nargs='+', default=[0])
+    parser.add_argument('--iterations', type=int, default=NUM_ITERATIONS,
+                        help='iterations on the full grid, for the variants that do not set their own number')
     args = parser.parse_args()
 
     results = args.results or args.folder
     os.makedirs(results, exist_ok=True)
-    model, sinogram, weights = test_scans.load(args.scan, args.source, args.folder)
+    scans = parallel_scan if args.scan in parallel_scan.SCANS else test_scans
+    model, sinogram, weights = scans.load(args.scan, args.source, args.folder)
     model.auto_set_regularization_params(sinogram, weights=weights)
     model.configure_devices(num_devices=1)
-    reference, mask = (np.asarray(array) for array in test_scans.load_reference(args.scan, args.folder))
+    reference, mask = (np.asarray(array) for array in scans.load_reference(args.scan, args.folder))
     records = []
     first_image = None             # the image of the first run, which is that of today's recon with the default variants
     for seed in args.seeds:
         for name in args.variants:
-            record, image = run(model, sinogram, weights, seed, reference, mask, **VARIANTS[name])
+            record, image = run(model, sinogram, weights, seed, reference, mask,
+                                **{'num_iterations': args.iterations, **VARIANTS[name]})
             first_image = image if first_image is None else first_image
             difference = error_parts(torch.from_numpy(image), first_image, mask)
             records.append({'variant': name, 'settings': VARIANTS[name], 'seed': seed, **record,

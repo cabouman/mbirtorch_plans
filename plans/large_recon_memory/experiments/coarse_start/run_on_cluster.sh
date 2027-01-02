@@ -1,7 +1,8 @@
 #!/bin/bash
-# Run the steps of one job of run_starts.md on the fuel nozzle scan with one GPU.
+# Run the steps of one job of run_starts.md with one GPU.  The job parallel uses a parallel-beam scan, and the others the fuel
+# nozzle scan.
 #
-#   sbatch [options] run_on_cluster.sh first | follow_up | sweep
+#   sbatch [options] run_on_cluster.sh first | follow_up | sweep | parallel
 #
 # ROOT is a folder on the scratch disk that holds
 #   mbirtorch/        a clone of mbirtorch at the commit to measure
@@ -12,6 +13,8 @@
 SCRIPTS=$ROOT/mbirtorch_plans/plans/large_recon_memory/experiments/coarse_start
 NOZZLE=/depot/bouman/data/ORNL/pymbir/hfn_scan/TCR_Single_Channeled_SRC_M_2019-03-18_13-08-09.hdf5
 NOZZLE_FOLDER=/depot/bouman/users/buzzard/large_recon_memory/fuel_nozzle_references
+PARALLEL=/depot/bouman/users/buzzard/vcd_paper/sinograms/HPcell_1313_ds2_rows1080.h5
+PARALLEL_FOLDER=/scratch/gautschi/buzzard/vcd_sec6/conf_paper/setA
 RESULTS=$ROOT/results
 LOGS=$ROOT/logs/$SLURM_JOB_ID
 SCAN="fuel_nozzle --source $NOZZLE --folder $NOZZLE_FOLDER"
@@ -55,6 +58,13 @@ sweep)
   step starts_by_slice run_starts.py $SCAN --results "$RESULTS/starts_by_slice" --variants fdk coarse42_200_128
   step sweep run_sweep.py $SCAN --results "$RESULTS/sweep" --slabs 24 6 --starts fdk coarse42_200 --schedule from_16 \
     --iterations 30 --sweep-code "$ROOT/mbirtorch_sweep/experiments/stream_to_disk"
+  ;;
+parallel)
+  # The views per detector channel change the cost of large subset counts, so the job uses two numbers of views.
+  step parallel_1313 run_starts.py parallel_1313 --source $PARALLEL --folder $PARALLEL_FOLDER --results "$RESULTS/parallel" \
+    --iterations 30 --variants fdk fdk_from_16 fdk_128 coarse42_200_128 coarse42_200_from_16 coarse42_few_128
+  step parallel_657 run_starts.py parallel_657 --source $PARALLEL --folder $PARALLEL_FOLDER --results "$RESULTS/parallel" \
+    --iterations 30 --variants fdk fdk_from_16 fdk_128 coarse42_200_128 coarse42_200_from_16
   ;;
 *) echo "unknown job: $1"; exit 1 ;;
 esac

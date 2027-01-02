@@ -8,6 +8,7 @@ small subset counts.
 - `run_sweep.py` runs the slab sweep with each starting image.
 - `estimate_subset_memory.py` prints the package's memory estimate of the iterations for each subset count.
 - `match_regularization.py` looks for the value of sigma_x that a coarse reconstruction needs.
+- `parallel_scan.py` reads the parallel-beam scan and its references.
 - `summarize.py` prints tables from the result files.
 - `run_on_cluster.sh` runs the steps of one job, `first` or `follow_up`, for the fuel nozzle scan on one GPU.
 
@@ -198,6 +199,22 @@ The job `sweep` has two steps.
 - `run_sweep.py` runs the slab sweep with 24 and with 6 slabs, each with the FDK start and with the start of
   `coarse42_200_128`.  A ray rises by about 130 slices in this scan, so the slabs are 0.37 and 1.5 times as thick as the rise.
   The ratio of 0.37 is that of the 3048 example on one A100.
+
+### Do the results hold in parallel beam? (job 4)
+
+The job `parallel` runs 30 iterations on a measured parallel-beam scan, with 1313 and with 657 views.  The scan and its
+converged references come from the runs of November 2026 for the conference paper.  In those runs, 128 subsets only gave 3.8
+times the error of today's schedule after 15 iterations with 1313 views.
+
+- The sinogram has 540 rows and 1280 channels, and the volume is 1664 x 1664 x 540.
+- The object is wider than the detector.  The error counts only the voxels of the object up to 600 voxels from the axis.
+- The references come from mbirtorch 0.2.0.  The variant `fdk` shows whether the present code gives the same errors as the
+  runs of November.  In parallel beam, `fdk` means filtered back projection.
+- The variants are `fdk`, `fdk_from_16`, `fdk_128`, `coarse42_200_128`, `coarse42_200_from_16`, and `coarse42_few_128`.  The
+  last one runs only with 1313 views.
+
+**Check on a CPU.**  A volume that is constant on each coarse voxel has nearly the same parallel projections on both grids.  The
+RMS difference was 0.1% for a factor of 2 and 0.3% for a factor of 4.
 
 ### Simulated scan of 128 x 128 x 128 on a CPU (2027-01-01, one seed)
 
